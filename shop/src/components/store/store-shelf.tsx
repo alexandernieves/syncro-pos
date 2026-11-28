@@ -44,15 +44,7 @@ export function StoreShelf({ shelf, priority = false }: { shelf: StoreShelfData;
     <section className="space-y-4">
       {/* Header Row */}
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          {shelf.logo && (
-            <Link
-              href={storeHref}
-              className="h-8 w-8 shrink-0 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-2xs"
-            >
-              <img src={shelf.logo} alt={shelf.storeName} className="h-full w-full object-cover" />
-            </Link>
-          )}
+        <div className="flex items-center gap-2">
           <h2 className="text-xl font-bold tracking-tight text-ink-900 md:text-2xl">{shelf.storeName}</h2>
           <Link
             href={storeHref}
