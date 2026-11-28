@@ -87,6 +87,7 @@ import { ALL_MODULES, PRESET_DEFINITIONS } from "@/components/module-customizer-
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { InvoiceDesigner } from "@/components/invoice/invoice-designer";
+import { StoreProfileEditor } from "@/components/syncro-shop/store-profile-editor";
 
 const renderMarkdown = (content: string) => {
   if (!content) return null;
@@ -1329,14 +1330,19 @@ export default function ConfiguracionPage() {
                     <div>
                       <CardTitle className="text-base font-semibold">¿Desea ser vendedor en Syncro Shop?</CardTitle>
                       <CardDescription className="text-xs mt-0.5">
-                        Activa tu tienda online pública en <span className="font-semibold text-primary">https://syncro.shop</span> y habilita el módulo en el menú lateral.
+                        Activa tu tienda online pública en <span className="font-semibold text-primary">https://shop.syncroagencia.com</span> y habilita el módulo en el menú lateral.
                       </CardDescription>
                     </div>
                   </div>
-                  {/* Syncro Shop isn't open yet: the switch stays off and locked */}
                   <div className="flex shrink-0 items-center gap-2">
-                    <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">Próximamente</span>
-                    <Switch checked={false} disabled aria-label="Syncro Shop, próximamente" />
+                    <Switch
+                      checked={isSyncroVendor}
+                      onCheckedChange={(checked) => {
+                        setIsSyncroVendor(checked);
+                        handleSaveSyncroShopSettings(checked);
+                      }}
+                      aria-label="Activar tienda en Syncro Shop"
+                    />
                   </div>
                 </div>
               </CardHeader>
@@ -1350,7 +1356,7 @@ export default function ConfiguracionPage() {
               </CardContent>
             </Card>
 
-            {/* Store profile comes back with Syncro Shop */}
+            {isSyncroVendor && <StoreProfileEditor />}
           </div>
         )}
 
