@@ -248,6 +248,14 @@ const data = {
         { title: "Instalar Finanzas", url: "/finanzas/instalar/" },
       ],
     },
+    {
+      title: "Syncro Shop",
+      url: "/dashboard/syncro/shop",
+      icon: IconBuildingStore,
+      items: [
+        { title: "Anuncios y Banners (Ads)", url: "/dashboard/syncro/shop" },
+      ],
+    },
     ...financeGroups.map((group, index) => ({
       title: group.title,
       url: financeUrl(group.sections[0].slug),

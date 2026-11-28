@@ -23,6 +23,11 @@ import type { CreateOrderInput } from './storefront.service';
 export class StorefrontController {
   constructor(private readonly storefront: StorefrontService) {}
 
+  @Get('public/ads')
+  getPublicAds() {
+    return this.storefront.getPublicAds();
+  }
+
   @Get('public/checkout/:businessId')
   getPublicCheckout(@Param('businessId') businessId: string) {
     return this.storefront.getPublicCheckout(businessId);

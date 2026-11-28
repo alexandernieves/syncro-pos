@@ -5,6 +5,7 @@ import { AdsPromoGrid } from "@/components/ads-promo-grid";
 import { StoreShelf } from "@/components/store/store-shelf";
 import { ProductGrid } from "@/components/store/product-grid";
 import { getHomeShelves, hasActiveFilters, searchCatalog, type CatalogFilters } from "@/lib/catalog";
+import { getPublicAds } from "@/lib/pos-api";
 
 type HomePageProps = {
   searchParams: Promise<CatalogFilters & { page?: string }>;
@@ -29,7 +30,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     );
   }
 
-  const shelves = await getHomeShelves();
+  const [shelves, adsConfig] = await Promise.all([getHomeShelves(), getPublicAds()]);
   return (
     <main className="mx-auto min-h-screen max-w-[1920px] px-4 pb-14 pt-6 sm:px-8 md:px-12 lg:px-16 xl:px-24">
       {shelves.length === 0 ? (
@@ -43,7 +44,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
             <div key={shelf.businessId} className="space-y-12">
               <StoreShelf shelf={shelf} priority={index === 0} />
               {/* Promotions after the first store */}
-              {index === 0 && <AdsPromoGrid />}
+              {index === 0 && <AdsPromoGrid config={adsConfig} />}
             </div>
           ))}
         </div>

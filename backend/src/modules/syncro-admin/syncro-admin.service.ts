@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { forgetSuspension } from './suspension';
+import { getShopAdsConfig, saveShopAdsConfig } from './shop-ads';
 
 export const BUSINESS_STATUSES = ['ACTIVE', 'TRIAL', 'SUSPENDED'] as const;
 export const PLANS = ['BASIC', 'PRO', 'ENTERPRISE'] as const;
@@ -16,6 +17,14 @@ const addMonths = (d: Date, months: number) => {
 @Injectable()
 export class SyncroAdminService {
   constructor(private prisma: PrismaService) {}
+
+  getShopAds() {
+    return getShopAdsConfig(this.prisma);
+  }
+
+  saveShopAds(input: any) {
+    return saveShopAdsConfig(this.prisma, input);
+  }
 
   private audit(adminId: string | undefined, businessId: string, action: string, details: Record<string, unknown>) {
     if (!adminId) return Promise.resolve();

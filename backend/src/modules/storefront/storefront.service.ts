@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SalesService } from '../sales/sales.service';
 import { CheckoutFormConfig, normalizeCheckoutForm } from './checkout-form';
+import { getShopAdsConfig } from '../syncro-admin/shop-ads';
 
 export type CreateOrderInput = {
   businessId: string;
@@ -39,6 +40,10 @@ export class StorefrontService {
   ) {}
 
   // ── Public: checkout configuration ─────────────────────────────────────────
+
+  getPublicAds() {
+    return getShopAdsConfig(this.prisma);
+  }
 
   async getPublicCheckout(businessId: string) {
     const { profile } = await this.getActiveVendor(businessId);

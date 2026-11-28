@@ -123,4 +123,18 @@ export class SyncroAdminController {
     const adminId = this.assertAdmin(req);
     return this.requests.setStatus(id, body ?? {}, adminId);
   }
+
+  // ── Syncro Shop Ads (Bento Banners) ────────────────────────────────────────
+
+  @Get('shop-ads')
+  getShopAds(@Req() req: any) {
+    this.assertAdmin(req);
+    return this.adminService.getShopAds();
+  }
+
+  @Put('shop-ads')
+  saveShopAds(@Body() body: any, @Req() req: any) {
+    this.assertAdmin(req);
+    return this.adminService.saveShopAds(body ?? {});
+  }
 }
