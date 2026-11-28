@@ -11,6 +11,9 @@ services:
     # pgvector: the schema uses the "vector" extension
     image: pgvector/pgvector:pg16
     restart: unless-stopped
+    networks:
+      default:
+        aliases: [ebanocontrol-db]
     environment:
       POSTGRES_DB: ebanocontrol
       POSTGRES_USER: ebano
@@ -159,8 +162,8 @@ services:
       default:
         aliases: [syncro-shop]
     environment:
-      DATABASE_URL: postgresql://ebano:${DB_PASSWORD}@db:5432/ebanocontrol
-      DIRECT_URL: postgresql://ebano:${DB_PASSWORD}@db:5432/ebanocontrol
+      DATABASE_URL: postgresql://ebano:${DB_PASSWORD}@ebanocontrol-db:5432/ebanocontrol
+      DIRECT_URL: postgresql://ebano:${DB_PASSWORD}@ebanocontrol-db:5432/ebanocontrol
       POS_API_URL: http://ebanocontrol-backend:9000
       NEXTAUTH_URL: ${SHOP_URL:-https://syncro.shop}
       NEXTAUTH_SECRET: ${SHOP_AUTH_SECRET:-syncro-shop-change-this-secret}
