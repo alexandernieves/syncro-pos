@@ -400,7 +400,7 @@ export default function SupportChatPage() {
   }, []);
 
   // AI Agent States
-  const [chatType, setChatType] = useState<"human" | "ai">("ai");
+  const [chatType, setChatType] = useState<"human" | "ai">("human");
   const [aiMessages, setAiMessages] = useState<any[]>([]);
   const [isAiLoading, setIsAiLoading] = useState(false);
 
@@ -1902,7 +1902,8 @@ export default function SupportChatPage() {
 
             {/* Single conversation item */}
             <div className="flex-1 p-2 space-y-1.5">
-              {/* Asistente IA */}
+              {/* Asistente IA (oculto temporalmente para comercios) */}
+              {false && (
               <div
                 onClick={() => {
                   setChatType("ai");
@@ -1937,6 +1938,7 @@ export default function SupportChatPage() {
                   </Badge>
                 )}
               </div>
+              )}
 
               {/* Soporte Humano */}
               <div
