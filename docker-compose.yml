@@ -150,6 +150,30 @@ services:
     depends_on:
       - backend
 
+  # Syncro Shop public marketplace (https://syncro.shop) connected directly to the POS database & backend
+  shop:
+    build:
+      context: ./shop
+    restart: unless-stopped
+    networks:
+      default:
+        aliases: [syncro-shop]
+    environment:
+      DATABASE_URL: postgresql://ebano:${DB_PASSWORD}@db:5432/ebanocontrol
+      DIRECT_URL: postgresql://ebano:${DB_PASSWORD}@db:5432/ebanocontrol
+      POS_API_URL: http://ebanocontrol-backend:9000
+      NEXTAUTH_URL: ${SHOP_URL:-https://syncro.shop}
+      NEXTAUTH_SECRET: ${SHOP_AUTH_SECRET:-syncro-shop-change-this-secret}
+      NEXT_PUBLIC_SITE_URL: ${SHOP_URL:-https://syncro.shop}
+      TZ: America/Caracas
+    ports:
+      - "${EBANO_BIND:-127.0.0.1}:${SHOP_PORT:-8096}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+
 volumes:
   db-data:
   uploads:

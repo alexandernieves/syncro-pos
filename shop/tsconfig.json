@@ -1,0 +1,60 @@
+{
+  // In this file we configure TypeScript — the language that adds types to JavaScript.
+  // When you run `npm run build`, TypeScript checks that we are not passing a string
+  // where a number is expected, which catches many bugs before users see them.
+  "compilerOptions": {
+    // "target" is which version of JavaScript we compile down to. ES2022 is modern and
+    // supported by current browsers; Next.js may transform further for older browsers.
+    "target": "ES2022",
+    // "lib" tells TypeScript which built-in APIs exist (DOM for browser, esnext for new JS).
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    // We write the app in TypeScript only — we do not mix plain .js files in src/.
+    "allowJs": false,
+    // Skip deep type-checking inside node_modules for faster `tsc` runs.
+    "skipLibCheck": true,
+    // "strict" turns on the strictest checks — highly recommended for learning good habits.
+    "strict": true,
+    // Next.js compiles TypeScript for us; we use tsc only to verify types, not to emit files.
+    "noEmit": true,
+    // Lets us `import fs from "fs"` style imports from CommonJS packages.
+    "esModuleInterop": true,
+    "module": "esnext",
+    // "bundler" resolution matches how Next.js/webpack resolve npm package "exports" fields.
+    "moduleResolution": "bundler",
+    // Allows `import data from "./file.json"` with typing.
+    "resolveJsonModule": true,
+    // Each file must be compilable on its own — required for Next.js fast refresh.
+    "isolatedModules": true,
+    // React 17+ JSX transform: you do not need `import React from "react"` in every file.
+    "jsx": "react-jsx",
+    // Caches type-check results between runs for speed.
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    // Path alias: `@/components/foo` resolves to `src/components/foo` — cleaner imports.
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    }
+  },
+  // Which files TypeScript should include when type-checking the project.
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts"
+  ],
+  // Never type-check third-party code inside node_modules.
+  "exclude": [
+    "node_modules"
+  ]
+}
