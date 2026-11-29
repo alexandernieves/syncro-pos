@@ -117,7 +117,7 @@ export class StorefrontService {
           : delivery.deliveryCost
         : 0;
 
-    const customFields = Object.fromEntries(
+    const customFields: Record<string, string> = Object.fromEntries(
       form.fields
         .filter(
           (f) =>
@@ -128,6 +128,22 @@ export class StorefrontService {
         )
         .map((f) => [f.label, normalizeCustomValue(f.type, values[f.id])]),
     );
+    const contactPref =
+      typeof values._contactPref === 'string' && values._contactPref.trim()
+        ? values._contactPref.trim().slice(0, 60)
+        : null;
+    if (contactPref) customFields['Preferencia de contacto'] = contactPref;
+    const gpsLat = Number(values._gpsLat);
+    const gpsLng = Number(values._gpsLng);
+    if (
+      Number.isFinite(gpsLat) &&
+      Number.isFinite(gpsLng) &&
+      Math.abs(gpsLat) <= 90 &&
+      Math.abs(gpsLng) <= 180 &&
+      (gpsLat !== 0 || gpsLng !== 0)
+    ) {
+      customFields['Ubicación GPS'] = `https://maps.google.com/?q=${gpsLat.toFixed(6)},${gpsLng.toFixed(6)}`;
+    }
 
     const order = await this.createWithUniqueCode((code) =>
       this.prisma.shopOrder.create({

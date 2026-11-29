@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { Search, MapPin, Calendar, Users } from "lucide-react";
+import { ArrowLeft, Search, MapPin, Calendar, Users, ShieldCheck } from "lucide-react";
 import { AuthButtons } from "@/components/auth-buttons";
 import { CartButton } from "@/components/cart-button";
 import { HomeSearchBar } from "@/components/home-search-bar";
@@ -113,6 +113,8 @@ export function HeaderClient({
     : "Filtros";
   const guestsText = queryParam || "¿Qué buscas?";
 
+  const isProductPage = pathname?.startsWith("/producto/") ?? false;
+
   // Show full search bar in Row 2 if unscrolled OR if user clicked search pill to expand header
   const showFullSearchBar = !isScrolled || isHeaderExpanded;
 
@@ -125,9 +127,29 @@ export function HeaderClient({
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-40 w-full bg-gradient-to-b from-[#FFF2EB] via-[#FAF5EE]/95 to-transparent pb-4 pt-3 backdrop-blur-md border-b-0 transition-all duration-300"
+      className={`sticky top-0 z-40 w-full bg-gradient-to-b from-[#FFF2EB] via-[#FAF5EE]/95 to-transparent backdrop-blur-md border-b-0 transition-all duration-300 ${
+        isProductPage ? "pb-2 pt-2 md:pb-4 md:pt-3" : "pb-4 pt-3"
+      }`}
     >
-      <div className="mx-auto max-w-[1920px] px-8 sm:px-12 md:px-16 lg:px-20 xl:px-24 2xl:px-28">
+      {/* Mobile-only ultra-compact distraction-free header on Product Pages (iOS/Android COD) */}
+      {isProductPage && (
+        <div className="flex items-center justify-between gap-2 px-4 py-1 md:hidden">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white/90 px-3 py-1.5 text-xs font-bold text-ink-800 shadow-2xs active:scale-95"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Tienda
+          </Link>
+          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-700">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Pagas al recibir
+          </span>
+          <CartButton />
+        </div>
+      )}
+
+      <div className={`mx-auto max-w-[1920px] px-8 sm:px-12 md:px-16 lg:px-20 xl:px-24 2xl:px-28 ${isProductPage ? "hidden md:block" : ""}`}>
         {/* ROW 1: Logo | Center Compact Search Pill (When Scrolled & Not Expanded) | Actions */}
         <div className="flex items-center justify-between gap-4 py-1">
           {/* Logo */}

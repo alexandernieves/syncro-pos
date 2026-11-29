@@ -6,8 +6,8 @@ import { ColumnDef } from "@tanstack/react-table";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import {
-  IconBrandWhatsapp, IconBuildingStore, IconCheck, IconClockHour4, IconEye, IconForms, IconPackage,
-  IconReceipt2, IconSettings, IconShoppingBag, IconStarFilled, IconTruckDelivery, IconWorld, IconX,
+  IconBrandWhatsapp, IconBuildingStore, IconCheck, IconClockHour4, IconEye, IconForms, IconMapPin, IconPackage,
+  IconPhone, IconReceipt2, IconSettings, IconShoppingBag, IconStarFilled, IconTruckDelivery, IconWorld, IconX,
 } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
@@ -23,7 +23,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-const SHOP_URL = "https://syncro.shop";
+const SHOP_URL = "https://shop.syncroagencia.com";
 
 type OrderItem = {
   id: string;
@@ -379,6 +379,16 @@ export default function SyncroShopPage() {
                   <Button variant="outline" className="gap-1.5 text-emerald-700" onClick={() => window.open(whatsappUrl(selected.customerPhone, customerMessage(selected, totalLabel)), "_blank")}>
                     <IconBrandWhatsapp size={16} /> Escribir al cliente
                   </Button>
+                  <Button variant="outline" className="gap-1.5 text-primary" asChild>
+                    <a href={`tel:${selected.customerPhone.replace(/[^\d+]/g, "")}`}>
+                      <IconPhone size={16} /> Llamar ahora
+                    </a>
+                  </Button>
+                  {typeof selected.customFields?.["Ubicación GPS"] === "string" && selected.customFields["Ubicación GPS"].startsWith("https://maps.google.com/") && (
+                    <Button variant="outline" className="gap-1.5 text-sky-700" onClick={() => window.open(String(selected.customFields?.["Ubicación GPS"]), "_blank")}>
+                      <IconMapPin size={16} /> Abrir en Google Maps
+                    </Button>
+                  )}
                 </div>
                 {selected.status === "PENDIENTE" && (
                   <p className="text-xs text-muted-foreground -mt-3">Al aprobar se registra la venta en el POS y se descuenta el inventario de la sucursal de cada producto.</p>
