@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useFormStatus } from "react-dom";
-import { ChevronDown, Package, Search, Store } from "lucide-react";
+import { ChevronDown, MapPin, Package, Search, SlidersHorizontal, Store } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { LocationMap } from "@/components/location-map";
 import {
@@ -211,39 +211,11 @@ export function HomeSearchBar({
         />
       ) : null}
 
-      <form action={action} className="rounded-[28px] border border-ink-300 p-2 shadow-xs md:rounded-full md:p-1.5">
-        {/* Mobile View */}
+      <form action={action} className="rounded-2xl border border-ink-200/90 bg-white p-1.5 shadow-xs md:rounded-full md:border-ink-300 md:p-1.5">
+        {/* Compact Mobile View (iOS & Android optimized) */}
         <div className="space-y-2 md:hidden">
-          <button
-            type="button"
-            onClick={() => setActivePanel(activePanel === "where" ? null : "where")}
-            className={`w-full rounded-2xl border px-4 py-2.5 text-left transition-all ${
-              activePanel === "where"
-                ? "border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20"
-                : "border-ink-200 bg-surface hover:bg-ink-100"
-            }`}
-          >
-            <span className="block text-xs font-bold text-ink-900">Ubicación</span>
-            <span className="block text-sm text-ink-600 truncate">
-              {location || "Selecciona tu ubicación"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActivePanel(activePanel === "filters" ? null : "filters")}
-            className={`w-full rounded-2xl border px-4 py-2.5 text-left transition-all ${
-              activePanel === "filters"
-                ? "border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20"
-                : "border-ink-200 bg-surface hover:bg-ink-100"
-            }`}
-          >
-            <span className="block text-xs font-bold text-ink-900">Filtros</span>
-            <span className="block text-sm text-ink-600 truncate">{filtersLabel}</span>
-          </button>
-
-          <label className="block w-full cursor-text rounded-2xl border border-ink-200 bg-surface px-4 py-2.5 text-left transition-all focus-within:border-brand-500 focus-within:bg-brand-50/40 focus-within:ring-2 focus-within:ring-brand-500/20 hover:bg-ink-100">
-            <span className="block text-xs font-bold text-ink-900">Buscar</span>
+          <div className="flex items-center gap-1.5 rounded-xl bg-ink-50/80 pl-3 pr-1 py-1 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-500/20">
+            <Search className="h-4 w-4 shrink-0 text-ink-400" />
             <input
               ref={mobileQueryRef}
               type="search"
@@ -257,12 +229,42 @@ export function HomeSearchBar({
                 setLiveOpen(true);
               }}
               placeholder="¿Qué estás buscando?"
-              className="block w-full bg-transparent text-sm text-ink-900 placeholder:text-ink-600 outline-none"
+              className="min-w-0 flex-1 bg-transparent py-1.5 text-base text-ink-900 placeholder:text-ink-500 outline-none"
             />
-          </label>
+            <button
+              type="submit"
+              className="shrink-0 rounded-lg bg-brand-500 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition active:scale-95"
+            >
+              Buscar
+            </button>
+          </div>
 
-          <div className="pt-1">
-            <SearchSubmitButton />
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActivePanel(activePanel === "where" ? null : "where")}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition ${
+                activePanel === "where"
+                  ? "border-brand-500 bg-brand-50 text-brand-700"
+                  : "border-ink-200 bg-surface text-ink-700"
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-brand-500" />
+              <span className="truncate">{location || "Ubicación"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActivePanel(activePanel === "filters" ? null : "filters")}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition ${
+                activePanel === "filters"
+                  ? "border-brand-500 bg-brand-50 text-brand-700"
+                  : "border-ink-200 bg-surface text-ink-700"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-brand-500" />
+              <span className="truncate">{filtersLabel === "Agregar filtros" ? "Filtros" : filtersLabel}</span>
+            </button>
           </div>
         </div>
 

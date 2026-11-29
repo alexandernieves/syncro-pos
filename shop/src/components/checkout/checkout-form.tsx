@@ -343,15 +343,43 @@ function FieldInput({ field, required, value, onChange }: {
       </div>
     );
   }
-  const htmlType = field.type === "tel" ? "tel" : field.type === "email" ? "email" : field.type === "number" ? "number" : "text";
-  const autoComplete = field.builtin === "name" ? "name" : field.builtin === "phone" ? "tel" : field.builtin === "email" ? "email" : field.builtin === "address" ? "street-address" : undefined;
+  const isPhoneField = field.type === "tel" || field.builtin === "phone";
+  if (isPhoneField) {
+    return (
+      <div>
+        {label}
+        <div className="flex items-stretch overflow-hidden rounded-xl border border-[#d6cfc2] bg-surface transition-all focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/20">
+          <div className="flex shrink-0 items-center gap-1.5 border-r border-[#d6cfc2] bg-[#f6efe4] px-3 text-sm font-extrabold text-ink-900 select-none">
+            <svg viewBox="0 0 32 32" className="h-4 w-4 shrink-0 fill-[#25D366]" aria-hidden="true">
+              <path d="M16.004 2.667C8.64 2.667 2.667 8.64 2.667 16c0 2.353.614 4.651 1.78 6.677L2.667 29.333l6.827-1.789A13.27 13.27 0 0 0 16.004 29.333C23.368 29.333 29.333 23.364 29.333 16c0-7.36-5.965-13.333-13.329-13.333zm7.768 18.841c-.324.912-1.894 1.741-2.611 1.852-.667.101-1.512.144-2.441-.153-.563-.18-1.287-.419-2.212-.819-3.892-1.682-6.433-5.611-6.628-5.871-.194-.26-1.584-2.108-1.584-4.021s1.001-2.852 1.357-3.241c.356-.389.777-.487 1.036-.487.259 0 .519.003.745.013.239.011.56-.091.876.668.324.778 1.101 2.692 1.199 2.887.097.194.162.421.032.681-.13.259-.194.421-.389.648-.194.227-.409.508-.583.681-.194.194-.396.405-.17.794.227.389 1.008 1.662 2.164 2.692 1.487 1.326 2.741 1.737 3.13 1.931.389.194.616.162.842-.097.227-.259.972-1.135 1.231-1.524.259-.389.519-.324.875-.194.356.13 2.268 1.07 2.657 1.264.389.194.648.292.745.454.097.162.097.94-.227 1.852z" />
+            </svg>
+            <span>+58</span>
+          </div>
+          <input
+            id={id}
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            value={text}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={field.placeholder || "412 123 4567"}
+            required={required}
+            className="min-w-0 flex-1 bg-transparent px-3.5 py-3 text-base sm:py-2.5 sm:text-sm text-ink-900 outline-none placeholder:text-ink-400"
+          />
+        </div>
+        {help}
+      </div>
+    );
+  }
+  const htmlType = field.type === "email" ? "email" : field.type === "number" ? "number" : "text";
+  const autoComplete = field.builtin === "name" ? "name" : field.builtin === "email" ? "email" : field.builtin === "address" ? "street-address" : undefined;
   return (
     <div>
       {label}
       <input
         id={id}
         type={htmlType}
-        inputMode={field.type === "tel" ? "tel" : field.type === "number" ? "decimal" : undefined}
+        inputMode={field.type === "number" ? "decimal" : undefined}
         autoComplete={autoComplete}
         value={text}
         onChange={(e) => onChange(e.target.value)}
@@ -391,7 +419,7 @@ function OrderSuccess({ result, phone, storeName, contactPref }: { result: Order
             href={whatsappLink(result.storeWhatsapp, `Hola ${storeName}, acabo de hacer el pedido ${result.code} en Syncro Shop por ${formatUSD(result.total)} (${contactPref}).`)}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-[#25D366] px-5 py-3.5 text-sm font-extrabold text-white shadow-sm transition hover:brightness-95 active:scale-[0.98]"
+            className="ss-anim-shine inline-flex items-center justify-center gap-2 rounded-xl border-b-[4px] border-[#189445] bg-[#25D366] px-5 py-3.5 text-sm font-extrabold text-white shadow-sm transition hover:brightness-95 active:translate-y-[2px] active:border-b-[2px]"
           >
             <MessageCircle className="h-4 w-4" /> Confirmar ahora por WhatsApp
           </a>

@@ -347,7 +347,7 @@ export function ProductPurchasePanel({
           type="button"
           onClick={handleAdd}
           disabled={soldOut || available < minQuantity}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-ink-300 bg-white px-5 py-3 text-sm font-bold text-ink-800 transition hover:border-ink-400 hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-ink-300 border-b-[3px] border-b-ink-400/80 bg-white px-5 py-3 text-sm font-bold text-ink-800 transition hover:bg-ink-50 active:translate-y-[1px] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {justAdded ? <Check className="h-4 w-4 text-emerald-600" /> : <ShoppingCart className="h-4 w-4" />}
           {soldOut

@@ -133,15 +133,27 @@ export function HeaderClient({
     >
       {/* Mobile-only ultra-compact distraction-free header on Product Pages (iOS/Android COD) */}
       {isProductPage && (
-        <div className="flex items-center justify-between gap-2 px-4 py-1 md:hidden">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white/90 px-3 py-1.5 text-xs font-bold text-ink-800 shadow-2xs active:scale-95"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Tienda
-          </Link>
-          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-700">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 md:hidden">
+          <div className="flex items-center gap-2">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1 rounded-xl border border-ink-200 bg-white/95 px-2.5 py-1.5 text-xs font-bold text-ink-800 shadow-2xs active:scale-95"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Volver
+            </Link>
+            <Link href="/" className="flex items-center gap-1.5">
+              <Image
+                src="/images/syncshop.png"
+                alt="Syncro Shop"
+                width={26}
+                height={26}
+                className="h-6 w-6 rounded-md object-contain"
+                unoptimized
+              />
+            </Link>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700 border border-emerald-200/70">
             <ShieldCheck className="h-3.5 w-3.5" />
             Pagas al recibir
           </span>
@@ -149,21 +161,21 @@ export function HeaderClient({
         </div>
       )}
 
-      <div className={`mx-auto max-w-[1920px] px-8 sm:px-12 md:px-16 lg:px-20 xl:px-24 2xl:px-28 ${isProductPage ? "hidden md:block" : ""}`}>
+      <div className={`mx-auto max-w-[1920px] px-4 sm:px-8 md:px-12 lg:px-16 xl:px-24 ${isProductPage ? "hidden md:block" : ""}`}>
         {/* ROW 1: Logo | Center Compact Search Pill (When Scrolled & Not Expanded) | Actions */}
-        <div className="flex items-center justify-between gap-4 py-1">
+        <div className="flex items-center justify-between gap-2.5 sm:gap-4 py-1">
           {/* Logo */}
-          <Link href="/" className="flex items-center gap-2.5 shrink-0 hover:opacity-90 transition-opacity">
+          <Link href="/" className="flex items-center gap-2 shrink-0 hover:opacity-90 transition-opacity">
             <Image
               src="/images/syncshop.png"
               alt="Syncro Shop Logo"
               width={36}
               height={36}
-              className="h-9 w-9 object-contain rounded-lg"
+              className="h-8 w-8 sm:h-9 sm:w-9 object-contain rounded-lg"
               priority
               unoptimized
             />
-            <span className="font-bold text-xl tracking-tight text-ink-900 hidden sm:inline">Syncro Shop</span>
+            <span className="font-bold text-base sm:text-xl tracking-tight text-ink-900">Syncro Shop</span>
           </Link>
 
           {/* Center Compact Search Pill (Visible ONLY when scrolled AND header is not expanded) */}
