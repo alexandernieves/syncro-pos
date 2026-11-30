@@ -12,7 +12,9 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { ShopifyVisualBuilder } from "./shopify-visual-builder";
 import {
+  IconArrowDown,
   IconArrowLeft,
+  IconArrowUp,
   IconBuildingStore,
   IconCheck,
   IconDeviceDesktop,
@@ -28,6 +30,7 @@ import {
   IconShieldCheck,
   IconSparkles,
   IconStarFilled,
+  IconTrash,
   IconTruckDelivery,
   IconTypography,
   IconVideo,
@@ -180,6 +183,7 @@ export function ProductImportModal({
   const [fontStyle, setFontStyle] = useState<FontStyle>("modern");
   const [useOriginalShopifyStyle, setUseOriginalShopifyStyle] = useState(true);
   const [editedShopifyHtml, setEditedShopifyHtml] = useState<string | null>(null);
+  const [editableModularBlocks, setEditableModularBlocks] = useState<Record<string, any>[]>([]);
   const [device, setDevice] = useState<"desktop" | "mobile">("mobile");
   const [publishing, setPublishing] = useState(false);
   const [blockNotice, setBlockNotice] = useState<string | null>(null);
@@ -199,6 +203,7 @@ export function ProductImportModal({
     setFontStyle("modern");
     setUseOriginalShopifyStyle(true);
     setEditedShopifyHtml(null);
+    setEditableModularBlocks([]);
     setDevice("mobile");
     setPublishing(false);
     setBlockNotice(null);
@@ -227,12 +232,30 @@ export function ProductImportModal({
         },
       ];
     }
-    const base = (preview.landingBlocks ?? []).filter((b) => b?.type !== "theme");
+    const base = editableModularBlocks.filter((b) => b?.type !== "theme");
     return [
       { id: "theme-cfg", type: "theme", accentColor, fontStyle },
       ...base,
     ];
-  }, [preview, editedShopifyHtml, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle]);
+  }, [preview, editedShopifyHtml, editableModularBlocks, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle]);
+
+  const moveModularBlock = (index: number, delta: number) => {
+    setEditableModularBlocks((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const removeModularBlock = (index: number) => {
+    setEditableModularBlocks((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const updateModularBlock = (index: number, patch: Record<string, any>) => {
+    setEditableModularBlocks((prev) => prev.map((b, i) => (i === index ? { ...b, ...patch } : b)));
+  };
 
   const activeFontFamily =
     FONT_PRESETS.find((f) => f.id === fontStyle)?.family || FONT_PRESETS[0].family;
@@ -292,6 +315,7 @@ export function ProductImportModal({
       setActivePhotoIdx(0);
       setUseOriginalShopifyStyle(Boolean(result.isShopify && result.shopifyCloneHtml));
       setEditedShopifyHtml(null);
+      setEditableModularBlocks((result.landingBlocks ?? []).filter((b) => b?.type !== "theme"));
       if (result.suggestedTheme?.accentColor) setAccentColor(result.suggestedTheme.accentColor);
       if (result.suggestedTheme?.fontStyle) setFontStyle(result.suggestedTheme.fontStyle);
       setStep("ready");
@@ -880,54 +904,93 @@ export function ProductImportModal({
                     </div>
                   </div>
 
-                  {/* RENDER EXACT SHOPIFY CLONE (HTML+CSS+JS) OR MODULAR BLOCKS FOR NON-SHOPIFY */}
-                  <div className="space-y-7 pt-2">
-                    {activeBlocks.map((b, idx) => {
-                      if (b.type === "theme") return null;
-                      if (b.type === "shopifyClone" && b.html) {
-                        return (
-                          <ShopifyClonePreviewFrame
-                            key={b.id || idx}
-                            html={b.html}
-                            deviceKey={`${device}-${preview.sourceUrl}`}
-                            accentColor={useOriginalShopifyStyle ? undefined : accentColor}
-                            fontFamily={useOriginalShopifyStyle ? undefined : activeFontFamily}
-                          />
-                        );
-                      }
+                  {/* EDITABLE MODULAR BLOCKS FOR NON-SHOPIFY (Move Up/Down, Inline Edit, Delete) */}
+                  <div className="space-y-6 pt-2">
+                    {editableModularBlocks.map((b, idx) => {
+                      const wrapBlock = (content: React.ReactNode) => (
+                        <div
+                          key={b.id || idx}
+                          className="group relative rounded-2xl border border-transparent p-1 transition hover:border-dashed hover:border-primary/70 hover:bg-primary/[0.02]"
+                        >
+                          <div className="absolute -top-3 right-2 z-10 hidden items-center gap-1 rounded-lg bg-slate-900 px-1.5 py-0.5 text-white shadow-md group-hover:flex">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveModularBlock(idx, -1)}
+                              className="rounded p-1 hover:bg-white/15 disabled:opacity-30"
+                              title="Subir bloque"
+                            >
+                              <IconArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === editableModularBlocks.length - 1}
+                              onClick={() => moveModularBlock(idx, 1)}
+                              className="rounded p-1 hover:bg-white/15 disabled:opacity-30"
+                              title="Bajar bloque"
+                            >
+                              <IconArrowDown className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeModularBlock(idx)}
+                              className="rounded p-1 text-rose-300 hover:bg-rose-600 hover:text-white"
+                              title="Eliminar bloque"
+                            >
+                              <IconTrash className="h-3 w-3" />
+                            </button>
+                          </div>
+                          {content}
+                        </div>
+                      );
+
                       if (b.type === "text") {
-                        return (
-                          <div key={b.id || idx} className="mx-auto max-w-2xl text-center space-y-2 px-2">
+                        return wrapBlock(
+                          <div className="mx-auto max-w-2xl text-center space-y-2 px-2">
                             {b.title && (
-                              <h3 className={cn("text-xl sm:text-3xl leading-tight text-slate-900", fontStyle === "bold" ? "font-black uppercase" : "font-black tracking-tight")}>
+                              <h3
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateModularBlock(idx, { title: e.currentTarget.textContent || "" })}
+                                className={cn("text-xl sm:text-3xl leading-tight text-slate-900 outline-none focus:ring-2 focus:ring-primary/30 rounded-lg", fontStyle === "bold" ? "font-black uppercase" : "font-black tracking-tight")}
+                              >
                                 {b.title}
                               </h3>
                             )}
-                            {b.body && <p className="text-xs sm:text-sm leading-relaxed text-slate-600">{b.body}</p>}
-                          </div>
+                            {b.body && (
+                              <p
+                                contentEditable
+                                suppressContentEditableWarning
+                                onBlur={(e) => updateModularBlock(idx, { body: e.currentTarget.textContent || "" })}
+                                className="text-xs sm:text-sm leading-relaxed text-slate-600 outline-none focus:ring-2 focus:ring-primary/30 rounded-lg"
+                              >
+                                {b.body}
+                              </p>
+                            )}
+                          </div>,
                         );
                       }
                       if (b.type === "image" && b.url) {
-                        return (
-                          <div key={b.id || idx} className="mx-auto max-w-2xl overflow-hidden rounded-3xl border bg-white shadow-xs">
+                        return wrapBlock(
+                          <div className="mx-auto max-w-2xl overflow-hidden rounded-3xl border bg-white shadow-xs">
                             <img src={b.url} alt="" className="w-full max-h-[460px] object-contain" />
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "video" && b.url) {
-                        return (
-                          <div key={b.id || idx} className="mx-auto max-w-2xl overflow-hidden rounded-3xl bg-slate-900 shadow-xs">
+                        return wrapBlock(
+                          <div className="mx-auto max-w-2xl overflow-hidden rounded-3xl bg-slate-900 shadow-xs">
                             {/\.(mp4|webm|mov)(\?|$)/i.test(b.url) ? (
                               <video src={b.url} autoPlay muted loop playsInline controls className="w-full" />
                             ) : (
                               <div className="p-6 text-center text-xs text-white">Video incrustado: {b.url}</div>
                             )}
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "slider" && Array.isArray(b.items)) {
-                        return (
-                          <div key={b.id || idx} className="space-y-3">
+                        return wrapBlock(
+                          <div className="space-y-3">
                             <div className="text-center space-y-1 px-2">
                               {b.title && <h3 className="text-lg sm:text-2xl font-black text-slate-900">{b.title}</h3>}
                               {b.subtitle && <p className="text-xs text-slate-600">{b.subtitle}</p>}
@@ -954,12 +1017,12 @@ export function ProductImportModal({
                                 </div>
                               ))}
                             </div>
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "comparison" && Array.isArray(b.rows)) {
-                        return (
-                          <div key={b.id || idx} className="space-y-3">
+                        return wrapBlock(
+                          <div className="space-y-3">
                             {b.title && <h3 className="text-center text-lg sm:text-2xl font-black text-slate-900">{b.title}</h3>}
                             <div className="overflow-hidden rounded-2xl border bg-white shadow-xs">
                               <div className="grid grid-cols-[1fr_76px_76px] items-center border-b text-[11px] font-bold">
@@ -989,12 +1052,12 @@ export function ProductImportModal({
                                 ))}
                               </div>
                             </div>
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "stats" && Array.isArray(b.items)) {
-                        return (
-                          <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-3.5 shadow-xs">
+                        return wrapBlock(
+                          <div className="rounded-2xl border bg-white p-5 space-y-3.5 shadow-xs">
                             <div className="text-center space-y-0.5">
                               {b.title && <h3 className="text-base sm:text-xl font-black text-slate-900">{b.title}</h3>}
                               {b.subtitle && <p className="text-[11px] text-slate-500">{b.subtitle}</p>}
@@ -1014,12 +1077,12 @@ export function ProductImportModal({
                                 </div>
                               ))}
                             </div>
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "benefits" && Array.isArray(b.items)) {
-                        return (
-                          <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-3">
+                        return wrapBlock(
+                          <div className="rounded-2xl border bg-white p-5 space-y-3">
                             <h3 className="text-center text-base font-black text-slate-900">{b.title}</h3>
                             <div className={cn("grid gap-2.5", device === "desktop" ? "sm:grid-cols-2" : "grid-cols-1")}>
                               {b.items.map((it: any, i: number) => (
@@ -1034,12 +1097,12 @@ export function ProductImportModal({
                                 </div>
                               ))}
                             </div>
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "testimonials" && Array.isArray(b.items)) {
-                        return (
-                          <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-3">
+                        return wrapBlock(
+                          <div className="rounded-2xl border bg-white p-5 space-y-3">
                             <h3 className="text-center text-base font-black text-slate-900">{b.title}</h3>
                             <div className={cn("grid gap-3", device === "desktop" ? "sm:grid-cols-2" : "grid-cols-1")}>
                               {b.items.map((r: any, i: number) => (
@@ -1052,12 +1115,12 @@ export function ProductImportModal({
                                 </div>
                               ))}
                             </div>
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "faq" && Array.isArray(b.items)) {
-                        return (
-                          <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-2">
+                        return wrapBlock(
+                          <div className="rounded-2xl border bg-white p-5 space-y-2">
                             <h3 className="text-center text-base font-black text-slate-900">{b.title}</h3>
                             {b.items.map((f: any, i: number) => (
                               <div key={i} className="rounded-xl bg-slate-50 p-3">
@@ -1065,22 +1128,29 @@ export function ProductImportModal({
                                 <p className="mt-1 text-[11px] text-slate-600">{f.answer}</p>
                               </div>
                             ))}
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "trust") {
-                        return (
-                          <div key={b.id || idx} className="grid grid-cols-3 gap-2 rounded-2xl border bg-white p-3 text-center">
+                        return wrapBlock(
+                          <div className="grid grid-cols-3 gap-2 rounded-2xl border bg-white p-3 text-center">
                             <div className="space-y-1"><IconShieldCheck className="mx-auto h-4 w-4" style={{ color: accentColor }} /><p className="text-[10px] font-bold">Pagas al recibir</p></div>
                             <div className="space-y-1"><IconPhoneCall className="mx-auto h-4 w-4" style={{ color: accentColor }} /><p className="text-[10px] font-bold">Te llamamos</p></div>
                             <div className="space-y-1"><IconTruckDelivery className="mx-auto h-4 w-4" style={{ color: accentColor }} /><p className="text-[10px] font-bold">Envío rápido</p></div>
-                          </div>
+                          </div>,
                         );
                       }
                       if (b.type === "cta") {
-                        return (
-                          <div key={b.id || idx} style={{ backgroundColor: accentColor }} className="rounded-3xl p-6 text-center text-white space-y-2 shadow-sm">
-                            <h3 className="text-lg font-black">{b.title}</h3>
+                        return wrapBlock(
+                          <div style={{ backgroundColor: accentColor }} className="rounded-3xl p-6 text-center text-white space-y-2 shadow-sm">
+                            <h3
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) => updateModularBlock(idx, { title: e.currentTarget.textContent || "" })}
+                              className="text-lg font-black outline-none"
+                            >
+                              {b.title}
+                            </h3>
                             {b.text && <p className="text-xs text-white/90">{b.text}</p>}
                             <span
                               style={{ color: accentColor }}
@@ -1088,7 +1158,7 @@ export function ProductImportModal({
                             >
                               {b.buttonLabel || "Pedir ahora"}
                             </span>
-                          </div>
+                          </div>,
                         );
                       }
                       return null;

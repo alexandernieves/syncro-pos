@@ -119,13 +119,13 @@ function addUniqueImage(map: Map<string, string>, url: string) {
  */
 function extractShopifyClone(html: string, baseUrl: URL): { isShopify: boolean; cloneHtml?: string } {
   const isShopify =
-    /cdn\.shopify\.com|Shopify\.theme|shopify-section|shopify-payment-button|<meta[^>]+name=["']shopify-/i.test(html);
+    /cdn\.shopify\.com|\/cdn\/shop\/|myshopify\.com|Shopify\.theme|window\.Shopify|shopify-section|shopify-payment-button|<meta[^>]+name=["']shopify-/i.test(
+      html,
+    );
   if (!isShopify) return { isShopify: false };
 
   const origin = baseUrl.origin;
   const headMatch = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(html);
-  const mainMatch = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html);
-  if (!mainMatch) return { isShopify: true };
 
   // 1. Collect all stylesheets, preconnects (Google Fonts), and <style> blocks from <head>
   const headHtml = headMatch?.[1] ?? '';
@@ -139,8 +139,27 @@ function extractShopifyClone(html: string, baseUrl: URL): { isShopify: boolean; 
     headAssets.push(tag);
   }
 
-  // 2. Keep the ENTIRE <main> HTML (extreme clone: buy-box + all rich sections, no header/footer)
-  let bodyFragment = mainMatch[1];
+  // 2. Extract the full visual product content:
+  //    a) Standard <main>...</main>
+  //    b) Truncated <main>... (if huge page cut off </main>)
+  //    c) Fallback to <body>...</body> stripping <header>, <footer>, <nav>
+  const mainMatch = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html);
+  let bodyFragment = '';
+  if (mainMatch && mainMatch[1].trim().length > 250) {
+    bodyFragment = mainMatch[1];
+  } else {
+    const openMain = /<main\b[^>]*>([\s\S]*)$/i.exec(html);
+    if (openMain && openMain[1].trim().length > 250) {
+      bodyFragment = openMain[1].replace(/<footer\b[\s\S]*$/i, '');
+    } else {
+      const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html) || /<body\b[^>]*>([\s\S]*)$/i.exec(html);
+      if (!bodyMatch) return { isShopify: true };
+      bodyFragment = bodyMatch[1]
+        .replace(/<header\b[^>]*>[\s\S]*?<\/header>/gi, '')
+        .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, '')
+        .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, '');
+    }
+  }
 
   // 3. Remove third-party <script> tags, noscript, cart drawers, and empty recommendation placeholders
   bodyFragment = bodyFragment
@@ -625,7 +644,7 @@ export class ProductImporterService {
           signal: AbortSignal.timeout(15_000),
         });
         if (res.ok) {
-          html = (await res.text()).slice(0, 750_000);
+          html = (await res.text()).slice(0, 1_500_000);
         }
       } catch (err) {
         this.logger.warn(`Fetch directo falló para ${sourceName}: ${err instanceof Error ? err.message : 'err'}`);
