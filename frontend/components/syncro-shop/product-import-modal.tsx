@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { API_URL } from "@/lib/constants";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -9,21 +9,33 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import {
   IconArrowLeft,
   IconBuildingStore,
   IconCheck,
+  IconDeviceDesktop,
+  IconDeviceMobile,
   IconEye,
+  IconFlame,
   IconLink,
   IconLoader2,
+  IconPhoneCall,
   IconPhoto,
   IconRocket,
   IconShieldCheck,
   IconSparkles,
   IconStarFilled,
   IconTruckDelivery,
+  IconVideo,
   IconWorld,
 } from "@tabler/icons-react";
+
+type ImportedStorySection = {
+  headline: string;
+  subheadline: string;
+  mediaUrl?: string;
+};
 
 type ImportedPreview = {
   sourceName: string;
@@ -33,12 +45,18 @@ type ImportedPreview = {
   title: string;
   description: string;
   images: string[];
+  videos?: string[];
   rating: { average: number; count: number } | null;
   badges: string[];
   specifications: { label: string; value: string }[];
+  benefits?: { title: string; text?: string }[];
+  faq?: { question: string; answer: string }[];
+  stories?: ImportedStorySection[];
   reviews: { name: string; text: string; rating: number }[];
   landingBlocks: Record<string, any>[];
 };
+
+type TemplateId = "viral" | "editorial" | "express";
 
 type ProductImportModalProps = {
   product: { id: string; name: string; price?: number; image?: string | null } | null;
@@ -49,10 +67,154 @@ type ProductImportModalProps = {
 
 const LOADING_STEPS = [
   "Conectando con la tienda online...",
-  "Extrayendo galería de imágenes y metadatos...",
+  "Extrayendo fotos, GIFs y videos del producto...",
   "Analizando reseñas, estrellas y especificaciones...",
-  "Redactando ficha de venta estilo Shopify con IA...",
+  "Armando plantillas de alta conversión con IA...",
 ];
+
+const TEMPLATES: { id: TemplateId; label: string; desc: string }[] = [
+  { id: "viral", label: "Shopify Viral (Baby Pop)", desc: "Titular grande centrado + foto/GIF gigante" },
+  { id: "editorial", label: "Editorial Premium", desc: "Hero inmersivo + bloques foto/texto" },
+  { id: "express", label: "Express Call Center", desc: "Directo al pedido + confianza rápida" },
+];
+
+function buildBlocksForTemplate(
+  template: TemplateId,
+  preview: ImportedPreview,
+  selectedImages: string[],
+): Record<string, any>[] {
+  const videos = preview.videos ?? [];
+  const stories = preview.stories ?? [];
+  const benefits = preview.benefits ?? [];
+  const faq = preview.faq ?? [];
+  const reviews = preview.reviews ?? [];
+  const mediaPool = [...videos, ...selectedImages.slice(1), ...selectedImages];
+  const pickMedia = (i: number) => stories[i]?.mediaUrl || mediaPool[i] || selectedImages[0];
+  const isVid = (u: string) => /\.(mp4|webm|mov)(\?|$)|youtube\.com|youtu\.be|vimeo\.com/i.test(u);
+
+  const trustBlock = {
+    id: "tpl-trust",
+    type: "trust",
+    items: [
+      { icon: "cash", title: "Pagas al recibir", text: "Sin tarjeta ni adelantos." },
+      { icon: "truck", title: "Envío rápido", text: "Delivery o retiro en tienda." },
+      { icon: "shield", title: "Confirmación directa", text: "Te llamamos o escribimos en minutos." },
+    ],
+  };
+
+  const ctaBlock = {
+    id: "tpl-cta",
+    type: "cta",
+    title: "¿Listo para recibirlo en tu puerta?",
+    text: "Pídelo hoy en 15 segundos y paga solo cuando lo tengas en tus manos.",
+    buttonLabel: "Pedir ahora",
+  };
+
+  const reviewsBlock =
+    reviews.length > 0
+      ? {
+          id: "tpl-reviews",
+          type: "testimonials",
+          title: preview.rating
+            ? `Valorado ★ ${preview.rating.average.toFixed(1)} (${preview.rating.count} opiniones)`
+            : "Lo que dicen quienes ya lo tienen",
+          items: reviews,
+        }
+      : null;
+
+  const faqBlock =
+    faq.length > 0
+      ? { id: "tpl-faq", type: "faq", title: "Preguntas frecuentes", items: faq }
+      : null;
+
+  const benefitsBlock =
+    benefits.length > 0
+      ? { id: "tpl-benefits", type: "benefits", title: "¿Por qué te va a encantar?", items: benefits }
+      : null;
+
+  if (template === "editorial") {
+    const blocks: Record<string, any>[] = [];
+    const heroImg = selectedImages[0] || preview.images[0];
+    if (heroImg && stories[0]) {
+      blocks.push({
+        id: "tpl-hero",
+        type: "hero",
+        url: heroImg,
+        title: stories[0].headline,
+        text: stories[0].subheadline,
+        buttonLabel: "Pedir ahora",
+      });
+    }
+    stories.forEach((st, i) => {
+      const m = pickMedia(i + 1) || heroImg;
+      if (m) {
+        blocks.push({
+          id: `tpl-it-${i}`,
+          type: "imageText",
+          url: m,
+          title: st.headline,
+          body: st.subheadline,
+          imageSide: i % 2 === 0 ? "left" : "right",
+        });
+      }
+    });
+    if (benefitsBlock) blocks.push(benefitsBlock);
+    if (reviewsBlock) blocks.push(reviewsBlock);
+    if (faqBlock) blocks.push(faqBlock);
+    blocks.push(trustBlock, ctaBlock);
+    return blocks;
+  }
+
+  if (template === "express") {
+    const blocks: Record<string, any>[] = [trustBlock];
+    if (benefitsBlock) blocks.push(benefitsBlock);
+    const firstMedia = pickMedia(0);
+    if (firstMedia && stories[0]) {
+      blocks.push({
+        id: "tpl-exp-t",
+        type: "text",
+        title: stories[0].headline,
+        body: stories[0].subheadline,
+      });
+      blocks.push({
+        id: "tpl-exp-m",
+        type: isVid(firstMedia) ? "video" : "image",
+        url: firstMedia,
+      });
+    }
+    if (reviewsBlock) blocks.push(reviewsBlock);
+    blocks.push(ctaBlock);
+    return blocks;
+  }
+
+  // Default: "viral" (Shopify Baby Pop style — big centered headline + big photo/GIF/video below)
+  const blocks: Record<string, any>[] = [];
+  const list = stories.length > 0
+    ? stories
+    : [{ headline: preview.title, subheadline: preview.description.split("\n")[0] || "", mediaUrl: pickMedia(0) }];
+
+  list.forEach((st, idx) => {
+    blocks.push({
+      id: `tpl-st-t-${idx}`,
+      type: "text",
+      title: st.headline,
+      body: st.subheadline,
+    });
+    const media = pickMedia(idx);
+    if (media) {
+      blocks.push({
+        id: `tpl-st-m-${idx}`,
+        type: isVid(media) ? "video" : "image",
+        url: media,
+      });
+    }
+    if (idx === 0 && benefitsBlock) blocks.push(benefitsBlock);
+  });
+  if (reviewsBlock) blocks.push(reviewsBlock);
+  if (faqBlock) blocks.push(faqBlock);
+  blocks.push(trustBlock, ctaBlock);
+  return blocks;
+}
 
 export function ProductImportModal({
   product,
@@ -66,8 +228,12 @@ export function ProductImportModal({
   const [showRawText, setShowRawText] = useState(false);
   const [loadingMsgIdx, setLoadingMsgIdx] = useState(0);
   const [preview, setPreview] = useState<ImportedPreview | null>(null);
+  const [customTitle, setCustomTitle] = useState("");
+  const [replaceName, setReplaceName] = useState(true);
   const [selectedImages, setSelectedImages] = useState<string[]>([]);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [template, setTemplate] = useState<TemplateId>("viral");
+  const [device, setDevice] = useState<"desktop" | "mobile">("mobile");
   const [publishing, setPublishing] = useState(false);
   const [blockNotice, setBlockNotice] = useState<string | null>(null);
 
@@ -78,8 +244,12 @@ export function ProductImportModal({
     setRawText("");
     setShowRawText(false);
     setPreview(null);
+    setCustomTitle(product.name);
+    setReplaceName(true);
     setSelectedImages([]);
     setActivePhotoIdx(0);
+    setTemplate("viral");
+    setDevice("mobile");
     setPublishing(false);
     setBlockNotice(null);
   }, [product?.id]);
@@ -87,13 +257,19 @@ export function ProductImportModal({
   useEffect(() => {
     if (step !== "loading") return;
     setLoadingMsgIdx(0);
-    const t = setInterval(() => {
-      setLoadingMsgIdx((i) => (i + 1) % LOADING_STEPS.length);
-    }, 2200);
+    const t = setInterval(() => setLoadingMsgIdx((i) => (i + 1) % LOADING_STEPS.length), 2200);
     return () => clearInterval(t);
   }, [step]);
 
+  const activeBlocks = useMemo(() => {
+    if (!preview) return [];
+    return buildBlocksForTemplate(template, preview, selectedImages);
+  }, [preview, template, selectedImages]);
+
   if (!product) return null;
+
+  const displayTitle = replaceName && customTitle.trim() ? customTitle.trim() : product.name;
+  const unitPrice = Number(product.price ?? 0);
 
   const handlePublishAsIs = async () => {
     setPublishing(true);
@@ -140,7 +316,8 @@ export function ProductImportModal({
         return;
       }
       setPreview(result);
-      setSelectedImages(result.images.slice(0, 5));
+      setCustomTitle(result.title || product.name);
+      setSelectedImages(result.images.slice(0, 12));
       setActivePhotoIdx(0);
       setStep("ready");
     } catch {
@@ -152,8 +329,8 @@ export function ProductImportModal({
   const toggleImage = (imgUrl: string) => {
     setSelectedImages((prev) => {
       if (prev.includes(imgUrl)) return prev.filter((u) => u !== imgUrl);
-      if (prev.length >= 5) {
-        toast.info("Máximo 5 imágenes por producto en Syncro Shop");
+      if (prev.length >= 12) {
+        toast.info("Máximo 12 imágenes en galería");
         return prev;
       }
       return [...prev, imgUrl];
@@ -172,16 +349,17 @@ export function ProductImportModal({
         },
         body: JSON.stringify({
           branchId: localStorage.getItem("currentBranchId") || undefined,
+          ...(replaceName && customTitle.trim() ? { name: customTitle.trim() } : {}),
           description: preview.description,
           images: selectedImages,
           specifications: preview.specifications,
-          landingBlocks: preview.landingBlocks,
+          landingBlocks: activeBlocks,
           publish: true,
         }),
       });
       const saved = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(saved.message || "No se pudo publicar");
-      toast.success(`"${product.name}" publicado con contenido importado en Syncro Shop`);
+      toast.success(`"${saved.name || displayTitle}" publicado en Syncro Shop`);
       onPublishedWithImport(saved);
       onClose();
     } catch (err: any) {
@@ -195,53 +373,39 @@ export function ProductImportModal({
 
   return (
     <Dialog open={Boolean(product)} onOpenChange={(open) => { if (!open && !publishing) onClose(); }}>
-      <DialogContent className={cn("overflow-hidden p-0", step === "preview" ? "sm:max-w-4xl" : "sm:max-w-xl")}>
-        {/* ── STEP 1: ASK YES / NO ── */}
+      <DialogContent className={cn("overflow-hidden p-0", step === "preview" ? "sm:max-w-5xl" : step === "ask" ? "sm:max-w-md" : "sm:max-w-xl")}>
+        {/* ── STEP 1: ULTRA-MINIMALIST ASK ── */}
         {step === "ask" && (
           <div className="p-6 space-y-5">
-            <DialogHeader>
-              <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                <IconSparkles className="h-6 w-6" />
+            <DialogHeader className="space-y-1.5">
+              <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <IconSparkles className="h-5 w-5" />
               </div>
-              <DialogTitle className="text-xl font-bold">
-                ¿Quieres importar contenido antes de publicar?
-              </DialogTitle>
-              <DialogDescription className="text-sm leading-relaxed">
-                Para <strong className="text-foreground">{product.name}</strong> puedes pegar un enlace de{" "}
-                <strong>Amazon, AliExpress, SHEIN, Mercado Libre o Shopify</strong> y traer fotos, descripción vendedora, especificaciones, estrellas y reseñas en segundos.
+              <DialogTitle className="text-lg font-bold">¿Importar contenido?</DialogTitle>
+              <DialogDescription className="text-xs">
+                Trae fotos, textos y bloques de venta desde otra tienda para <strong>{product.name}</strong>.
               </DialogDescription>
             </DialogHeader>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <Button
                 type="button"
                 variant="outline"
                 disabled={publishing}
                 onClick={handlePublishAsIs}
-                className="h-auto flex-col items-start gap-1 rounded-2xl border-2 p-4 text-left hover:border-foreground/30"
+                className="h-11 rounded-xl font-semibold"
               >
-                <span className="flex items-center gap-1.5 text-sm font-bold text-foreground">
-                  {publishing ? <IconLoader2 className="h-4 w-4 animate-spin" /> : <IconBuildingStore className="h-4 w-4" />}
-                  No, publicar así
-                </span>
-                <span className="text-xs font-normal text-muted-foreground">
-                  Publica al instante tal como está ahora.
-                </span>
+                {publishing ? <IconLoader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
+                No, publicar así
               </Button>
-
               <Button
                 type="button"
                 disabled={publishing}
                 onClick={() => setStep("url")}
-                className="h-auto flex-col items-start gap-1 rounded-2xl p-4 text-left shadow-md"
+                className="h-11 rounded-xl font-bold gap-1.5"
               >
-                <span className="flex items-center gap-1.5 text-sm font-bold">
-                  <IconSparkles className="h-4 w-4" />
-                  Sí, importar contenido
-                </span>
-                <span className="text-xs font-normal opacity-90">
-                  Pega una URL y arma una ficha que venda.
-                </span>
+                <IconSparkles className="h-4 w-4" />
+                Sí, importar
               </Button>
             </div>
           </div>
@@ -249,29 +413,19 @@ export function ProductImportModal({
 
         {/* ── STEP 2: URL INPUT ── */}
         {step === "url" && (
-          <form onSubmit={handleExtract} className="p-6 space-y-5">
+          <form onSubmit={handleExtract} className="p-6 space-y-4">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-lg font-bold">
                 <IconWorld className="h-5 w-5 text-primary" />
-                Importar contenido desde cualquier tienda
+                Pegar enlace del producto
               </DialogTitle>
               <DialogDescription className="text-xs">
-                Pega el enlace del producto. Extraeremos fotos, descripción, especificaciones, beneficios, preguntas frecuentes y reseñas sin tocar tu precio ni stock.
+                Amazon, AliExpress, SHEIN, Mercado Libre, Shopify o cualquier tienda online.
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex flex-wrap gap-1.5">
-              {["Amazon", "AliExpress", "SHEIN", "Mercado Libre", "Shopify", "Tiendas web"].map((store) => (
-                <Badge key={store} variant="secondary" className="text-[11px] font-medium">
-                  {store}
-                </Badge>
-              ))}
-            </div>
-
             <div className="space-y-2">
-              <Label htmlFor="import-url" className="text-xs font-semibold">
-                Enlace (URL) del producto
-              </Label>
+              <Label htmlFor="import-url" className="text-xs font-semibold">URL del producto</Label>
               <div className="relative">
                 <IconLink className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -279,7 +433,7 @@ export function ProductImportModal({
                   type="url"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
-                  placeholder="https://www.amazon.com/... o https://es.aliexpress.com/..."
+                  placeholder="https://..."
                   className="pl-9"
                   autoFocus
                 />
@@ -287,8 +441,8 @@ export function ProductImportModal({
             </div>
 
             {blockNotice && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
-                <strong>Aviso:</strong> {blockNotice}
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                {blockNotice}
               </div>
             )}
 
@@ -298,27 +452,25 @@ export function ProductImportModal({
                 onClick={() => setShowRawText((v) => !v)}
                 className="text-xs font-semibold text-primary hover:underline"
               >
-                {showRawText ? "Ocultar texto manual" : "¿La tienda tiene bloqueo? Pegar descripción/reseñas manualmente"}
+                {showRawText ? "Ocultar texto manual" : "Pegar texto/reseñas manualmente"}
               </button>
               {showRawText && (
                 <textarea
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
                   rows={4}
-                  placeholder="Copia y pega aquí el título, características o reseñas del producto desde tu navegador..."
-                  className="mt-2 w-full rounded-xl border bg-background p-3 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  placeholder="Pega aquí la descripción o reseñas copiadas..."
+                  className="mt-2 w-full rounded-xl border bg-background p-3 text-xs outline-none focus:border-primary"
                 />
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-1">
+            <div className="flex items-center justify-between pt-1">
               <Button type="button" variant="ghost" size="sm" onClick={() => setStep("ask")}>
-                <IconArrowLeft className="mr-1 h-4 w-4" />
-                Volver
+                <IconArrowLeft className="mr-1 h-4 w-4" /> Volver
               </Button>
               <Button type="submit" className="gap-1.5">
-                <IconSparkles className="h-4 w-4" />
-                Extraer contenido
+                <IconSparkles className="h-4 w-4" /> Extraer todo
               </Button>
             </div>
           </form>
@@ -327,55 +479,63 @@ export function ProductImportModal({
         {/* ── STEP 3: LOADING ── */}
         {step === "loading" && (
           <div className="flex flex-col items-center justify-center gap-4 px-6 py-14 text-center">
-            <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-              <IconLoader2 className="h-8 w-8 animate-spin" />
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <IconLoader2 className="h-7 w-7 animate-spin" />
             </div>
             <div className="space-y-1">
-              <p className="text-base font-bold text-foreground">{LOADING_STEPS[loadingMsgIdx]}</p>
-              <p className="text-xs text-muted-foreground">
-                Esto suele tardar entre 4 y 12 segundos.
-              </p>
+              <p className="text-sm font-bold text-foreground">{LOADING_STEPS[loadingMsgIdx]}</p>
+              <p className="text-xs text-muted-foreground">Extrayendo imágenes, GIFs, videos y reseñas...</p>
             </div>
           </div>
         )}
 
-        {/* ── STEP 4: READY (VER + PUBLICAR) ── */}
+        {/* ── STEP 4: READY (SUMMARY + NAME UPDATE + VER / PUBLICAR) ── */}
         {step === "ready" && preview && (
-          <div className="max-h-[85vh] overflow-y-auto p-6 space-y-5">
+          <div className="max-h-[85vh] overflow-y-auto p-6 space-y-4">
             <DialogHeader>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">
-                  Importado de {preview.sourceName}
-                </Badge>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">{preview.sourceName}</Badge>
                 {preview.rating && (
                   <Badge variant="secondary" className="gap-1">
-                    <IconStarFilled className="h-3.5 w-3.5 text-amber-500" />
+                    <IconStarFilled className="h-3 w-3 text-amber-500" />
                     {preview.rating.average.toFixed(1)} ({preview.rating.count})
                   </Badge>
                 )}
-                {preview.badges.map((b) => (
-                  <Badge key={b} variant="outline" className="text-[11px]">
-                    {b}
+                {(preview.videos?.length ?? 0) > 0 && (
+                  <Badge variant="outline" className="gap-1">
+                    <IconVideo className="h-3 w-3" /> {preview.videos!.length} video(s)
                   </Badge>
-                ))}
+                )}
               </div>
-              <DialogTitle className="pt-1 text-lg font-bold">
-                ¡Contenido listo para «{product.name}»!
-              </DialogTitle>
-              <DialogDescription className="text-xs">
-                Revisa las imágenes seleccionadas (máximo 5). Puedes tocar <strong>Ver</strong> para inspeccionar cómo quedará el perfil completo o <strong>Publicar</strong> directamente.
-              </DialogDescription>
+              <DialogTitle className="text-lg font-bold">Contenido importado</DialogTitle>
             </DialogHeader>
 
-            {/* Selectable Photos */}
-            {preview.images.length > 0 ? (
+            {/* Editable Imported Name */}
+            <div className="space-y-2 rounded-xl border bg-muted/20 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-bold">Cambiar nombre principal del producto</Label>
+                <Switch checked={replaceName} onCheckedChange={setReplaceName} />
+              </div>
+              {replaceName && (
+                <Input
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  className="bg-background text-sm font-semibold"
+                  placeholder="Nombre comercial del producto"
+                />
+              )}
+            </div>
+
+            {/* Selectable Multimedia (up to 12 photos/GIFs) */}
+            {preview.images.length > 0 && (
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-muted-foreground">
-                  Fotos detectadas ({selectedImages.length}/5 seleccionadas · toca para incluir o quitar)
+                  Multimedia detectada ({selectedImages.length}/{Math.min(12, preview.images.length)} seleccionadas)
                 </p>
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-5">
+                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6 max-h-48 overflow-y-auto pr-1">
                   {preview.images.map((imgUrl) => {
                     const active = selectedImages.includes(imgUrl);
+                    const isGif = /\.gif(\?|$)/i.test(imgUrl);
                     return (
                       <button
                         key={imgUrl}
@@ -383,12 +543,15 @@ export function ProductImportModal({
                         onClick={() => toggleImage(imgUrl)}
                         className={cn(
                           "relative aspect-square overflow-hidden rounded-xl border-2 bg-white transition",
-                          active ? "border-primary ring-2 ring-primary/20" : "border-border opacity-45 hover:opacity-80",
+                          active ? "border-primary ring-2 ring-primary/20" : "border-border opacity-40 hover:opacity-80",
                         )}
                       >
                         <img src={imgUrl} alt="" className="h-full w-full object-cover" />
+                        {isGif && (
+                          <span className="absolute left-1 bottom-1 rounded bg-black/75 px-1 text-[9px] font-bold text-white">GIF</span>
+                        )}
                         {active && (
-                          <span className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-white shadow">
+                          <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-white">
                             <IconCheck className="h-3 w-3" />
                           </span>
                         )}
@@ -397,38 +560,30 @@ export function ProductImportModal({
                   })}
                 </div>
               </div>
-            ) : (
-              <div className="flex items-center gap-2 rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
-                <IconPhoto className="h-4 w-4 shrink-0" />
-                No se detectaron fotos nuevas; se mantendrán las fotos actuales de tu producto.
-              </div>
             )}
 
-            {/* Extracted Summary Pills */}
-            <div className="grid grid-cols-3 gap-2 rounded-2xl border bg-muted/20 p-3 text-center">
+            <div className="grid grid-cols-3 gap-2 rounded-xl border bg-muted/20 p-2.5 text-center">
               <div>
-                <p className="text-base font-extrabold text-foreground">{preview.specifications.length}</p>
-                <p className="text-[11px] text-muted-foreground">Especificaciones</p>
+                <p className="text-sm font-extrabold">{preview.images.length + (preview.videos?.length ?? 0)}</p>
+                <p className="text-[10px] text-muted-foreground">Fotos / Videos</p>
               </div>
               <div className="border-x">
-                <p className="text-base font-extrabold text-foreground">{preview.landingBlocks.length}</p>
-                <p className="text-[11px] text-muted-foreground">Bloques de venta</p>
+                <p className="text-sm font-extrabold">{activeBlocks.length}</p>
+                <p className="text-[10px] text-muted-foreground">Bloques UI</p>
               </div>
               <div>
-                <p className="text-base font-extrabold text-foreground">{preview.reviews.length}</p>
-                <p className="text-[11px] text-muted-foreground">Reseñas</p>
+                <p className="text-sm font-extrabold">{preview.reviews.length}</p>
+                <p className="text-[10px] text-muted-foreground">Reseñas</p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+            <div className="flex items-center justify-between gap-2 border-t pt-3">
               <Button type="button" variant="ghost" size="sm" onClick={() => setStep("url")} disabled={publishing}>
-                <IconArrowLeft className="mr-1 h-4 w-4" />
-                Cambiar URL
+                <IconArrowLeft className="mr-1 h-4 w-4" /> Otra URL
               </Button>
               <div className="flex items-center gap-2">
                 <Button type="button" variant="outline" onClick={() => setStep("preview")} disabled={publishing} className="gap-1.5">
-                  <IconEye className="h-4 w-4" />
-                  Ver
+                  <IconEye className="h-4 w-4" /> Ver
                 </Button>
                 <Button type="button" onClick={handleApplyAndPublish} disabled={publishing} className="gap-1.5">
                   {publishing ? <IconLoader2 className="h-4 w-4 animate-spin" /> : <IconRocket className="h-4 w-4" />}
@@ -439,171 +594,350 @@ export function ProductImportModal({
           </div>
         )}
 
-        {/* ── STEP 5: FULL LIVE PROFILE PREVIEW ── */}
+        {/* ── STEP 5: REALISTIC FINAL PRESENTATION PREVIEW (DESKTOP + MOBILE + 3 TEMPLATES) ── */}
         {step === "preview" && preview && (
-          <div className="flex max-h-[90vh] flex-col">
-            <div className="flex items-center justify-between gap-3 border-b bg-muted/30 px-5 py-3">
+          <div className="flex max-h-[92vh] flex-col">
+            {/* Top Bar — pr-12 keeps Publish button cleanly clear of Dialog close X */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-3 pr-12">
               <Button type="button" variant="ghost" size="sm" onClick={() => setStep("ready")} disabled={publishing}>
-                <IconArrowLeft className="mr-1 h-4 w-4" />
-                Volver al resumen
+                <IconArrowLeft className="mr-1 h-4 w-4" /> Volver
               </Button>
-              <span className="hidden text-xs font-semibold text-muted-foreground sm:inline">
-                Vista previa del perfil en Syncro Shop
-              </span>
+
+              {/* Device Preview Switcher (Mobile iPhone / Desktop) */}
+              <div className="flex items-center gap-1 rounded-xl border bg-background p-1">
+                <button
+                  type="button"
+                  onClick={() => setDevice("mobile")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold transition",
+                    device === "mobile" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <IconDeviceMobile className="h-4 w-4" />
+                  Móvil
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDevice("desktop")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold transition",
+                    device === "desktop" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <IconDeviceDesktop className="h-4 w-4" />
+                  Escritorio
+                </button>
+              </div>
+
               <Button type="button" size="sm" onClick={handleApplyAndPublish} disabled={publishing} className="gap-1.5">
                 {publishing ? <IconLoader2 className="h-4 w-4 animate-spin" /> : <IconRocket className="h-4 w-4" />}
                 Publicar ahora
               </Button>
             </div>
 
-            <div className="overflow-y-auto bg-[#f8fafc] p-5 sm:p-7 space-y-6">
-              {/* Top 2-col product hero */}
-              <div className="grid gap-6 md:grid-cols-2 items-start">
-                <div className="space-y-3">
-                  <div className="aspect-square overflow-hidden rounded-2xl border bg-white flex items-center justify-center">
-                    {galleryForPreview[activePhotoIdx] ? (
-                      <img src={galleryForPreview[activePhotoIdx]} alt={product.name} className="h-full w-full object-contain" />
-                    ) : (
-                      <IconPhoto className="h-12 w-12 text-muted-foreground/30" />
-                    )}
-                  </div>
-                  {galleryForPreview.length > 1 && (
-                    <div className="flex gap-2 overflow-x-auto pb-1">
-                      {galleryForPreview.map((img, i) => (
-                        <button
-                          key={img + i}
-                          type="button"
-                          onClick={() => setActivePhotoIdx(i)}
-                          className={cn(
-                            "h-14 w-14 shrink-0 overflow-hidden rounded-xl border-2 bg-white",
-                            i === activePhotoIdx ? "border-primary" : "border-border opacity-70",
-                          )}
-                        >
-                          <img src={img} alt="" className="h-full w-full object-cover" />
-                        </button>
-                      ))}
-                    </div>
+            {/* Live Template Picker Bar */}
+            <div className="flex items-center gap-2 overflow-x-auto border-b bg-background px-4 py-2.5">
+              <span className="shrink-0 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                Plantilla UI:
+              </span>
+              {TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => setTemplate(tpl.id)}
+                  className={cn(
+                    "shrink-0 rounded-full border px-3 py-1 text-xs font-bold transition",
+                    template === tpl.id
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border text-muted-foreground hover:text-foreground",
                   )}
-                </div>
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
 
-                <div className="rounded-2xl border bg-white p-5 space-y-4 shadow-xs">
-                  <div className="flex flex-wrap gap-1.5">
-                    {preview.badges.map((b) => (
-                      <span key={b} className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary">
-                        {b}
-                      </span>
-                    ))}
-                  </div>
-                  <h2 className="text-xl font-black text-foreground leading-tight">{product.name}</h2>
-                  {preview.rating && (
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <div className="flex text-amber-400">
-                        {[1, 2, 3, 4, 5].map((n) => (
-                          <IconStarFilled key={n} className="h-3.5 w-3.5" />
-                        ))}
-                      </div>
-                      <span className="font-bold">{preview.rating.average.toFixed(1)}</span>
-                      <span className="text-muted-foreground">({preview.rating.count} opiniones)</span>
-                    </div>
-                  )}
-                  {product.price != null && (
-                    <div className="rounded-xl bg-[#FFF7F2] border border-[#f2dfd4] p-3">
-                      <p className="text-2xl font-black text-foreground">${Number(product.price).toFixed(2)}</p>
-                      <p className="text-xs text-emerald-700 font-semibold">Pagas solo al recibir · Tu precio real del POS</p>
-                    </div>
-                  )}
-                  <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-                    <div className="flex items-center gap-1.5 rounded-xl bg-muted/40 p-2.5 font-semibold">
-                      <IconShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+            {/* Preview Canvas */}
+            <div className="flex-1 overflow-y-auto bg-[#ece8e1] p-4 sm:p-6">
+              <div
+                className={cn(
+                  "mx-auto bg-[#f8fafc] transition-all duration-300",
+                  device === "mobile"
+                    ? "w-full max-w-[390px] overflow-hidden rounded-[38px] border-[10px] border-slate-900 shadow-2xl"
+                    : "w-full rounded-2xl border shadow-sm",
+                )}
+              >
+                {/* iPhone Status Bar when mobile */}
+                {device === "mobile" && (
+                  <div className="flex items-center justify-between bg-[#FFF2EB] px-5 pt-2.5 pb-1.5 text-[11px] font-bold text-slate-800 border-b border-orange-100">
+                    <span>← Volver</span>
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
                       Pagas al recibir
-                    </div>
-                    <div className="flex items-center gap-1.5 rounded-xl bg-muted/40 p-2.5 font-semibold">
-                      <IconTruckDelivery className="h-4 w-4 text-primary shrink-0" />
-                      Envío rápido
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Description & Specs */}
-              <div className="grid gap-5 md:grid-cols-2">
-                <div className="rounded-2xl border bg-white p-5 space-y-2">
-                  <h3 className="text-sm font-extrabold">Descripción</h3>
-                  <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">
-                    {preview.description}
-                  </p>
-                </div>
-
-                {preview.specifications.length > 0 && (
-                  <div className="rounded-2xl border bg-white p-5 space-y-2">
-                    <h3 className="text-sm font-extrabold">Especificaciones</h3>
-                    <dl className="divide-y rounded-xl border text-xs overflow-hidden">
-                      {preview.specifications.map((s) => (
-                        <div key={s.label} className="grid grid-cols-2 gap-2 px-3 py-2 odd:bg-muted/20">
-                          <dt className="font-semibold text-muted-foreground">{s.label}</dt>
-                          <dd className="font-medium text-foreground">{s.value}</dd>
-                        </div>
-                      ))}
-                    </dl>
+                    </span>
+                    <span>🛒</span>
                   </div>
                 )}
-              </div>
 
-              {/* Landing Blocks Preview */}
-              {preview.landingBlocks.map((b, idx) => {
-                if (b.type === "benefits" && Array.isArray(b.items)) {
-                  return (
-                    <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-3">
-                      <h3 className="text-sm font-extrabold">{b.title || "Beneficios"}</h3>
-                      <div className="grid gap-2.5 sm:grid-cols-2">
-                        {b.items.map((it: any, i: number) => (
-                          <div key={i} className="flex items-start gap-2 rounded-xl bg-muted/20 p-3">
-                            <IconCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                            <div>
-                              <p className="text-xs font-bold text-foreground">{it.title}</p>
-                              {it.text && <p className="text-[11px] text-muted-foreground">{it.text}</p>}
+                <div className={cn("space-y-6", device === "mobile" ? "p-4" : "p-6 sm:p-8")}>
+                  {/* HERO: Gallery + Real Final COD Purchase Panel */}
+                  <div className={cn("grid gap-6 items-start", device === "desktop" ? "md:grid-cols-2" : "grid-cols-1")}>
+                    {/* Gallery */}
+                    <div className="space-y-2.5">
+                      <div className="relative aspect-square overflow-hidden rounded-2xl border bg-white flex items-center justify-center">
+                        {galleryForPreview[activePhotoIdx] ? (
+                          <img src={galleryForPreview[activePhotoIdx]} alt={displayTitle} className="h-full w-full object-contain" />
+                        ) : (
+                          <IconPhoto className="h-12 w-12 text-muted-foreground/30" />
+                        )}
+                        <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-900 shadow-xs">
+                          <IconShieldCheck className="h-3 w-3 text-emerald-600" /> Pagas al recibir
+                        </span>
+                      </div>
+                      {galleryForPreview.length > 1 && (
+                        <div className="flex gap-1.5 overflow-x-auto pb-1">
+                          {galleryForPreview.map((img, i) => (
+                            <button
+                              key={img + i}
+                              type="button"
+                              onClick={() => setActivePhotoIdx(i)}
+                              className={cn(
+                                "h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 bg-white",
+                                i === activePhotoIdx ? "border-primary" : "border-border opacity-70",
+                              )}
+                            >
+                              <img src={img} alt="" className="h-full w-full object-cover" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Real Final Purchase Panel Preview (Packs + 3D Button + WhatsApp COD Form) */}
+                    <div className="rounded-2xl border bg-white p-4 sm:p-5 space-y-4 shadow-xs">
+                      <div className="flex flex-wrap gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                          <IconFlame className="h-3 w-3" /> Alta demanda
+                        </span>
+                        {preview.badges.map((b) => (
+                          <span key={b} className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold text-primary">
+                            {b}
+                          </span>
+                        ))}
+                      </div>
+
+                      <h2 className="text-xl font-black leading-tight text-slate-900">{displayTitle}</h2>
+
+                      {preview.rating && (
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <div className="flex text-amber-400">
+                            {[1, 2, 3, 4, 5].map((n) => <IconStarFilled key={n} className="h-3.5 w-3.5" />)}
+                          </div>
+                          <span className="font-bold">{preview.rating.average.toFixed(1)}</span>
+                          <span className="text-slate-500">({preview.rating.count} reseñas)</span>
+                        </div>
+                      )}
+
+                      <div className="rounded-xl border border-[#f2dfd4] bg-[#FFF7F2] p-3">
+                        <p className="text-2xl font-black text-slate-900">${unitPrice.toFixed(2)}</p>
+                        <p className="text-[11px] font-semibold text-emerald-700">IVA incluido · Pagas solo al recibir</p>
+                      </div>
+
+                      {/* Packs 1x / 2x / 3x Preview */}
+                      <div className="space-y-1.5">
+                        {[
+                          { q: 1, t: "1 Unidad", badge: null },
+                          { q: 2, t: "2 Unidades", badge: "MÁS POPULAR" },
+                          { q: 3, t: "3 Unidades", badge: "PACK AHORRO" },
+                        ].map((pk) => (
+                          <div
+                            key={pk.q}
+                            className={cn(
+                              "flex items-center justify-between rounded-xl border-2 px-3 py-2 text-xs",
+                              pk.q === 2 ? "border-primary bg-primary/5" : "border-slate-200 bg-white",
+                            )}
+                          >
+                            <div className="flex items-center gap-2 font-bold text-slate-900">
+                              <span>{pk.t}</span>
+                              {pk.badge && (
+                                <span className={cn("rounded-full px-1.5 py-0.5 text-[9px] font-black text-white", pk.q === 2 ? "bg-primary" : "bg-emerald-600")}>
+                                  {pk.badge}
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-black text-slate-900">${(unitPrice * pk.q).toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* 3D Tactile COD Button Preview */}
+                      <div
+                        style={{ backgroundColor: "#E4572E", borderBottomColor: "#8f3116" }}
+                        className="w-full rounded-xl border-b-[4px] py-3 text-center text-xs font-extrabold uppercase tracking-wide text-white shadow-md"
+                      >
+                        ⚡ COMPRAR AHORA · ${(unitPrice * 2).toFixed(2)}
+                      </div>
+
+                      {/* Mini COD Form Preview with WhatsApp +58 */}
+                      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                        <p className="text-[11px] font-extrabold text-slate-800">Completa tu pedido (pagas al recibir)</p>
+                        <div className="grid grid-cols-3 gap-1 text-[10px] font-bold">
+                          <span className="rounded-lg border border-primary bg-primary/10 py-1 text-center text-primary">📞 Llámenme</span>
+                          <span className="rounded-lg border bg-white py-1 text-center text-slate-600">💬 WhatsApp</span>
+                          <span className="rounded-lg border bg-white py-1 text-center text-slate-600">🕒 Tarde</span>
+                        </div>
+                        <div className="rounded-lg border bg-white px-2.5 py-1.5 text-[11px] text-slate-400">Nombre y apellido</div>
+                        <div className="flex overflow-hidden rounded-lg border border-[#d6cfc2] bg-white text-[11px]">
+                          <span className="bg-[#f6efe4] border-r border-[#d6cfc2] px-2 py-1.5 font-extrabold text-slate-900">🟢 +58</span>
+                          <span className="px-2.5 py-1.5 text-slate-400">412 123 4567</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* RENDER SELECTED TEMPLATE BLOCKS (Baby Pop / Editorial / Express) */}
+                  <div className="space-y-7 pt-2">
+                    {activeBlocks.map((b, idx) => {
+                      if (b.type === "text") {
+                        return (
+                          <div key={b.id || idx} className="mx-auto max-w-2xl text-center space-y-2 px-2">
+                            {b.title && (
+                              <h3 className="text-xl sm:text-3xl font-black leading-tight tracking-tight text-slate-900">
+                                {b.title}
+                              </h3>
+                            )}
+                            {b.body && <p className="text-xs sm:text-sm leading-relaxed text-slate-600">{b.body}</p>}
+                          </div>
+                        );
+                      }
+                      if (b.type === "image" && b.url) {
+                        return (
+                          <div key={b.id || idx} className="mx-auto max-w-2xl overflow-hidden rounded-3xl border bg-white shadow-xs">
+                            <img src={b.url} alt="" className="w-full max-h-[460px] object-contain" />
+                          </div>
+                        );
+                      }
+                      if (b.type === "video" && b.url) {
+                        return (
+                          <div key={b.id || idx} className="mx-auto max-w-2xl overflow-hidden rounded-3xl bg-slate-900 shadow-xs">
+                            {/\.(mp4|webm|mov)(\?|$)/i.test(b.url) ? (
+                              <video src={b.url} autoPlay muted loop playsInline controls className="w-full" />
+                            ) : (
+                              <div className="p-6 text-center text-xs text-white">Video incrustado: {b.url}</div>
+                            )}
+                          </div>
+                        );
+                      }
+                      if (b.type === "hero" && b.url) {
+                        return (
+                          <div key={b.id || idx} className="relative overflow-hidden rounded-3xl bg-slate-900 text-white p-6 sm:p-10">
+                            <img src={b.url} alt="" className="absolute inset-0 h-full w-full object-cover opacity-45" />
+                            <div className="relative max-w-md space-y-2">
+                              <h3 className="text-xl sm:text-3xl font-black leading-tight">{b.title}</h3>
+                              {b.text && <p className="text-xs sm:text-sm text-white/90">{b.text}</p>}
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                }
-                if (b.type === "testimonials" && Array.isArray(b.items)) {
-                  return (
-                    <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-3">
-                      <h3 className="text-sm font-extrabold">{b.title || "Reseñas"}</h3>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        {b.items.map((r: any, i: number) => (
-                          <div key={i} className="rounded-xl border bg-muted/10 p-3 space-y-1">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold">{r.name}</span>
-                              <span className="text-[11px] text-amber-500">{"★".repeat(r.rating || 5)}</span>
+                        );
+                      }
+                      if (b.type === "imageText" && b.url) {
+                        return (
+                          <div key={b.id || idx} className={cn("grid gap-4 items-center rounded-3xl border bg-white p-4", device === "desktop" ? "md:grid-cols-2" : "grid-cols-1")}>
+                            <img src={b.url} alt="" className="w-full rounded-2xl object-contain max-h-64" />
+                            <div className="space-y-1.5">
+                              {b.title && <h4 className="text-lg font-black text-slate-900">{b.title}</h4>}
+                              <p className="text-xs leading-relaxed text-slate-600">{b.body}</p>
                             </div>
-                            <p className="text-xs text-muted-foreground">“{r.text}”</p>
+                          </div>
+                        );
+                      }
+                      if (b.type === "benefits" && Array.isArray(b.items)) {
+                        return (
+                          <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-3">
+                            <h3 className="text-center text-base font-black text-slate-900">{b.title}</h3>
+                            <div className={cn("grid gap-2.5", device === "desktop" ? "sm:grid-cols-2" : "grid-cols-1")}>
+                              {b.items.map((it: any, i: number) => (
+                                <div key={i} className="flex items-start gap-2 rounded-xl bg-slate-50 p-3">
+                                  <IconCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                                  <div>
+                                    <p className="text-xs font-bold text-slate-900">{it.title}</p>
+                                    {it.text && <p className="text-[11px] text-slate-600">{it.text}</p>}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (b.type === "testimonials" && Array.isArray(b.items)) {
+                        return (
+                          <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-3">
+                            <h3 className="text-center text-base font-black text-slate-900">{b.title}</h3>
+                            <div className={cn("grid gap-3", device === "desktop" ? "sm:grid-cols-2" : "grid-cols-1")}>
+                              {b.items.map((r: any, i: number) => (
+                                <div key={i} className="rounded-xl border bg-slate-50/70 p-3 space-y-1">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-xs font-bold text-slate-900">{r.name}</span>
+                                    <span className="text-[11px] text-amber-500">{"★".repeat(r.rating || 5)}</span>
+                                  </div>
+                                  <p className="text-xs text-slate-600">“{r.text}”</p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (b.type === "faq" && Array.isArray(b.items)) {
+                        return (
+                          <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-2">
+                            <h3 className="text-center text-base font-black text-slate-900">{b.title}</h3>
+                            {b.items.map((f: any, i: number) => (
+                              <div key={i} className="rounded-xl bg-slate-50 p-3">
+                                <p className="text-xs font-bold text-slate-900">{f.question}</p>
+                                <p className="mt-1 text-[11px] text-slate-600">{f.answer}</p>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      }
+                      if (b.type === "trust") {
+                        return (
+                          <div key={b.id || idx} className="grid grid-cols-3 gap-2 rounded-2xl border bg-white p-3 text-center">
+                            <div className="space-y-1"><IconShieldCheck className="mx-auto h-4 w-4 text-emerald-600" /><p className="text-[10px] font-bold">Pagas al recibir</p></div>
+                            <div className="space-y-1"><IconPhoneCall className="mx-auto h-4 w-4 text-primary" /><p className="text-[10px] font-bold">Te llamamos</p></div>
+                            <div className="space-y-1"><IconTruckDelivery className="mx-auto h-4 w-4 text-slate-700" /><p className="text-[10px] font-bold">Envío rápido</p></div>
+                          </div>
+                        );
+                      }
+                      if (b.type === "cta") {
+                        return (
+                          <div key={b.id || idx} className="rounded-3xl bg-gradient-to-br from-[#f26b3a] to-[#d94d1e] p-6 text-center text-white space-y-2">
+                            <h3 className="text-lg font-black">{b.title}</h3>
+                            {b.text && <p className="text-xs text-white/90">{b.text}</p>}
+                            <span className="mt-2 inline-block rounded-xl border-b-[3px] border-orange-200 bg-white px-6 py-2 text-xs font-extrabold uppercase text-[#d94d1e]">
+                              {b.buttonLabel || "Pedir ahora"}
+                            </span>
+                          </div>
+                        );
+                      }
+                      return null;
+                    })}
+                  </div>
+
+                  {/* Specs */}
+                  {preview.specifications.length > 0 && (
+                    <div className="rounded-2xl border bg-white p-4 space-y-2">
+                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Especificaciones</h3>
+                      <dl className="divide-y rounded-xl border text-xs overflow-hidden">
+                        {preview.specifications.map((s) => (
+                          <div key={s.label} className="grid grid-cols-2 gap-2 px-3 py-2 odd:bg-slate-50">
+                            <dt className="font-semibold text-slate-600">{s.label}</dt>
+                            <dd className="font-medium text-slate-900">{s.value}</dd>
                           </div>
                         ))}
-                      </div>
+                      </dl>
                     </div>
-                  );
-                }
-                if (b.type === "faq" && Array.isArray(b.items)) {
-                  return (
-                    <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-2.5">
-                      <h3 className="text-sm font-extrabold">{b.title || "Preguntas frecuentes"}</h3>
-                      <div className="space-y-2">
-                        {b.items.map((f: any, i: number) => (
-                          <div key={i} className="rounded-xl bg-muted/20 p-3">
-                            <p className="text-xs font-bold text-foreground">{f.question}</p>
-                            <p className="mt-1 text-[11px] text-muted-foreground">{f.answer}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                }
-                return null;
-              })}
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}

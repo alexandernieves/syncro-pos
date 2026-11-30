@@ -3032,9 +3032,11 @@ export default function ProductosPage() {
         onPublishedWithImport={(saved) => {
           if (importModalProduct) {
             applyShopFields(importModalProduct.id, saved);
-            if (saved?.image) {
-              setProducts(prev => prev.map(item => item.id === importModalProduct.id ? { ...item, image: saved.image } : item));
-            }
+            setProducts(prev => prev.map(item => item.id === importModalProduct.id ? {
+              ...item,
+              ...(saved?.name ? { name: saved.name } : {}),
+              ...(saved?.image ? { image: saved.image } : {}),
+            } : item));
             load();
           }
         }}

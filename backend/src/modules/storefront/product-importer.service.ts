@@ -2,6 +2,12 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 
+export type ImportedStorySection = {
+  headline: string;
+  subheadline: string;
+  mediaUrl?: string;
+};
+
 export type ImportedProductPreview = {
   sourceName: string;
   sourceUrl: string;
@@ -10,9 +16,13 @@ export type ImportedProductPreview = {
   title: string;
   description: string;
   images: string[];
+  videos: string[];
   rating: { average: number; count: number } | null;
   badges: string[];
   specifications: { label: string; value: string }[];
+  benefits: { title: string; text?: string }[];
+  faq: { question: string; answer: string }[];
+  stories: ImportedStorySection[];
   reviews: { name: string; text: string; rating: number }[];
   landingBlocks: Record<string, any>[];
 };
@@ -56,15 +66,25 @@ function absolutizeUrl(raw: string, base: URL): string | null {
   }
 }
 
+function isGoodImageUrl(url: string): boolean {
+  if (/\.svg(\?|$)|sprite|favicon|icon|avatar|pixel|blank|spinner|flag|badge|1x1|spacer|placeholder/i.test(url)) {
+    return false;
+  }
+  return /\.(jpe?g|png|webp|gif)(\?|$)|images-amazon|alicdn|shein|mlstatic|shopify|cdn\.shopify|cloudfront|imgix|cloudinary/i.test(
+    url,
+  );
+}
+
 function extractFromHtml(html: string, baseUrl: URL) {
   const images = new Set<string>();
+  const videos = new Set<string>();
   let title = '';
   let description = '';
   let rating: { average: number; count: number } | null = null;
   const reviews: { name: string; text: string; rating: number }[] = [];
   const badges: string[] = [];
 
-  // 1. Parse JSON-LD Product schema (most reliable on Shopify, Amazon, MercadoLibre, WooCommerce)
+  // 1. Parse JSON-LD Product schema
   const ldMatches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
   for (const m of ldMatches) {
     try {
@@ -83,7 +103,7 @@ function extractFromHtml(html: string, baseUrl: URL) {
         for (const im of imgs) {
           const u = typeof im === 'string' ? im : im?.url;
           const abs = u ? absolutizeUrl(u, baseUrl) : null;
-          if (abs) images.add(abs);
+          if (abs && isGoodImageUrl(abs)) images.add(abs);
         }
         if (node.aggregateRating) {
           const avg = Number(node.aggregateRating.ratingValue);
@@ -98,7 +118,7 @@ function extractFromHtml(html: string, baseUrl: URL) {
           if (offer?.priceValidUntil || offer?.highPrice) badges.push('En oferta');
         }
         const revs = Array.isArray(node.review) ? node.review : node.review ? [node.review] : [];
-        for (const r of revs.slice(0, 6)) {
+        for (const r of revs.slice(0, 8)) {
           const text = decodeHtmlEntities(String(r?.reviewBody ?? r?.description ?? ''));
           if (text.length >= 12) {
             const author =
@@ -115,11 +135,11 @@ function extractFromHtml(html: string, baseUrl: URL) {
         }
       }
     } catch {
-      // Ignore malformed JSON-LD blocks
+      // Ignore malformed JSON-LD
     }
   }
 
-  // 2. OpenGraph / Meta tags fallback
+  // 2. OpenGraph / Meta tags
   const metaContent = (prop: string) => {
     const r1 = new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=["']([^"']+)["']`, 'i').exec(html);
     if (r1) return decodeHtmlEntities(r1[1]);
@@ -137,29 +157,66 @@ function extractFromHtml(html: string, baseUrl: URL) {
   for (const prop of ['og:image', 'og:image:secure_url', 'twitter:image']) {
     const raw = metaContent(prop);
     const abs = raw ? absolutizeUrl(raw, baseUrl) : null;
-    if (abs) images.add(abs);
+    if (abs && isGoodImageUrl(abs)) images.add(abs);
   }
 
-  // 3. Extract additional product images from <img> tags (skip tiny icons/sprites/svgs)
-  const imgMatches = html.matchAll(/<img[^>]+(?:data-old-hires|data-src|src)=["']([^"']+)["'][^>]*>/gi);
-  for (const m of imgMatches) {
-    const src = m[1];
-    if (/\.svg(\?|$)|sprite|logo|icon|avatar|pixel|blank|spinner|flag|badge|1x1/i.test(src)) continue;
-    const abs = absolutizeUrl(src, baseUrl);
-    if (abs && /\.(jpe?g|png|webp)(\?|$)|images-amazon|alicdn|shein|mlstatic|shopify|cdn/i.test(abs)) {
+  // 3. Extract ALL images & GIFs from <img>, data-src, data-old-hires, srcset and Shopify JSON
+  const imgAttrs = html.matchAll(
+    /<img[^>]+(?:data-old-hires|data-zoom-image|data-original|data-src|src)=["']([^"']+)["'][^>]*>/gi,
+  );
+  for (const m of imgAttrs) {
+    const abs = absolutizeUrl(m[1], baseUrl);
+    if (abs && isGoodImageUrl(abs)) {
       images.add(abs);
-      if (images.size >= 10) break;
+      if (images.size >= 24) break;
     }
   }
 
-  // 4. Clean visible text snippet for AI enrichment
+  // Also grab direct GIF / Shopify CDN image URLs embedded in scripts/JSON (very common on Shopify product pages!)
+  if (images.size < 24) {
+    const rawMedia = html.matchAll(
+      /(?:https?:)?\/\/[^"'\s<>\\]+\.(?:gif|webp|jpe?g|png)(?:\?[^"'\s<>\\]*)?/gi,
+    );
+    for (const m of rawMedia) {
+      const cleaned = m[0].replace(/\\u0026/g, '&').replace(/\\/g, '');
+      const abs = absolutizeUrl(cleaned, baseUrl);
+      if (abs && isGoodImageUrl(abs)) {
+        // Prefer GIFs and Shopify / product media
+        if (/\.gif(\?|$)|\/products\/|\/files\/|images-amazon|alicdn|shein|mlstatic/i.test(abs)) {
+          images.add(abs);
+          if (images.size >= 24) break;
+        }
+      }
+    }
+  }
+
+  // 4. Extract videos (MP4, WebM, YouTube, Vimeo)
+  const vidMatches = html.matchAll(
+    /(?:https?:)?\/\/[^"'\s<>\\]+\.(?:mp4|webm|mov)(?:\?[^"'\s<>\\]*)?/gi,
+  );
+  for (const m of vidMatches) {
+    const abs = absolutizeUrl(m[0].replace(/\\/g, ''), baseUrl);
+    if (abs) {
+      videos.add(abs);
+      if (videos.size >= 6) break;
+    }
+  }
+  const ytMatches = html.matchAll(
+    /https?:\/\/(?:www\.)?(?:youtube\.com\/(?:embed|watch\?v=)|youtu\.be\/|player\.vimeo\.com\/video\/)[^"'\s<>]+/gi,
+  );
+  for (const m of ytMatches) {
+    videos.add(m[0]);
+    if (videos.size >= 6) break;
+  }
+
+  // 5. Clean visible text snippet for AI
   const bodyText = decodeHtmlEntities(
     html
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
       .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
       .replace(/<[^>]+>/g, ' '),
-  ).slice(0, 6500);
+  ).slice(0, 7500);
 
   const looksBlocked =
     /captcha|robot check|verify you are human|access denied|cf-challenge|are you a robot|punish\?x5secdata/i.test(
@@ -169,7 +226,8 @@ function extractFromHtml(html: string, baseUrl: URL) {
   return {
     title,
     description,
-    images: [...images].slice(0, 8),
+    images: [...images].slice(0, 24),
+    videos: [...videos].slice(0, 6),
     rating,
     reviews,
     badges: [...new Set(badges)],
@@ -199,6 +257,7 @@ export class ProductImporterService {
       title: fallbackName,
       description: '',
       images: [] as string[],
+      videos: [] as string[],
       rating: null as { average: number; count: number } | null,
       reviews: [] as { name: string; text: string; rating: number }[],
       badges: [] as string[],
@@ -230,10 +289,10 @@ export class ProductImporterService {
             'Accept-Language': 'es-VE,es;q=0.9,en;q=0.8',
           },
           redirect: 'follow',
-          signal: AbortSignal.timeout(14_000),
+          signal: AbortSignal.timeout(15_000),
         });
         if (res.ok) {
-          html = (await res.text()).slice(0, 500_000);
+          html = (await res.text()).slice(0, 750_000);
         }
       } catch (err) {
         this.logger.warn(`Fetch directo falló para ${sourceName}: ${err instanceof Error ? err.message : 'err'}`);
@@ -245,26 +304,28 @@ export class ProductImporterService {
         extracted.looksBlocked = true;
       }
 
-      // If blocked or empty, return clean fallback instruction (never bypass CAPTCHAs)
       if ((extracted.looksBlocked || (!extracted.title && !extracted.description && extracted.images.length === 0)) && !rawText) {
         return {
           sourceName,
           sourceUrl: parsedUrl.toString(),
           blocked: true,
-          blockHint: `${sourceName} activó protección anti-bot en este enlace. Abre el producto en tu navegador, copia su descripción/reseñas y pégalo aquí abajo para que la IA arme tu ficha completa al instante.`,
+          blockHint: `${sourceName} activó protección anti-bot en este enlace. Copia la descripción/reseñas desde tu navegador y pégalas aquí abajo para armar tu ficha al instante.`,
           title: fallbackName || 'Producto importado',
           description: '',
           images: [],
+          videos: [],
           rating: null,
           badges: [],
           specifications: [],
+          benefits: [],
+          faq: [],
+          stories: [],
           reviews: [],
           landingBlocks: [],
         };
       }
     }
 
-    // Enrich & structure into high-converting Spanish Shopify COD content via OpenRouter AI
     const enriched = await this.enrichWithAi({
       sourceName,
       fallbackName,
@@ -272,6 +333,7 @@ export class ProductImporterService {
       description: extracted.description,
       bodyText: rawText || extracted.bodyText,
       images: extracted.images,
+      videos: extracted.videos,
       rating: extracted.rating,
       reviews: extracted.reviews,
       badges: extracted.badges,
@@ -291,64 +353,93 @@ export class ProductImporterService {
     description: string;
     bodyText: string;
     images: string[];
+    videos: string[];
     rating: { average: number; count: number } | null;
     reviews: { name: string; text: string; rating: number }[];
     badges: string[];
   }): Promise<Omit<ImportedProductPreview, 'sourceName' | 'sourceUrl'>> {
     const key = process.env.OPENROUTER_API_KEY;
-    const defaultResult = () => {
-      const desc = data.description || data.bodyText.slice(0, 500) || `Descubre ${data.title || data.fallbackName}, disponible con pago al recibir.`;
+    const pickStoryMedia = (idx: number) =>
+      data.videos[idx] || data.images[idx + 1] || data.images[idx] || data.images[0];
+
+    const buildDefault = () => {
+      const desc =
+        data.description ||
+        data.bodyText.slice(0, 500) ||
+        `Descubre ${data.title || data.fallbackName}, disponible con pago al recibir.`;
+      const stories: ImportedStorySection[] = [
+        {
+          headline: data.title || data.fallbackName || 'Diseñado para enamorar',
+          subheadline: desc.split('.')[0] || 'Calidad premium con entrega rápida y pago al recibir.',
+          mediaUrl: pickStoryMedia(0),
+        },
+      ];
       const blocks: Record<string, any>[] = [
+        {
+          id: randomUUID().slice(0, 8),
+          type: 'text',
+          title: stories[0].headline,
+          body: stories[0].subheadline,
+        },
+        ...(stories[0].mediaUrl
+          ? [{ id: randomUUID().slice(0, 8), type: data.videos[0] ? 'video' : 'image', url: stories[0].mediaUrl }]
+          : []),
         {
           id: randomUUID().slice(0, 8),
           type: 'trust',
           items: [
             { icon: 'cash', title: 'Pagas al recibir', text: 'Sin tarjeta ni adelantos.' },
             { icon: 'truck', title: 'Envío rápido', text: 'Delivery o retiro en tienda.' },
-            { icon: 'shield', title: 'Compra verificada', text: 'Confirmamos tu pedido por llamada o WhatsApp.' },
+            { icon: 'shield', title: 'Compra verificada', text: 'Confirmamos tu pedido en minutos.' },
           ],
         },
       ];
-      if (data.reviews.length > 0) {
-        blocks.unshift({
-          id: randomUUID().slice(0, 8),
-          type: 'testimonials',
-          title: 'Opiniones de compradores',
-          items: data.reviews.slice(0, 4),
-        });
-      }
       return {
         title: data.title || data.fallbackName || 'Producto',
         description: desc,
-        images: data.images.slice(0, 5),
+        images: data.images,
+        videos: data.videos,
         rating: data.rating,
         badges: data.badges,
         specifications: [],
-        reviews: data.reviews.slice(0, 5),
+        benefits: [],
+        faq: [],
+        stories,
+        reviews: data.reviews.slice(0, 6),
         landingBlocks: blocks,
       };
     };
 
-    if (!key) return defaultResult();
+    if (!key) return buildDefault();
 
     try {
-      const prompt = `Eres un experto en e-commerce estilo Shopify COD (pago contra entrega) en español latinoamericano.
-Recibes datos reales extraídos de una ficha de producto en "${data.sourceName}".
-Genera un JSON ESTRICTO (sin markdown) para convertir esta ficha en una página de venta de altísima conversión en español natural y persuasivo:
+      const prompt = `Eres un experto en tiendas Shopify COD de altísima conversión (estilo BebiLuna / HogarChic).
+Recibes datos reales de un producto en "${data.sourceName}".
+Devuelve un JSON ESTRICTO (sin markdown) en español latinoamericano natural y persuasivo:
 {
-  "title": "Nombre atractivo y claro en español (máx 80 caracteres)",
-  "description": "Descripción vendedora en español de 2 a 3 párrafos cortos enfocados en beneficios reales del producto.",
-  "badges": ["Hasta 2 etiquetas cortas basadas en los datos, ej: Más valorado, En oferta, Alta demanda"],
+  "title": "Nombre comercial vendedor y atractivo del producto en español (máx 75 caracteres)",
+  "description": "Descripción vendedora de 2 párrafos cortos enfocados en emoción y beneficios.",
+  "badges": ["Hasta 2 etiquetas cortas basadas en datos, ej: Más valorado, Alta demanda"],
+  "stories": [
+    {
+      "headline": "Titular emocional grande estilo Shopify (ej: La pijama que hará que tu bebé sea el más adorable y moderno)",
+      "subheadline": "Subtítulo cálido de 1-2 líneas explicando el beneficio principal"
+    },
+    {
+      "headline": "Segundo titular fuerte centrado en comodidad, calidad o practicidad",
+      "subheadline": "Subtítulo breve persuasivo"
+    }
+  ],
   "specifications": [{"label": "Característica", "value": "Valor"}],
-  "benefits": [{"title": "Beneficio corto", "text": "Explicación breve de 1 línea"}],
-  "faq": [{"question": "Pregunta frecuente de comprador", "answer": "Respuesta clara y tranquilizadora"}],
-  "reviews": [{"name": "Nombre", "text": "Reseña en español", "rating": 5}]
+  "benefits": [{"title": "Beneficio corto", "text": "Explicación de 1 línea"}],
+  "faq": [{"question": "Pregunta frecuente", "answer": "Respuesta clara"}],
+  "reviews": [{"name": "Nombre", "text": "Reseña traducida al español", "rating": 5}]
 }
 Reglas:
 - Traduce todo al español natural.
-- Usa las reseñas reales extraídas si existen (traducidas al español); si no había reseñas en el texto fuente, devuelve "reviews": [] (NO inventes reseñas falsas).
-- Máximo 6 especificaciones, 4 beneficios y 3 preguntas frecuentes.
-- No inventes precios ni garantías que no estén en el texto.`;
+- Usa reseñas reales extraídas si existen; si no había reseñas en la fuente, devuelve "reviews": [].
+- Incluye siempre exactamente 2 "stories" emocionales potentes (para mostrar título grande centrado + imagen/GIF grande debajo).
+- Máximo 6 especificaciones, 4 beneficios y 3 preguntas frecuentes.`;
 
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
@@ -369,17 +460,17 @@ Reglas:
                 descripcionExtraida: data.description,
                 calificacion: data.rating,
                 resenasExtraidas: data.reviews,
-                textoPagina: data.bodyText.slice(0, 5000),
+                textoPagina: data.bodyText.slice(0, 5500),
               }),
             },
           ],
           response_format: { type: 'json_object' },
-          max_tokens: 2200,
+          max_tokens: 2400,
         }),
         signal: AbortSignal.timeout(35_000),
       });
 
-      if (!res.ok) return defaultResult();
+      if (!res.ok) return buildDefault();
       const body = await res.json();
       const raw = String(body?.choices?.[0]?.message?.content ?? '').replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
       const ai = JSON.parse(raw);
@@ -405,6 +496,17 @@ Reglas:
             .slice(0, 4)
         : [];
 
+      const stories: ImportedStorySection[] = Array.isArray(ai.stories)
+        ? ai.stories
+            .map((s: any, idx: number) => ({
+              headline: String(s?.headline ?? '').trim().slice(0, 130),
+              subheadline: String(s?.subheadline ?? '').trim().slice(0, 240),
+              mediaUrl: pickStoryMedia(idx),
+            }))
+            .filter((s: ImportedStorySection) => s.headline)
+            .slice(0, 3)
+        : [];
+
       const reviews =
         Array.isArray(ai.reviews) && ai.reviews.length > 0
           ? ai.reviews
@@ -414,32 +516,39 @@ Reglas:
                 rating: Math.max(1, Math.min(5, Math.round(Number(r?.rating ?? 5) || 5))),
               }))
               .filter((r: any) => r.text)
-              .slice(0, 5)
-          : data.reviews.slice(0, 5);
+              .slice(0, 6)
+          : data.reviews.slice(0, 6);
 
       const badges = Array.isArray(ai.badges)
         ? [...new Set([...data.badges, ...ai.badges.map((b: any) => String(b).trim().slice(0, 30)).filter(Boolean)])].slice(0, 3)
         : data.badges;
 
+      // Default Shopify Viral ("Baby Pop") blocks: big centered headline + big image/GIF/video
       const landingBlocks: Record<string, any>[] = [];
-      if (benefits.length > 0) {
+      stories.forEach((st, idx) => {
         landingBlocks.push({
           id: randomUUID().slice(0, 8),
-          type: 'benefits',
-          title: '¿Por qué te va a encantar?',
-          items: benefits,
+          type: 'text',
+          title: st.headline,
+          body: st.subheadline,
         });
-      }
-      if (data.images.length >= 2 && ai.description) {
-        landingBlocks.push({
-          id: randomUUID().slice(0, 8),
-          type: 'imageText',
-          url: data.images[1],
-          title: 'Diseñado para el día a día',
-          body: String(ai.description).split('\n')[0].slice(0, 320),
-          imageSide: 'left',
-        });
-      }
+        if (st.mediaUrl) {
+          const isVid = /\.(mp4|webm|mov)(\?|$)|youtube\.com|youtu\.be|vimeo\.com/i.test(st.mediaUrl);
+          landingBlocks.push({
+            id: randomUUID().slice(0, 8),
+            type: isVid ? 'video' : 'image',
+            url: st.mediaUrl,
+          });
+        }
+        if (idx === 0 && benefits.length > 0) {
+          landingBlocks.push({
+            id: randomUUID().slice(0, 8),
+            type: 'benefits',
+            title: '¿Por qué te va a encantar?',
+            items: benefits,
+          });
+        }
+      });
       if (reviews.length > 0) {
         landingBlocks.push({
           id: randomUUID().slice(0, 8),
@@ -478,16 +587,20 @@ Reglas:
       return {
         title: String(ai.title || data.title || data.fallbackName || 'Producto').trim().slice(0, 120),
         description: String(ai.description || data.description || '').trim().slice(0, 2500),
-        images: data.images.slice(0, 8),
+        images: data.images,
+        videos: data.videos,
         rating: data.rating,
         badges,
         specifications: specs,
+        benefits,
+        faq,
+        stories,
         reviews,
         landingBlocks,
       };
     } catch (err) {
       this.logger.warn(`AI enrich fallback: ${err instanceof Error ? err.message : 'err'}`);
-      return defaultResult();
+      return buildDefault();
     }
   }
 
@@ -496,6 +609,7 @@ Reglas:
     productId: string,
     branchId: string | undefined,
     payload: {
+      name?: string;
       description?: string;
       images?: string[];
       specifications?: { label: string; value: string }[];
@@ -509,11 +623,16 @@ Reglas:
     });
     if (!product) throw new NotFoundException('Producto no encontrado');
 
+    const safeName =
+      typeof payload.name === 'string' && payload.name.trim().length >= 2
+        ? payload.name.trim().slice(0, 160)
+        : undefined;
+
     const safeImages = Array.isArray(payload.images)
       ? payload.images
           .map((u) => String(u ?? '').trim())
           .filter((u) => /^https?:\/\//i.test(u) || u.startsWith('/'))
-          .slice(0, 5)
+          .slice(0, 12)
       : [];
 
     const safeSpecs = Array.isArray(payload.specifications)
@@ -523,10 +642,10 @@ Reglas:
           .slice(0, 15)
       : undefined;
 
-    const safeBlocks = Array.isArray(payload.landingBlocks) ? payload.landingBlocks.slice(0, 12) : undefined;
+    const safeBlocks = Array.isArray(payload.landingBlocks) ? payload.landingBlocks.slice(0, 18) : undefined;
     const shouldPublish = payload.publish !== false;
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
       if (safeImages.length > 0) {
         await tx.productImage.deleteMany({ where: { productId } });
         await tx.productImage.createMany({
@@ -541,6 +660,7 @@ Reglas:
       return tx.product.update({
         where: { id: productId },
         data: {
+          ...(safeName ? { name: safeName } : {}),
           ...(typeof payload.description === 'string' && payload.description.trim()
             ? { description: payload.description.trim().slice(0, 4000) }
             : {}),
@@ -565,7 +685,5 @@ Reglas:
         },
       });
     });
-
-    return updated;
   }
 }

@@ -17,7 +17,7 @@ export function ProductLandingBlocks({ blocks, buyHref }: { blocks: LandingBlock
 
 function SectionTitle({ children }: { children?: string }) {
   if (!children) return null;
-  return <h2 className="mb-5 text-center text-2xl font-bold text-ink-900 md:text-3xl">{children}</h2>;
+  return <h2 className="mb-4 text-center text-2xl font-black leading-tight tracking-tight text-ink-900 sm:text-3xl md:text-4xl">{children}</h2>;
 }
 
 function Media({ url, alt }: { url: string; alt: string }) {
@@ -197,11 +197,11 @@ function LandingBlockView({ block, buyHref }: { block: LandingBlock; buyHref: st
 
     case "cta":
       return (
-        <section className="mx-auto max-w-4xl rounded-3xl bg-gradient-to-br from-brand-500 to-brand-600 p-8 text-center text-white md:p-12">
-          <h2 className="text-2xl font-bold md:text-3xl">{block.title}</h2>
+        <section className="mx-auto max-w-4xl rounded-3xl bg-gradient-to-br from-brand-500 to-brand-600 p-8 text-center text-white md:p-12 shadow-md">
+          <h2 className="text-2xl font-black tracking-tight md:text-3xl">{block.title}</h2>
           {block.text && <p className="mx-auto mt-3 max-w-xl text-white/90">{block.text}</p>}
-          <a href={buyHref} className="mt-6 inline-flex rounded-full bg-white px-8 py-3.5 font-semibold text-brand-700 shadow-sm hover:bg-brand-50">
-            {block.buttonLabel || "Lo quiero"}
+          <a href={buyHref} className="ss-anim-shine mt-6 inline-flex rounded-xl border-b-[4px] border-brand-200 bg-white px-8 py-3.5 text-sm font-extrabold uppercase tracking-wide text-brand-700 shadow-sm transition hover:bg-brand-50 active:translate-y-[2px]">
+            {block.buttonLabel || "Pedir ahora"}
           </a>
         </section>
       );

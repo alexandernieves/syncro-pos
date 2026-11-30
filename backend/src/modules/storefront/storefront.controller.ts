@@ -192,6 +192,7 @@ export class StorefrontController {
     @Body()
     body: {
       branchId?: string;
+      name?: string;
       description?: string;
       images?: string[];
       specifications?: { label: string; value: string }[];
