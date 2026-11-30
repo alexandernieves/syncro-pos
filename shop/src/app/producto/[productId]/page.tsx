@@ -80,8 +80,10 @@ export default async function ProductPage({ params }: ProductPageProps) {
         <span className="line-clamp-1 text-ink-800">{product.name}</span>
       </nav>
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-12">
-        <ProductGallery images={product.images} alt={product.name} />
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-12">
+        <div className="lg:sticky lg:top-28 lg:self-start">
+          <ProductGallery images={product.images} alt={product.name} />
+        </div>
 
         <div className={stickyPanel ? "lg:sticky lg:top-28 lg:self-start" : ""}>
           <div className="rounded-3xl border border-ink-200 bg-surface p-5 shadow-sm md:p-7">
