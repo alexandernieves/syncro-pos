@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { API_URL } from "@/lib/constants";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -45,6 +45,8 @@ type FontStyle = "modern" | "editorial" | "bold" | "minimal";
 type ImportedPreview = {
   sourceName: string;
   sourceUrl: string;
+  isShopify?: boolean;
+  shopifyCloneHtml?: string;
   blocked?: boolean;
   blockHint?: string;
   title: string;
@@ -93,6 +95,65 @@ const FONT_PRESETS: { id: FontStyle; label: string; family: string }[] = [
   { id: "minimal", label: "Minimal", family: '"Avenir Next", "Helvetica Neue", Helvetica, Arial, sans-serif' },
 ];
 
+function ShopifyClonePreviewFrame({
+  html,
+  accentColor,
+  fontFamily,
+  deviceKey,
+}: {
+  html: string;
+  accentColor?: string;
+  fontFamily?: string;
+  deviceKey: string;
+}) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(640);
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (!iframeRef.current || ev.source !== iframeRef.current.contentWindow) return;
+      if (ev.data?.type === "syncro-clone-height" && typeof ev.data.height === "number") {
+        setHeight(Math.max(240, Math.min(18000, Math.ceil(ev.data.height) + 12)));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  const syncTheme = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      {
+        type: "syncro-clone-theme",
+        accentColor: accentColor || "",
+        fontFamily: fontFamily || "",
+      },
+      "*",
+    );
+  };
+
+  useEffect(() => {
+    syncTheme();
+  }, [accentColor, fontFamily]);
+
+  return (
+    <div className="w-full overflow-hidden rounded-2xl border bg-white">
+      <iframe
+        key={deviceKey}
+        ref={iframeRef}
+        title="Clon visual de Shopify"
+        srcDoc={html}
+        onLoad={syncTheme}
+        sandbox="allow-scripts"
+        scrolling="no"
+        style={{ height: `${height}px` }}
+        className="block w-full border-0 overflow-hidden transition-[height] duration-200"
+      />
+    </div>
+  );
+}
+
 export function ProductImportModal({
   product,
   onClose,
@@ -111,6 +172,7 @@ export function ProductImportModal({
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [accentColor, setAccentColor] = useState("#F05822");
   const [fontStyle, setFontStyle] = useState<FontStyle>("modern");
+  const [useOriginalShopifyStyle, setUseOriginalShopifyStyle] = useState(true);
   const [device, setDevice] = useState<"desktop" | "mobile">("mobile");
   const [publishing, setPublishing] = useState(false);
   const [blockNotice, setBlockNotice] = useState<string | null>(null);
@@ -128,6 +190,7 @@ export function ProductImportModal({
     setActivePhotoIdx(0);
     setAccentColor("#F05822");
     setFontStyle("modern");
+    setUseOriginalShopifyStyle(true);
     setDevice("mobile");
     setPublishing(false);
     setBlockNotice(null);
@@ -140,14 +203,27 @@ export function ProductImportModal({
     return () => clearInterval(t);
   }, [step]);
 
+  const isShopifyClone = Boolean(preview?.isShopify && preview?.shopifyCloneHtml);
+
   const activeBlocks = useMemo(() => {
     if (!preview) return [];
+    if (preview.isShopify && preview.shopifyCloneHtml) {
+      return [
+        {
+          id: "shopify-clone",
+          type: "shopifyClone",
+          html: preview.shopifyCloneHtml,
+          sourceUrl: preview.sourceUrl,
+          ...(!useOriginalShopifyStyle ? { accentColor, fontStyle } : {}),
+        },
+      ];
+    }
     const base = (preview.landingBlocks ?? []).filter((b) => b?.type !== "theme");
     return [
       { id: "theme-cfg", type: "theme", accentColor, fontStyle },
       ...base,
     ];
-  }, [preview, accentColor, fontStyle]);
+  }, [preview, accentColor, fontStyle, useOriginalShopifyStyle]);
 
   const activeFontFamily =
     FONT_PRESETS.find((f) => f.id === fontStyle)?.family || FONT_PRESETS[0].family;
@@ -205,6 +281,7 @@ export function ProductImportModal({
       setCustomTitle(result.title || product.name);
       setSelectedImages(result.images.slice(0, 12));
       setActivePhotoIdx(0);
+      setUseOriginalShopifyStyle(Boolean(result.isShopify && result.shopifyCloneHtml));
       if (result.suggestedTheme?.accentColor) setAccentColor(result.suggestedTheme.accentColor);
       if (result.suggestedTheme?.fontStyle) setFontStyle(result.suggestedTheme.fontStyle);
       setStep("ready");
@@ -383,6 +460,9 @@ export function ProductImportModal({
             <DialogHeader>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">{preview.sourceName}</Badge>
+                {isShopifyClone && (
+                  <Badge className="bg-slate-900 text-white hover:bg-slate-900">Clon exacto HTML + CSS</Badge>
+                )}
                 {preview.rating && (
                   <Badge variant="secondary" className="gap-1">
                     <IconStarFilled className="h-3 w-3 text-amber-500" />
@@ -527,6 +607,20 @@ export function ProductImportModal({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-background px-4 py-2.5">
               {/* Accent Color Picker */}
               <div className="flex items-center gap-2">
+                {isShopifyClone && (
+                  <button
+                    type="button"
+                    onClick={() => setUseOriginalShopifyStyle(true)}
+                    className={cn(
+                      "rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition",
+                      useOriginalShopifyStyle
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-700"
+                        : "border-border text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    Original Shopify
+                  </button>
+                )}
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                   <IconPalette className="h-3.5 w-3.5" /> Color:
                 </span>
@@ -536,11 +630,14 @@ export function ProductImportModal({
                       key={c.hex}
                       type="button"
                       title={c.label}
-                      onClick={() => setAccentColor(c.hex)}
+                      onClick={() => {
+                        setUseOriginalShopifyStyle(false);
+                        setAccentColor(c.hex);
+                      }}
                       style={{ backgroundColor: c.hex }}
                       className={cn(
                         "h-5 w-5 rounded-full border transition-transform",
-                        accentColor.toLowerCase() === c.hex.toLowerCase()
+                        !useOriginalShopifyStyle && accentColor.toLowerCase() === c.hex.toLowerCase()
                           ? "scale-115 ring-2 ring-offset-2 ring-slate-900"
                           : "border-black/15 hover:scale-110",
                       )}
@@ -554,7 +651,10 @@ export function ProductImportModal({
                     <input
                       type="color"
                       value={accentColor}
-                      onChange={(e) => setAccentColor(e.target.value)}
+                      onChange={(e) => {
+                        setUseOriginalShopifyStyle(false);
+                        setAccentColor(e.target.value);
+                      }}
                       className="absolute inset-0 cursor-pointer opacity-0"
                     />
                   </label>
@@ -570,11 +670,14 @@ export function ProductImportModal({
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => setFontStyle(f.id)}
+                    onClick={() => {
+                      setUseOriginalShopifyStyle(false);
+                      setFontStyle(f.id);
+                    }}
                     style={{ fontFamily: f.family }}
                     className={cn(
                       "rounded-full border px-2.5 py-0.5 text-xs font-bold transition",
-                      fontStyle === f.id
+                      !useOriginalShopifyStyle && fontStyle === f.id
                         ? "border-slate-900 bg-slate-900 text-white"
                         : "border-border text-muted-foreground hover:text-foreground",
                     )}
@@ -727,10 +830,21 @@ export function ProductImportModal({
                     </div>
                   </div>
 
-                  {/* RENDER AI-CLONED STORE BLOCKS WITH LIVE COLOR & TYPOGRAPHY */}
+                  {/* RENDER EXACT SHOPIFY CLONE (HTML+CSS+JS) OR MODULAR BLOCKS FOR NON-SHOPIFY */}
                   <div className="space-y-7 pt-2">
                     {activeBlocks.map((b, idx) => {
                       if (b.type === "theme") return null;
+                      if (b.type === "shopifyClone" && b.html) {
+                        return (
+                          <ShopifyClonePreviewFrame
+                            key={b.id || idx}
+                            html={b.html}
+                            deviceKey={`${device}-${preview.sourceUrl}`}
+                            accentColor={useOriginalShopifyStyle ? undefined : accentColor}
+                            fontFamily={useOriginalShopifyStyle ? undefined : activeFontFamily}
+                          />
+                        );
+                      }
                       if (b.type === "text") {
                         return (
                           <div key={b.id || idx} className="mx-auto max-w-2xl text-center space-y-2 px-2">

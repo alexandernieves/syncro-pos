@@ -1,5 +1,6 @@
 import { Banknote, Check, Clock, RotateCcw, ShieldCheck, Star, Truck, X } from "lucide-react";
 import { videoEmbedUrl, type LandingBlock, type LandingFontStyle, type TrustIcon } from "@/lib/landing-blocks";
+import { ShopifyCloneFrame } from "./shopify-clone-frame";
 
 const TRUST_ICONS: Record<TrustIcon, typeof Truck> = { cash: Banknote, truck: Truck, shield: ShieldCheck, return: RotateCcw, star: Star, clock: Clock };
 
@@ -72,6 +73,16 @@ function LandingBlockView({
   switch (block.type) {
     case "theme":
       return null;
+
+    case "shopifyClone":
+      return (
+        <ShopifyCloneFrame
+          html={block.html}
+          buyHref={buyHref}
+          accentColor={block.accentColor}
+          fontStyle={block.fontStyle}
+        />
+      );
 
     case "image":
     case "video":

@@ -16,6 +16,8 @@ export type ImportedThemeSuggestion = {
 export type ImportedProductPreview = {
   sourceName: string;
   sourceUrl: string;
+  isShopify?: boolean;
+  shopifyCloneHtml?: string;
   blocked?: boolean;
   blockHint?: string;
   title: string;
@@ -79,6 +81,187 @@ function isGoodImageUrl(url: string): boolean {
   return /\.(jpe?g|png|webp|gif)(\?|$)|images-amazon|alicdn|shein|mlstatic|shopify|cdn\.shopify|cloudfront|imgix|cloudinary/i.test(
     url,
   );
+}
+
+/**
+ * Detects Shopify stores and extracts a pixel-faithful, self-contained HTML+CSS+JS
+ * clone of the product's visual landing sections (all sections after the main buy-box,
+ * or the rich product description if single-section). Strips external tracking/cart scripts
+ * and injects a clean Syncro runtime for auto-height, sliders, accordions, and buy CTA routing.
+ */
+function extractShopifyClone(html: string, baseUrl: URL): { isShopify: boolean; cloneHtml?: string } {
+  const isShopify =
+    /cdn\.shopify\.com|Shopify\.theme|shopify-section|shopify-payment-button|<meta[^>]+name=["']shopify-/i.test(html);
+  if (!isShopify) return { isShopify: false };
+
+  const origin = baseUrl.origin;
+  const headMatch = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(html);
+  const mainMatch = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html);
+  if (!mainMatch) return { isShopify: true };
+
+  // 1. Collect all stylesheets, preconnects (Google Fonts), and <style> blocks from <head>
+  const headHtml = headMatch?.[1] ?? '';
+  const headAssets: string[] = [];
+  const assetMatches = headHtml.matchAll(
+    /<link\b[^>]+rel=["'](?:stylesheet|preconnect|preload)["'][^>]*>|<style\b[^>]*>[\s\S]*?<\/style>/gi,
+  );
+  for (const m of assetMatches) {
+    const tag = m[0];
+    // Skip preload for JS scripts
+    if (/as=["']script["']/i.test(tag)) continue;
+    headAssets.push(tag);
+  }
+
+  // 2. Extract below-the-fold visual sections from <main> (everything after the first __main product buy-box)
+  const mainHtml = mainMatch[1];
+  const sectionStarts = [
+    ...mainHtml.matchAll(/<(?:section|div)\b[^>]+id=["']shopify-section-[^"']+["'][^>]*>/gi),
+  ];
+
+  let bodyFragment = '';
+  if (sectionStarts.length >= 2 && typeof sectionStarts[1].index === 'number') {
+    bodyFragment = mainHtml.slice(sectionStarts[1].index);
+  } else {
+    // Single-section Shopify theme: extract the rich description (.rte / .product__description)
+    const rteMatch =
+      /<div\b[^>]+class=["'][^"']*(?:product__description|product-description|rte)[^"']*["'][^>]*>[\s\S]*?<\/div>/i.exec(
+        mainHtml,
+      );
+    bodyFragment = rteMatch?.[0] ?? mainHtml;
+  }
+
+  // 3. Remove third-party <script> tags, noscript, cart forms/drawers, and empty recommendation placeholders
+  bodyFragment = bodyFragment
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '')
+    .replace(/<product-recommendations\b[\s\S]*?<\/product-recommendations>/gi, '');
+
+  // 4. Absolutize relative URLs & promote lazy-loaded images/GIFs so everything renders immediately
+  const fixUrls = (chunk: string) =>
+    chunk
+      .replace(/\b(href|src|poster)=["']\/\/([^"']+)["']/gi, '$1="https://$2"')
+      .replace(/\b(href|src|poster)=["']\/(?!\/)([^"']+)["']/gi, `$1="${origin}/$2"`)
+      .replace(/\bdata-src=["'](\/\/[^"']+|https?:\/\/[^"']+|\/[^"']+)["']/gi, (_, u) => {
+        const abs = u.startsWith('//') ? `https:${u}` : u.startsWith('/') ? `${origin}${u}` : u;
+        return `src="${abs}"`;
+      })
+      .replace(/\bdata-srcset=["']([^"']+)["']/gi, (_, s) => `srcset="${s.replace(/(^|,\s*)\/\//g, '$1https://')}"`)
+      .replace(/\bsrcset=["']([^"']+)["']/gi, (_, s) => `srcset="${s.replace(/(^|,\s*)\/\//g, '$1https://').replace(/(^|,\s*)\/(?!\/)/g, `$1${origin}/`)}"`)
+      .replace(/url\(\s*['"]?\/\/([^'")]+)['"]?\s*\)/gi, 'url("https://$1")')
+      .replace(/url\(\s*['"]?\/(?!\/)([^'")]+)['"]?\s*\)/gi, `url("${origin}/$1")`)
+      .replace(/\bloading=["']lazy["']/gi, 'loading="eager"');
+
+  const fixedHead = fixUrls(headAssets.join('\n'));
+  const fixedBody = fixUrls(bodyFragment);
+
+  // 5. Build self-contained cloned HTML document with Syncro interactive runtime JS
+  const doc = `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<base href="${origin}/" target="_blank" />
+${fixedHead}
+<style id="syncro-clone-base">
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: hidden !important;
+    background: transparent !important;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+  /* Force scroll-animated Shopify elements to be immediately visible */
+  .scroll-trigger,
+  .animate--slide-in,
+  .animate--fade-in,
+  .animate--ambient,
+  [data-aos],
+  .reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    visibility: visible !important;
+  }
+  /* Hide leftover Shopify predictive/cart/chat overlays */
+  cart-drawer, cart-notification, .shopify-chat, #shopify-chat, .klaviyo-form, [id*="judge_me_badge"], .announcement-bar {
+    display: none !important;
+  }
+  img, video { max-width: 100%; height: auto; }
+</style>
+<style id="syncro-clone-theme"></style>
+</head>
+<body>
+<main id="syncro-cloned-main">${fixedBody}</main>
+<script>
+(function(){
+  // 1. Auto-height reporting so parent iframe has zero scrollbars
+  function reportHeight() {
+    var main = document.getElementById('syncro-cloned-main');
+    var h = Math.max(
+      main ? Math.ceil(main.scrollHeight) : 0,
+      Math.ceil(document.body.scrollHeight),
+      200
+    );
+    window.parent.postMessage({ type: 'syncro-clone-height', height: h }, '*');
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(reportHeight).observe(document.body);
+  }
+  window.addEventListener('load', reportHeight);
+  setTimeout(reportHeight, 300);
+  setTimeout(reportHeight, 1000);
+  setTimeout(reportHeight, 2500);
+
+  // 2. Make Shopify slider/carousel prev-next buttons work natively
+  document.querySelectorAll('slider-component, .slider-mobile-gutter, .slideshow-component').forEach(function(comp){
+    var track = comp.querySelector('ul.slider, .slider, [id^="Slider-"]');
+    var prev = comp.querySelector('button[name="previous"], .slider-button--prev');
+    var next = comp.querySelector('button[name="next"], .slider-button--next');
+    if (track && prev) prev.addEventListener('click', function(e){ e.preventDefault(); track.scrollBy({ left: -track.clientWidth * 0.85, behavior: 'smooth' }); });
+    if (track && next) next.addEventListener('click', function(e){ e.preventDefault(); track.scrollBy({ left: track.clientWidth * 0.85, behavior: 'smooth' }); });
+  });
+
+  // 3. Intercept any CTA link / button / form inside cloned sections -> scroll to Syncro Shop #comprar
+  document.addEventListener('click', function(e){
+    var target = e.target && e.target.closest ? e.target.closest('a, button') : null;
+    if (!target) return;
+    if (target.closest('summary, details, .slider-button, [name="previous"], [name="next"], .accordion')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.parent.postMessage({ type: 'syncro-clone-buy' }, '*');
+  }, true);
+  document.addEventListener('submit', function(e){
+    e.preventDefault();
+    window.parent.postMessage({ type: 'syncro-clone-buy' }, '*');
+  }, true);
+
+  // 4. Live theme customization from parent (Color principal & Tipografía)
+  window.addEventListener('message', function(ev){
+    if (!ev.data || ev.data.type !== 'syncro-clone-theme') return;
+    var el = document.getElementById('syncro-clone-theme');
+    if (!el) return;
+    var css = '';
+    if (ev.data.fontFamily) {
+      css += 'body, h1, h2, h3, h4, h5, p, span, div, a, button { font-family: ' + ev.data.fontFamily + ' !important; }\\n';
+    }
+    if (ev.data.accentColor) {
+      css += ':root { --color-button: ' + ev.data.accentColor + '; --color-link: ' + ev.data.accentColor + '; }\\n'
+        + '.button, .btn, [class*="comparison"] th:nth-child(2), [class*="badge"] { background-color: ' + ev.data.accentColor + ' !important; border-color: ' + ev.data.accentColor + ' !important; }\\n';
+    }
+    el.textContent = css;
+    setTimeout(reportHeight, 100);
+  });
+})();
+</script>
+</body>
+</html>`;
+
+  // Keep payload safe for JSONB storage (up to 240KB)
+  if (doc.length > 240_000) {
+    return { isShopify: true, cloneHtml: doc.slice(0, 238_000) + '</main></body></html>' };
+  }
+  return { isShopify: true, cloneHtml: doc };
 }
 
 function extractFromHtml(html: string, baseUrl: URL) {
@@ -325,8 +508,10 @@ export class ProductImporterService {
         this.logger.warn(`Fetch directo falló para ${sourceName}: ${err instanceof Error ? err.message : 'err'}`);
       }
 
+      let shopifyClone: { isShopify: boolean; cloneHtml?: string } = { isShopify: false };
       if (html) {
         extracted = extractFromHtml(html, parsedUrl);
+        shopifyClone = extractShopifyClone(html, parsedUrl);
       } else {
         extracted.looksBlocked = true;
       }
@@ -335,6 +520,7 @@ export class ProductImporterService {
         return {
           sourceName,
           sourceUrl: parsedUrl.toString(),
+          isShopify: shopifyClone.isShopify,
           blocked: true,
           blockHint: `${sourceName} activó protección anti-bot en este enlace. Copia la descripción/reseñas desde tu navegador y pégalas aquí abajo para armar tu ficha al instante.`,
           title: fallbackName || 'Producto importado',
@@ -352,6 +538,42 @@ export class ProductImporterService {
           landingBlocks: [],
         };
       }
+
+      const enriched = await this.enrichWithAi({
+        sourceName,
+        fallbackName,
+        title: extracted.title,
+        description: extracted.description,
+        bodyText: rawText || extracted.bodyText,
+        images: extracted.images,
+        videos: extracted.videos,
+        rating: extracted.rating,
+        reviews: extracted.reviews,
+        badges: extracted.badges,
+        layoutSignals: extracted.layoutSignals,
+      });
+
+      // For Shopify URLs: replace landingBlocks with the exact HTML+CSS+JS clone of the store!
+      const finalLandingBlocks =
+        shopifyClone.isShopify && shopifyClone.cloneHtml
+          ? [
+              {
+                id: 'shopify-clone',
+                type: 'shopifyClone',
+                html: shopifyClone.cloneHtml,
+                sourceUrl: parsedUrl.toString(),
+              },
+            ]
+          : enriched.landingBlocks;
+
+      return {
+        sourceName: shopifyClone.isShopify ? `${sourceName} (Shopify)` : sourceName,
+        sourceUrl: parsedUrl.toString(),
+        isShopify: shopifyClone.isShopify,
+        shopifyCloneHtml: shopifyClone.cloneHtml,
+        ...enriched,
+        landingBlocks: finalLandingBlocks,
+      };
     }
 
     const enriched = await this.enrichWithAi({
@@ -370,7 +592,8 @@ export class ProductImporterService {
 
     return {
       sourceName,
-      sourceUrl: parsedUrl?.toString() ?? '',
+      sourceUrl: '',
+      isShopify: false,
       ...enriched,
     };
   }

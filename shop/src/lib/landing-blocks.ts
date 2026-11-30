@@ -7,6 +7,7 @@ export type LandingFontStyle = "modern" | "editorial" | "bold" | "minimal";
 
 export type LandingBlock =
   | { id: string; type: "theme"; accentColor: string; fontStyle: LandingFontStyle }
+  | { id: string; type: "shopifyClone"; html: string; sourceUrl?: string; accentColor?: string; fontStyle?: LandingFontStyle }
   | { id: string; type: "image"; url: string; caption?: string }
   | { id: string; type: "video"; url: string; caption?: string }
   | { id: string; type: "text"; title?: string; body: string }
@@ -27,6 +28,7 @@ export type TrustIcon = "cash" | "truck" | "shield" | "return" | "star" | "clock
 
 const TYPES = new Set([
   "theme",
+  "shopifyClone",
   "image",
   "video",
   "text",
@@ -54,6 +56,8 @@ export function parseLandingBlocks(value: unknown): LandingBlock[] {
     switch (b.type) {
       case "theme":
         return typeof b.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(b.accentColor);
+      case "shopifyClone":
+        return typeof b.html === "string" && (b.html as string).length > 50;
       case "image":
       case "video":
         return typeof b.url === "string" && b.url.length > 0;
