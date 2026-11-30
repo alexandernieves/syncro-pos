@@ -221,8 +221,22 @@ ${fixedHead}
     display: none !important;
   }
   img, video { max-width: 100%; height: auto; }
-  /* Clean active thumbnail highlight */
+  /* Clean active thumbnail, bundle & variant highlights */
   .syncro-thumb-active { outline: 2px solid #111827 !important; outline-offset: 2px; opacity: 1 !important; }
+  .syncro-bundle-active { outline: 2px solid #111827 !important; box-shadow: 0 0 0 3px rgba(17,24,39,0.12) !important; }
+  .syncro-pill-active { background: #111827 !important; color: #ffffff !important; border-color: #111827 !important; }
+  /* Built-in viral button & element animations */
+  @keyframes syncroShine { 0% { left: -75%; } 100% { left: 135%; } }
+  @keyframes syncroPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+  @keyframes syncroShake { 0%, 82%, 100% { transform: translateX(0); } 86% { transform: translateX(-4px); } 90% { transform: translateX(4px); } 94% { transform: translateX(-3px); } 98% { transform: translateX(3px); } }
+  @keyframes syncroBounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+  @keyframes syncroFloat { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-6px); } }
+  .syncro-anim-shine { position: relative !important; overflow: hidden !important; }
+  .syncro-anim-shine::after { content: "" !important; position: absolute !important; top: 0; left: -75%; width: 45%; height: 100%; background: linear-gradient(120deg, transparent, rgba(255,255,255,0.48), transparent); transform: skewX(-22deg); animation: syncroShine 2.4s ease-in-out infinite; pointer-events: none; }
+  .syncro-anim-pulse { animation: syncroPulse 1.8s ease-in-out infinite !important; }
+  .syncro-anim-shake { animation: syncroShake 3.2s ease-in-out infinite !important; }
+  .syncro-anim-bounce { animation: syncroBounce 1.5s ease-in-out infinite !important; }
+  .syncro-anim-float { animation: syncroFloat 2.8s ease-in-out infinite !important; }
 </style>
 <style id="syncro-clone-theme"></style>
 </head>
@@ -291,34 +305,59 @@ ${fixedHead}
     if (track && next) next.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); track.scrollBy({ left: track.clientWidth * 0.85, behavior: 'smooth' }); }, true);
   });
 
-  // 3. Interactive variant pills & bundle/quantity selectors
+  // 3. Interactive checkboxes, variant pills & bundle/quantity selectors
   document.addEventListener('click', function(e){
     var el = e.target;
     if (!el || !el.closest) return;
 
-    // Allow native details/accordion/select/slider controls
+    // Allow native inputs (checkboxes, radios, selects), accordions & slider controls
     if (el.closest('summary, details, select, option, .slider-button, [name="previous"], [name="next"], .accordion, .thumbnail-list__item')) return;
+    if (el.tagName && el.tagName.toLowerCase() === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
+      var wrapB = el.closest('[class*="quantity-break"], [class*="bundle"], [class*="tier"], [class*="kaching"], .quantity-breaks__item, label');
+      if (wrapB) {
+        var mq = (wrapB.textContent || '').match(/(?:lleva|pack|buy|unidades|x)\s*(\d+)/i) || (wrapB.textContent || '').match(/(\d+)\s*(?:unidades|und|pzs)/i);
+        if (mq) selectedQty = Math.max(1, Math.min(20, parseInt(mq[1], 10) || 1));
+      }
+      return;
+    }
+
+    // Quantity break / bundle card (Lleva 1, Lleva 2, Lleva 3, Lleva 4...)
+    var bundle = el.closest('[class*="quantity-break"], [class*="bundle"], [class*="tier"], [class*="kaching"], .quantity-breaks__item, [data-quantity-break], [data-tier]');
+    if (bundle) {
+      var m = (bundle.textContent || '').match(/(?:lleva|pack|buy|x)\s*(\d+)/i) || (bundle.textContent || '').match(/(\d+)\s*(?:unidades|und|pzs)/i);
+      if (m) selectedQty = Math.max(1, Math.min(20, parseInt(m[1], 10) || 1));
+      var parentGroup = bundle.parentElement;
+      if (parentGroup) {
+        parentGroup.querySelectorAll('.syncro-bundle-active, .selected, .active, .is-selected').forEach(function(sib){
+          sib.classList.remove('syncro-bundle-active', 'selected', 'active', 'is-selected');
+        });
+        parentGroup.querySelectorAll('input[type="radio"]').forEach(function(r){ r.checked = false; });
+      }
+      bundle.classList.add('syncro-bundle-active', 'selected');
+      var radio = bundle.querySelector('input[type="radio"], input[type="checkbox"]');
+      if (radio) {
+        radio.checked = radio.type === 'checkbox' ? !radio.checked : true;
+        radio.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
 
     // Variant radio / pill label
     var label = el.closest('fieldset label, .product-form__input label, variant-radios label, variant-selects label');
     if (label) {
       var text = (label.textContent || '').trim();
       if (text) selectedVariant = text;
-      var forId = label.getAttribute('for');
-      if (forId) {
-        var inp = document.getElementById(forId);
-        if (inp) inp.checked = true;
+      var group = label.closest('fieldset, .product-form__input, variant-radios');
+      if (group) {
+        group.querySelectorAll('.syncro-pill-active').forEach(function(s){ s.classList.remove('syncro-pill-active'); });
       }
-      return;
-    }
-
-    // Quantity break / bundle card (Lleva 1, Lleva 2, Lleva 3, Lleva 4...)
-    var bundle = el.closest('[class*="quantity-break"], [class*="bundle"], [class*="tier"], [class*="kaching"], .quantity-breaks__item');
-    if (bundle) {
-      var m = (bundle.textContent || '').match(/(?:lleva|pack|buy|x)\s*(\d+)/i);
-      if (m) selectedQty = Math.max(1, Math.min(20, parseInt(m[1], 10) || 1));
-      var radio = bundle.querySelector('input[type="radio"]');
-      if (radio) radio.checked = true;
+      label.classList.add('syncro-pill-active');
+      var forId = label.getAttribute('for');
+      var inp = forId ? document.getElementById(forId) : label.querySelector('input');
+      if (inp) {
+        inp.checked = inp.type === 'checkbox' ? !inp.checked : true;
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      }
       return;
     }
 

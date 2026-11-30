@@ -5,9 +5,33 @@
  */
 export type LandingFontStyle = "modern" | "editorial" | "bold" | "minimal";
 
+export type ShopifyOrderModalConfig = {
+  title?: string;
+  subtitle?: string;
+  buttonLabel?: string;
+  buttonColor?: string;
+};
+
+export type ShopifyStickyBarConfig = {
+  enabled?: boolean;
+  buttonLabel?: string;
+  buttonColor?: string;
+  animation?: "none" | "shine" | "pulse" | "shake" | "bounce";
+};
+
 export type LandingBlock =
   | { id: string; type: "theme"; accentColor: string; fontStyle: LandingFontStyle }
-  | { id: string; type: "shopifyClone"; html: string; sourceUrl?: string; images?: string[]; accentColor?: string; fontStyle?: LandingFontStyle }
+  | {
+      id: string;
+      type: "shopifyClone";
+      html: string;
+      sourceUrl?: string;
+      images?: string[];
+      accentColor?: string;
+      fontStyle?: LandingFontStyle;
+      orderModal?: ShopifyOrderModalConfig;
+      stickyBar?: ShopifyStickyBarConfig;
+    }
   | { id: string; type: "image"; url: string; caption?: string }
   | { id: string; type: "video"; url: string; caption?: string }
   | { id: string; type: "text"; title?: string; body: string }

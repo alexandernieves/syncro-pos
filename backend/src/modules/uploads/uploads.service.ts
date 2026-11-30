@@ -99,6 +99,25 @@ export class UploadsService {
   }
 
   /**
+   * Saves an uploaded image/GIF directly on the private server disk (/uploads/builder/...)
+   * without touching AWS S3, keeping storage cost at $0 for cloned landing pages.
+   */
+  async uploadLocalFile(file: Express.Multer.File, folder = 'builder'): Promise<string> {
+    const { buffer, extension } = await this.optimizeImage(file.buffer, file.mimetype);
+    const fileName = `${uuidv4()}.${extension}`;
+    const fs = require('fs');
+    const path = require('path');
+    const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, '') || 'builder';
+    const uploadsDir = path.join(process.cwd(), 'uploads', safeFolder);
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+    fs.writeFileSync(path.join(uploadsDir, fileName), buffer);
+    const apiBase = (this.configService.get<string>('API_URL') || '').replace(/\/$/, '');
+    return apiBase ? `${apiBase}/uploads/${safeFolder}/${fileName}` : `/uploads/${safeFolder}/${fileName}`;
+  }
+
+  /**
    * Stores any file (images, audio, video, documents) as is, under `folder`.
    * Used for WhatsApp media so the chat keeps every file it sends or receives.
    */

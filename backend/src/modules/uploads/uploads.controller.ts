@@ -25,4 +25,12 @@ export class UploadsController {
     const url = await this.uploadsService.uploadFile(file, req.user?.email || 'general');
     return { url };
   }
+
+  /** Saves directly on private server disk (/uploads/builder/...) — zero AWS S3 usage. */
+  @Post('local')
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadLocalFile(@UploadedFile() file: Express.Multer.File) {
+    const url = await this.uploadsService.uploadLocalFile(file, 'builder');
+    return { url };
+  }
 }

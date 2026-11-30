@@ -888,7 +888,7 @@ export class ProductsService {
     const raw = this.parseJsonField(value, 'El contenido de la página de venta');
     if (!Array.isArray(raw)) throw new BadRequestException('El contenido de la página de venta debe ser una lista de bloques');
     if (raw.length > 30) throw new BadRequestException('Máximo 30 bloques en la página de venta');
-    if (JSON.stringify(raw).length > 200_000) throw new BadRequestException('El contenido de la página de venta es demasiado grande');
+    if (JSON.stringify(raw).length > 1_200_000) throw new BadRequestException('El contenido de la página de venta es demasiado grande');
     return raw;
   }
 

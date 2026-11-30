@@ -10,7 +10,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
-import { ShopifyVisualBuilder } from "./shopify-visual-builder";
+import {
+  DEFAULT_ORDER_MODAL,
+  DEFAULT_STICKY_BAR,
+  ShopifyVisualBuilder,
+  type OrderModalConfig,
+  type StickyBarConfig,
+} from "./shopify-visual-builder";
 import {
   IconArrowDown,
   IconArrowLeft,
@@ -183,6 +189,8 @@ export function ProductImportModal({
   const [fontStyle, setFontStyle] = useState<FontStyle>("modern");
   const [useOriginalShopifyStyle, setUseOriginalShopifyStyle] = useState(true);
   const [editedShopifyHtml, setEditedShopifyHtml] = useState<string | null>(null);
+  const [orderModal, setOrderModal] = useState<OrderModalConfig>(DEFAULT_ORDER_MODAL);
+  const [stickyBar, setStickyBar] = useState<StickyBarConfig>(DEFAULT_STICKY_BAR);
   const [editableModularBlocks, setEditableModularBlocks] = useState<Record<string, any>[]>([]);
   const [device, setDevice] = useState<"desktop" | "mobile">("mobile");
   const [publishing, setPublishing] = useState(false);
@@ -203,6 +211,8 @@ export function ProductImportModal({
     setFontStyle("modern");
     setUseOriginalShopifyStyle(true);
     setEditedShopifyHtml(null);
+    setOrderModal(DEFAULT_ORDER_MODAL);
+    setStickyBar(DEFAULT_STICKY_BAR);
     setEditableModularBlocks([]);
     setDevice("mobile");
     setPublishing(false);
@@ -228,6 +238,8 @@ export function ProductImportModal({
           html: editedShopifyHtml || preview.shopifyCloneHtml,
           sourceUrl: preview.sourceUrl,
           images: selectedImages,
+          orderModal,
+          stickyBar,
           ...(!useOriginalShopifyStyle ? { accentColor, fontStyle } : {}),
         },
       ];
@@ -237,7 +249,7 @@ export function ProductImportModal({
       { id: "theme-cfg", type: "theme", accentColor, fontStyle },
       ...base,
     ];
-  }, [preview, editedShopifyHtml, editableModularBlocks, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle]);
+  }, [preview, editedShopifyHtml, editableModularBlocks, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle, orderModal, stickyBar]);
 
   const moveModularBlock = (index: number, delta: number) => {
     setEditableModularBlocks((prev) => {
@@ -511,9 +523,6 @@ export function ProductImportModal({
             <DialogHeader>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">{preview.sourceName}</Badge>
-                {isShopifyClone && (
-                  <Badge className="bg-slate-900 text-white hover:bg-slate-900">Clon exacto HTML + CSS</Badge>
-                )}
                 {preview.rating && (
                   <Badge variant="secondary" className="gap-1">
                     <IconStarFilled className="h-3 w-3 text-amber-500" />
@@ -658,12 +667,18 @@ export function ProductImportModal({
               /* FULL WYSIWYG VISUAL BUILDER FOR CLONED SHOPIFY PAGES */
               <ShopifyVisualBuilder
                 originalHtml={preview.shopifyCloneHtml}
+                productName={displayTitle}
+                productPrice={unitPrice}
                 selectedImages={selectedImages}
                 allScrapedImages={preview.images}
                 device={device}
                 accentColor={accentColor}
                 fontStyle={fontStyle}
                 useOriginalShopifyStyle={useOriginalShopifyStyle}
+                orderModal={orderModal}
+                stickyBar={stickyBar}
+                onOrderModalChange={setOrderModal}
+                onStickyBarChange={setStickyBar}
                 onAccentChange={(hex) => {
                   setUseOriginalShopifyStyle(false);
                   setAccentColor(hex);

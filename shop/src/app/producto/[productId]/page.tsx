@@ -79,6 +79,8 @@ export default async function ProductPage({ params }: ProductPageProps) {
         images={shopifyClone.images && shopifyClone.images.length > 0 ? shopifyClone.images : product.images}
         accentColor={shopifyClone.accentColor}
         fontStyle={shopifyClone.fontStyle}
+        orderModal={shopifyClone.orderModal}
+        stickyBar={shopifyClone.stickyBar}
         productId={product.id}
         productName={product.name}
         productImage={product.images[0] ?? null}

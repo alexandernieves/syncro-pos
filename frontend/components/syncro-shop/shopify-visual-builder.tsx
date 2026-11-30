@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   IconAlignCenter,
@@ -15,23 +16,55 @@ import {
   IconArrowBackUp,
   IconArrowDown,
   IconArrowUp,
+  IconBolt,
   IconBoxMargin,
   IconCopy,
   IconCursorText,
   IconEye,
+  IconLayoutBottombar,
   IconLoader2,
   IconPalette,
   IconPencil,
   IconPhoto,
   IconPlus,
+  IconReceipt,
   IconRefresh,
   IconSparkles,
   IconTrash,
   IconTypography,
   IconUpload,
+  IconX,
 } from "@tabler/icons-react";
 
 type FontStyle = "modern" | "editorial" | "bold" | "minimal";
+
+export type OrderModalConfig = {
+  title: string;
+  subtitle: string;
+  buttonLabel: string;
+  buttonColor: string;
+};
+
+export type StickyBarConfig = {
+  enabled: boolean;
+  buttonLabel: string;
+  buttonColor: string;
+  animation: "none" | "shine" | "pulse" | "shake" | "bounce";
+};
+
+export const DEFAULT_ORDER_MODAL: OrderModalConfig = {
+  title: "Completa tu pedido",
+  subtitle: "Pagas solo al recibir en tu puerta · Sin tarjeta",
+  buttonLabel: "CONFIRMAR PEDIDO CONTRA ENTREGA",
+  buttonColor: "#111827",
+};
+
+export const DEFAULT_STICKY_BAR: StickyBarConfig = {
+  enabled: true,
+  buttonLabel: "COMPRAR AHORA",
+  buttonColor: "#111827",
+  animation: "shine",
+};
 
 type SelectedElInfo = {
   tag: string;
@@ -45,10 +78,20 @@ type SelectedElInfo = {
   fontSize: number;
   textAlign: string;
   borderRadius: number;
+  animation: string;
   hasParent: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
 };
+
+const ANIMATION_PRESETS: { id: string; label: string }[] = [
+  { id: "none", label: "Sin efecto" },
+  { id: "shine", label: "✨ Destello" },
+  { id: "pulse", label: "💓 Pulso" },
+  { id: "shake", label: "🔥 Sacudida" },
+  { id: "bounce", label: "⬆️ Rebote" },
+  { id: "float", label: "🌊 Flotante" },
+];
 
 const ACCENT_PRESETS: { label: string; hex: string }[] = [
   { label: "Syncro", hex: "#F05822" },
@@ -251,6 +294,7 @@ function injectBuilderEngine(baseDoc: string): string {
         fontSize: Math.round(parseFloat(cs.fontSize) || 16),
         textAlign: cs.textAlign || 'left',
         borderRadius: Math.round(parseFloat(cs.borderRadius) || 0),
+        animation: (selectedEl.className || '').match(/syncro-anim-(shine|pulse|shake|bounce|float)/)?.[1] || 'none',
         hasParent: Boolean(parent && parent !== main && main.contains(parent)),
         canMoveUp: Boolean(selectedEl.previousElementSibling),
         canMoveDown: Boolean(selectedEl.nextElementSibling),
@@ -445,6 +489,10 @@ function injectBuilderEngine(baseDoc: string): string {
       if (typeof d.fontSize === 'number') selectedEl.style.setProperty('font-size', d.fontSize + 'px', 'important');
       if (typeof d.textAlign === 'string') selectedEl.style.setProperty('text-align', d.textAlign, 'important');
       if (typeof d.borderRadius === 'number') selectedEl.style.setProperty('border-radius', d.borderRadius + 'px', 'important');
+      if (typeof d.animation === 'string') {
+        selectedEl.classList.remove('syncro-anim-shine', 'syncro-anim-pulse', 'syncro-anim-shake', 'syncro-anim-bounce', 'syncro-anim-float');
+        if (d.animation && d.animation !== 'none') selectedEl.classList.add('syncro-anim-' + d.animation);
+      }
       emitSelection();
       emitSnapshot();
     }
@@ -503,12 +551,18 @@ const INSERTABLE_BLOCKS: { id: string; label: string; html: string }[] = [
 
 type ShopifyVisualBuilderProps = {
   originalHtml: string;
+  productName: string;
+  productPrice: number;
   selectedImages: string[];
   allScrapedImages: string[];
   device: "mobile" | "desktop";
   accentColor: string;
   fontStyle: FontStyle;
   useOriginalShopifyStyle: boolean;
+  orderModal: OrderModalConfig;
+  stickyBar: StickyBarConfig;
+  onOrderModalChange: (next: OrderModalConfig) => void;
+  onStickyBarChange: (next: StickyBarConfig) => void;
   onAccentChange: (hex: string) => void;
   onFontChange: (f: FontStyle) => void;
   onUseOriginalStyle: () => void;
@@ -517,24 +571,38 @@ type ShopifyVisualBuilderProps = {
 
 export function ShopifyVisualBuilder({
   originalHtml,
+  productName,
+  productPrice,
   selectedImages,
   allScrapedImages,
   device,
   accentColor,
   fontStyle,
   useOriginalShopifyStyle,
+  orderModal,
+  stickyBar,
+  onOrderModalChange,
+  onStickyBarChange,
   onAccentChange,
   onFontChange,
   onUseOriginalStyle,
   onHtmlChange,
 }: ShopifyVisualBuilderProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const canvasScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [height, setHeight] = useState(860);
   const [editMode, setEditMode] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<"design" | "modal">("design");
   const [selected, setSelected] = useState<SelectedElInfo | null>(null);
   const [history, setHistory] = useState<string[]>([]);
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [showStickyPreview, setShowStickyPreview] = useState(false);
+  const [testModal, setTestModal] = useState<{ open: boolean; quantity: number; variant: string }>({
+    open: false,
+    quantity: 1,
+    variant: "",
+  });
 
   const initialMainHtml = useMemo(() => {
     const m = /<main\s+id=["']syncro-cloned-main["'][^>]*>([\s\S]*?)<\/main>/i.exec(originalHtml);
@@ -571,8 +639,15 @@ export function ShopifyVisualBuilder({
       if (!d) return;
       if (d.type === "syncro-clone-height" && typeof d.height === "number") {
         setHeight(Math.max(360, Math.min(24000, Math.ceil(d.height) + 16)));
+      } else if (d.type === "syncro-clone-buy") {
+        setTestModal({
+          open: true,
+          quantity: Math.max(1, Number(d.quantity ?? 1) || 1),
+          variant: String(d.variant ?? ""),
+        });
       } else if (d.type === "sb-select") {
         setSelected(d.info || null);
+        if (d.info) setInspectorTab("design");
       } else if (d.type === "sb-html-change" && typeof d.mainHtml === "string") {
         setHistory((prev) => {
           const next = prev.length === 0 ? [initialMainHtml, d.mainHtml] : [...prev.slice(-24), d.mainHtml];
@@ -609,7 +684,7 @@ export function ShopifyVisualBuilder({
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await fetch(`${API_URL}/uploads`, {
+      const res = await fetch(`${API_URL}/uploads/local`, {
         method: "POST",
         headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
         body: fd,
@@ -712,9 +787,13 @@ export function ShopifyVisualBuilder({
       </div>
 
       {/* Main Split: Canvas + Right Inspector */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* Canvas */}
-        <div className="flex-1 overflow-y-auto bg-[#ece8e1] p-4 sm:p-5">
+        <div
+          ref={canvasScrollRef}
+          onScroll={(e) => setShowStickyPreview(e.currentTarget.scrollTop > 340)}
+          className="relative flex-1 overflow-y-auto bg-[#ece8e1] p-4 sm:p-5"
+        >
           <div
             className={cn(
               "mx-auto bg-white transition-all duration-300",
@@ -743,12 +822,267 @@ export function ShopifyVisualBuilder({
               className="block w-full border-0 overflow-hidden transition-[height] duration-150"
             />
           </div>
+
+          {/* Slim Sticky Bottom CTA Bar on Scroll (just like original Shopify stores!) */}
+          {stickyBar.enabled && showStickyPreview && (
+            <div
+              className={cn(
+                "sticky bottom-3 z-30 mx-auto mt-3 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-xl backdrop-blur-md transition-all",
+                device === "mobile" ? "max-w-[366px]" : "max-w-2xl",
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                {selectedImages[0] && (
+                  <img src={selectedImages[0]} alt="" className="h-9 w-9 shrink-0 rounded-lg border object-cover" />
+                )}
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-extrabold text-slate-900">{productName}</p>
+                  <p className="text-[11px] font-bold text-emerald-700">${productPrice.toFixed(2)} · Pagas al recibir</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTestModal({ open: true, quantity: 1, variant: "" })}
+                style={{ backgroundColor: stickyBar.buttonColor }}
+                className={cn(
+                  "shrink-0 rounded-xl px-4 py-2 text-[11px] font-extrabold uppercase tracking-wide text-white shadow-sm",
+                  stickyBar.animation === "pulse" && "animate-pulse",
+                  stickyBar.animation === "bounce" && "animate-bounce",
+                )}
+              >
+                {stickyBar.buttonLabel || "COMPRAR AHORA"}
+              </button>
+            </div>
+          )}
+
+          {/* LIVE TESTABLE COD ORDER MODAL PREVIEW */}
+          {testModal.open && (
+            <div
+              className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/55 backdrop-blur-xs sm:items-center sm:p-4"
+              onClick={() => setTestModal((t) => ({ ...t, open: false }))}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="relative w-full max-w-md rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl space-y-4"
+              >
+                <button
+                  type="button"
+                  onClick={() => setTestModal((t) => ({ ...t, open: false }))}
+                  className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200"
+                >
+                  <IconX className="h-4 w-4" />
+                </button>
+                <div>
+                  <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                    Vista previa interactiva del pedido
+                  </span>
+                  <h3 className="mt-1.5 text-lg font-black text-slate-900">{orderModal.title}</h3>
+                  <p className="text-xs text-slate-500">{orderModal.subtitle}</p>
+                </div>
+
+                <div className="flex items-center justify-between rounded-2xl border bg-slate-50 p-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {selectedImages[0] && (
+                      <img src={selectedImages[0]} alt="" className="h-11 w-11 rounded-xl border bg-white object-cover" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-slate-900">{productName}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {testModal.quantity} und.{testModal.variant ? ` · ${testModal.variant}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-black text-slate-900">
+                    ${(productPrice * testModal.quantity).toFixed(2)}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  <Input placeholder="Nombre y apellido *" className="h-10 text-xs" />
+                  <div className="flex overflow-hidden rounded-lg border bg-white">
+                    <span className="flex items-center bg-slate-100 border-r px-2.5 text-xs font-extrabold text-slate-800">🟢 +58</span>
+                    <input placeholder="412 123 4567" className="h-10 flex-1 px-3 text-xs outline-none" />
+                  </div>
+                  <Input placeholder="Dirección de entrega o referencia *" className="h-10 text-xs" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    toast.success(`Simulación OK: ${testModal.quantity}x ${productName}`);
+                    setTestModal((t) => ({ ...t, open: false }));
+                  }}
+                  style={{ backgroundColor: orderModal.buttonColor }}
+                  className="w-full rounded-xl py-3 text-xs font-extrabold uppercase tracking-wide text-white shadow-md"
+                >
+                  {orderModal.buttonLabel || "CONFIRMAR PEDIDO"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right-side Pro Inspector Panel */}
         {editMode && (
-          <aside className="hidden md:flex w-[290px] shrink-0 flex-col border-l bg-background overflow-y-auto p-4 space-y-4">
-            {!selected ? (
+          <aside className="hidden md:flex w-[300px] shrink-0 flex-col border-l bg-background overflow-y-auto p-4 space-y-4">
+            {/* Inspector Tabs: Diseño vs Modal y Barra */}
+            <div className="grid grid-cols-2 gap-1 rounded-xl border bg-muted/40 p-1">
+              <button
+                type="button"
+                onClick={() => setInspectorTab("design")}
+                className={cn(
+                  "inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition",
+                  inspectorTab === "design" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <IconPalette className="h-3.5 w-3.5" /> Diseño
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab("modal")}
+                className={cn(
+                  "inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition",
+                  inspectorTab === "modal" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <IconReceipt className="h-3.5 w-3.5" /> Modal y Barra
+              </button>
+            </div>
+
+            {inspectorTab === "modal" ? (
+              /* EDITABLE ORDER MODAL + SLIM STICKY FOOTER BAR CONFIG */
+              <div className="space-y-4">
+                <div className="space-y-3 rounded-xl border p-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="inline-flex items-center gap-1 text-xs font-bold">
+                      <IconReceipt className="h-3.5 w-3.5 text-primary" /> Modal de pedido COD
+                    </Label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-6 px-2 text-[10px] font-bold"
+                      onClick={() => setTestModal({ open: true, quantity: 2, variant: "" })}
+                    >
+                      Probar modal
+                    </Button>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">Título del modal</Label>
+                    <Input
+                      value={orderModal.title}
+                      onChange={(e) => onOrderModalChange({ ...orderModal, title: e.target.value })}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">Subtítulo</Label>
+                    <Input
+                      value={orderModal.subtitle}
+                      onChange={(e) => onOrderModalChange({ ...orderModal, subtitle: e.target.value })}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">Texto del botón confirmar</Label>
+                    <Input
+                      value={orderModal.buttonLabel}
+                      onChange={(e) => onOrderModalChange({ ...orderModal, buttonLabel: e.target.value })}
+                      className="h-8 text-xs font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-[10px] text-muted-foreground">Color del botón</Label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ACCENT_PRESETS.map((c) => (
+                        <button
+                          key={c.hex}
+                          type="button"
+                          onClick={() => onOrderModalChange({ ...orderModal, buttonColor: c.hex })}
+                          style={{ backgroundColor: c.hex }}
+                          className={cn(
+                            "h-5 w-5 rounded-full border",
+                            orderModal.buttonColor.toLowerCase() === c.hex.toLowerCase() && "ring-2 ring-offset-1 ring-slate-900",
+                          )}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={orderModal.buttonColor}
+                        onChange={(e) => onOrderModalChange({ ...orderModal, buttonColor: e.target.value })}
+                        className="h-5 w-5 cursor-pointer rounded-full border-0 p-0"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Slim Sticky Bottom Bar Config */}
+                <div className="space-y-3 rounded-xl border p-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="inline-flex items-center gap-1 text-xs font-bold">
+                      <IconLayoutBottombar className="h-3.5 w-3.5 text-primary" /> Barra inferior al scroll
+                    </Label>
+                    <Switch
+                      checked={stickyBar.enabled}
+                      onCheckedChange={(enabled) => onStickyBarChange({ ...stickyBar, enabled })}
+                    />
+                  </div>
+                  {stickyBar.enabled && (
+                    <>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Texto del botón CTA</Label>
+                        <Input
+                          value={stickyBar.buttonLabel}
+                          onChange={(e) => onStickyBarChange({ ...stickyBar, buttonLabel: e.target.value })}
+                          className="h-8 text-xs font-bold"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-[10px] text-muted-foreground">Color del botón</Label>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {ACCENT_PRESETS.map((c) => (
+                            <button
+                              key={c.hex}
+                              type="button"
+                              onClick={() => onStickyBarChange({ ...stickyBar, buttonColor: c.hex })}
+                              style={{ backgroundColor: c.hex }}
+                              className={cn(
+                                "h-5 w-5 rounded-full border",
+                                stickyBar.buttonColor.toLowerCase() === c.hex.toLowerCase() && "ring-2 ring-offset-1 ring-slate-900",
+                              )}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={stickyBar.buttonColor}
+                            onChange={(e) => onStickyBarChange({ ...stickyBar, buttonColor: e.target.value })}
+                            className="h-5 w-5 cursor-pointer rounded-full border-0 p-0"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Efecto del botón</Label>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(["none", "shine", "pulse", "shake", "bounce"] as const).map((anim) => (
+                            <button
+                              key={anim}
+                              type="button"
+                              onClick={() => onStickyBarChange({ ...stickyBar, animation: anim })}
+                              className={cn(
+                                "rounded-md border px-2 py-1 text-[10px] font-bold",
+                                stickyBar.animation === anim ? "border-slate-900 bg-slate-900 text-white" : "text-muted-foreground",
+                              )}
+                            >
+                              {ANIMATION_PRESETS.find((a) => a.id === anim)?.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : !selected ? (
               <>
                 <div className="space-y-1">
                   <p className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
@@ -1056,6 +1390,30 @@ export function ShopifyVisualBuilder({
                   )}
                 </div>
 
+                {/* BUTTON / ELEMENT ANIMATIONS & EFFECTS */}
+                <div className="space-y-2 rounded-xl border p-3">
+                  <Label className="inline-flex items-center gap-1 text-xs font-bold">
+                    <IconBolt className="h-3.5 w-3.5 text-amber-500" /> Efecto / Animación
+                  </Label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ANIMATION_PRESETS.map((anim) => (
+                      <button
+                        key={anim.id}
+                        type="button"
+                        onClick={() => post({ type: "sb-update-el", animation: anim.id })}
+                        className={cn(
+                          "rounded-lg border px-2 py-1.5 text-[11px] font-bold transition",
+                          selected.animation === anim.id
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-border text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {anim.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <Button
                   type="button"
                   variant="destructive"
@@ -1073,3 +1431,4 @@ export function ShopifyVisualBuilder({
     </div>
   );
 }
+
