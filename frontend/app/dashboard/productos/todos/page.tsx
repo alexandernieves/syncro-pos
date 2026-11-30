@@ -3029,16 +3029,21 @@ export default function ProductosPage() {
             await toggleSyncroShop(importModalProduct, { published: true });
           }
         }}
-        onPublishedWithImport={(saved) => {
-          if (importModalProduct) {
-            applyShopFields(importModalProduct.id, saved);
-            setProducts(prev => prev.map(item => item.id === importModalProduct.id ? {
-              ...item,
-              ...(saved?.name ? { name: saved.name } : {}),
-              ...(saved?.image ? { image: saved.image } : {}),
-            } : item));
-            load();
-          }
+        onPublishedWithImport={async (saved) => {
+          const targetId = saved?.id || importModalProduct?.id;
+          if (!targetId) return;
+          const updatedFields = {
+            isPublishedOnSyncroShop: true,
+            isFeaturedOnSyncroShop: Boolean(saved?.isFeaturedOnSyncroShop),
+            syncroShopBranchId: saved?.syncroShopBranchId ?? null,
+            syncroShopBranchName: saved?.syncroShopBranchId ? branchNames[saved.syncroShopBranchId] ?? null : null,
+            ...(saved?.name ? { name: saved.name } : {}),
+            ...(saved?.image ? { image: saved.image } : {}),
+          };
+          setProducts(prev => prev.map(item => item.id === targetId ? { ...item, ...updatedFields } : item));
+          try {
+            await db.products.update(targetId, updatedFields);
+          } catch (e) {}
         }}
       />
     </div>

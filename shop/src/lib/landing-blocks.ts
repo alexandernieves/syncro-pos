@@ -7,7 +7,7 @@ export type LandingFontStyle = "modern" | "editorial" | "bold" | "minimal";
 
 export type LandingBlock =
   | { id: string; type: "theme"; accentColor: string; fontStyle: LandingFontStyle }
-  | { id: string; type: "shopifyClone"; html: string; sourceUrl?: string; accentColor?: string; fontStyle?: LandingFontStyle }
+  | { id: string; type: "shopifyClone"; html: string; sourceUrl?: string; images?: string[]; accentColor?: string; fontStyle?: LandingFontStyle }
   | { id: string; type: "image"; url: string; caption?: string }
   | { id: string; type: "video"; url: string; caption?: string }
   | { id: string; type: "text"; title?: string; body: string }

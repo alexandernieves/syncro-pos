@@ -97,32 +97,37 @@ const FONT_PRESETS: { id: FontStyle; label: string; family: string }[] = [
 
 function ShopifyClonePreviewFrame({
   html,
+  images,
   accentColor,
   fontFamily,
   deviceKey,
 }: {
   html: string;
+  images?: string[];
   accentColor?: string;
   fontFamily?: string;
   deviceKey: string;
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState(640);
+  const [height, setHeight] = useState(820);
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       if (!iframeRef.current || ev.source !== iframeRef.current.contentWindow) return;
       if (ev.data?.type === "syncro-clone-height" && typeof ev.data.height === "number") {
-        setHeight(Math.max(240, Math.min(18000, Math.ceil(ev.data.height) + 12)));
+        setHeight(Math.max(320, Math.min(24000, Math.ceil(ev.data.height) + 12)));
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
-  const syncTheme = () => {
+  const syncAll = () => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
+    if (images && images.length > 0) {
+      win.postMessage({ type: "syncro-clone-images", images }, "*");
+    }
     win.postMessage(
       {
         type: "syncro-clone-theme",
@@ -134,17 +139,17 @@ function ShopifyClonePreviewFrame({
   };
 
   useEffect(() => {
-    syncTheme();
-  }, [accentColor, fontFamily]);
+    syncAll();
+  }, [accentColor, fontFamily, images]);
 
   return (
-    <div className="w-full overflow-hidden rounded-2xl border bg-white">
+    <div className="w-full overflow-hidden bg-white">
       <iframe
         key={deviceKey}
         ref={iframeRef}
         title="Clon visual de Shopify"
         srcDoc={html}
-        onLoad={syncTheme}
+        onLoad={syncAll}
         sandbox="allow-scripts"
         scrolling="no"
         style={{ height: `${height}px` }}
@@ -214,6 +219,7 @@ export function ProductImportModal({
           type: "shopifyClone",
           html: preview.shopifyCloneHtml,
           sourceUrl: preview.sourceUrl,
+          images: selectedImages,
           ...(!useOriginalShopifyStyle ? { accentColor, fontStyle } : {}),
         },
       ];
@@ -223,7 +229,7 @@ export function ProductImportModal({
       { id: "theme-cfg", type: "theme", accentColor, fontStyle },
       ...base,
     ];
-  }, [preview, accentColor, fontStyle, useOriginalShopifyStyle]);
+  }, [preview, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle]);
 
   const activeFontFamily =
     FONT_PRESETS.find((f) => f.id === fontStyle)?.family || FONT_PRESETS[0].family;
@@ -293,12 +299,18 @@ export function ProductImportModal({
 
   const toggleImage = (imgUrl: string) => {
     setSelectedImages((prev) => {
-      if (prev.includes(imgUrl)) return prev.filter((u) => u !== imgUrl);
-      if (prev.length >= 12) {
-        toast.info("Máximo 12 imágenes en galería");
-        return prev;
+      let next: string[];
+      if (prev.includes(imgUrl)) {
+        next = prev.filter((u) => u !== imgUrl);
+      } else {
+        if (prev.length >= 12) {
+          toast.info("Máximo 12 imágenes en galería");
+          return prev;
+        }
+        next = [...prev, imgUrl];
       }
-      return [...prev, imgUrl];
+      setActivePhotoIdx((idx) => (idx >= next.length ? 0 : idx));
+      return next;
     });
   };
 
@@ -701,8 +713,8 @@ export function ProductImportModal({
               >
                 {/* iPhone Status Bar when mobile */}
                 {device === "mobile" && (
-                  <div className="flex items-center justify-between bg-[#FFF2EB] px-5 pt-2.5 pb-1.5 text-[11px] font-bold text-slate-800 border-b border-orange-100">
-                    <span>← Volver</span>
+                  <div className="flex items-center justify-between bg-white px-5 pt-2.5 pb-1.5 text-[11px] font-bold text-slate-800 border-b border-slate-100">
+                    <span>← Syncro Shop</span>
                     <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
                       Pagas al recibir
                     </span>
@@ -710,6 +722,16 @@ export function ProductImportModal({
                   </div>
                 )}
 
+                {isShopifyClone && preview.shopifyCloneHtml ? (
+                  /* EXTREME FULL-<main> SHOPIFY CLONE PREVIEW (NO Syncro cards, NO BCV, 100% original layout) */
+                  <ShopifyClonePreviewFrame
+                    html={preview.shopifyCloneHtml}
+                    images={selectedImages}
+                    deviceKey={`${device}-${preview.sourceUrl}-${selectedImages.join("|")}`}
+                    accentColor={useOriginalShopifyStyle ? undefined : accentColor}
+                    fontFamily={useOriginalShopifyStyle ? undefined : activeFontFamily}
+                  />
+                ) : (
                 <div className={cn("space-y-6", device === "mobile" ? "p-4" : "p-6 sm:p-8")}>
                   {/* HERO: Gallery + Real Final COD Purchase Panel */}
                   <div className={cn("grid gap-6 items-start", device === "desktop" ? "md:grid-cols-2" : "grid-cols-1")}>
@@ -1060,6 +1082,7 @@ export function ProductImportModal({
                     </div>
                   )}
                 </div>
+                )}
               </div>
             </div>
           </div>

@@ -83,11 +83,39 @@ function isGoodImageUrl(url: string): boolean {
   );
 }
 
+/** Canonical key to prevent duplicate Shopify/CDN thumbnails at different widths (?width=100 vs ?width=1000). */
+function canonicalImageKey(url: string): string {
+  try {
+    const u = new URL(url);
+    const cleanPath = u.pathname
+      .replace(/_(pico|icon|thumb|small|compact|medium|large|grande|master|\d+x\d*|\d+x)(?=\.[a-z]+$)/i, '')
+      .toLowerCase();
+    return `${u.hostname.toLowerCase()}${cleanPath}`;
+  } catch {
+    return url.split('?')[0].toLowerCase();
+  }
+}
+
+function addUniqueImage(map: Map<string, string>, url: string) {
+  const key = canonicalImageKey(url);
+  const existing = map.get(key);
+  if (!existing) {
+    map.set(key, url);
+    return;
+  }
+  // Prefer higher-resolution URL (e.g. without tiny width=100 or _small)
+  const existingTiny = /width=[1-4]\d\d\b|_(thumb|small|compact|icon)\./i.test(existing);
+  const nextTiny = /width=[1-4]\d\d\b|_(thumb|small|compact|icon)\./i.test(url);
+  if (existingTiny && !nextTiny) {
+    map.set(key, url);
+  }
+}
+
 /**
  * Detects Shopify stores and extracts a pixel-faithful, self-contained HTML+CSS+JS
- * clone of the product's visual landing sections (all sections after the main buy-box,
- * or the rich product description if single-section). Strips external tracking/cart scripts
- * and injects a clean Syncro runtime for auto-height, sliders, accordions, and buy CTA routing.
+ * clone of the ENTIRE <main> product view (gallery, title, stars, reviews count,
+ * price, savings badge, emoji bullets, variant pills, quantity bundles, buy button,
+ * and all below-the-fold sections) — excluding only <header> and <footer>.
  */
 function extractShopifyClone(html: string, baseUrl: URL): { isShopify: boolean; cloneHtml?: string } {
   const isShopify =
@@ -107,34 +135,20 @@ function extractShopifyClone(html: string, baseUrl: URL): { isShopify: boolean; 
   );
   for (const m of assetMatches) {
     const tag = m[0];
-    // Skip preload for JS scripts
     if (/as=["']script["']/i.test(tag)) continue;
     headAssets.push(tag);
   }
 
-  // 2. Extract below-the-fold visual sections from <main> (everything after the first __main product buy-box)
-  const mainHtml = mainMatch[1];
-  const sectionStarts = [
-    ...mainHtml.matchAll(/<(?:section|div)\b[^>]+id=["']shopify-section-[^"']+["'][^>]*>/gi),
-  ];
+  // 2. Keep the ENTIRE <main> HTML (extreme clone: buy-box + all rich sections, no header/footer)
+  let bodyFragment = mainMatch[1];
 
-  let bodyFragment = '';
-  if (sectionStarts.length >= 2 && typeof sectionStarts[1].index === 'number') {
-    bodyFragment = mainHtml.slice(sectionStarts[1].index);
-  } else {
-    // Single-section Shopify theme: extract the rich description (.rte / .product__description)
-    const rteMatch =
-      /<div\b[^>]+class=["'][^"']*(?:product__description|product-description|rte)[^"']*["'][^>]*>[\s\S]*?<\/div>/i.exec(
-        mainHtml,
-      );
-    bodyFragment = rteMatch?.[0] ?? mainHtml;
-  }
-
-  // 3. Remove third-party <script> tags, noscript, cart forms/drawers, and empty recommendation placeholders
+  // 3. Remove third-party <script> tags, noscript, cart drawers, and empty recommendation placeholders
   bodyFragment = bodyFragment
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '')
-    .replace(/<product-recommendations\b[\s\S]*?<\/product-recommendations>/gi, '');
+    .replace(/<product-recommendations\b[\s\S]*?<\/product-recommendations>/gi, '')
+    .replace(/<shopify-accelerated-checkout\b[\s\S]*?<\/shopify-accelerated-checkout>/gi, '')
+    .replace(/<div[^>]+class=["'][^"']*shopify-payment-button[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, '');
 
   // 4. Absolutize relative URLs & promote lazy-loaded images/GIFs so everything renders immediately
   const fixUrls = (chunk: string) =>
@@ -154,7 +168,7 @@ function extractShopifyClone(html: string, baseUrl: URL): { isShopify: boolean; 
   const fixedHead = fixUrls(headAssets.join('\n'));
   const fixedBody = fixUrls(bodyFragment);
 
-  // 5. Build self-contained cloned HTML document with Syncro interactive runtime JS
+  // 5. Build self-contained cloned HTML document with interactive Syncro runtime JS
   const doc = `<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -168,7 +182,7 @@ ${fixedHead}
     padding: 0 !important;
     overflow-x: hidden !important;
     overflow-y: hidden !important;
-    background: transparent !important;
+    background: #ffffff !important;
     min-height: 0 !important;
     height: auto !important;
   }
@@ -183,11 +197,13 @@ ${fixedHead}
     transform: none !important;
     visibility: visible !important;
   }
-  /* Hide leftover Shopify predictive/cart/chat overlays */
-  cart-drawer, cart-notification, .shopify-chat, #shopify-chat, .klaviyo-form, [id*="judge_me_badge"], .announcement-bar {
+  /* Hide leftover Shopify cart/chat/header/footer overlays */
+  header, footer, cart-drawer, cart-notification, .shopify-chat, #shopify-chat, .klaviyo-form, .announcement-bar, .shopify-payment-button {
     display: none !important;
   }
   img, video { max-width: 100%; height: auto; }
+  /* Clean active thumbnail highlight */
+  .syncro-thumb-active { outline: 2px solid #111827 !important; outline-offset: 2px; opacity: 1 !important; }
 </style>
 <style id="syncro-clone-theme"></style>
 </head>
@@ -195,13 +211,15 @@ ${fixedHead}
 <main id="syncro-cloned-main">${fixedBody}</main>
 <script>
 (function(){
-  // 1. Auto-height reporting so parent iframe has zero scrollbars
+  var selectedQty = 1;
+  var selectedVariant = '';
+
   function reportHeight() {
     var main = document.getElementById('syncro-cloned-main');
     var h = Math.max(
       main ? Math.ceil(main.scrollHeight) : 0,
       Math.ceil(document.body.scrollHeight),
-      200
+      320
     );
     window.parent.postMessage({ type: 'syncro-clone-height', height: h }, '*');
   }
@@ -209,63 +227,168 @@ ${fixedHead}
     new ResizeObserver(reportHeight).observe(document.body);
   }
   window.addEventListener('load', reportHeight);
-  setTimeout(reportHeight, 300);
-  setTimeout(reportHeight, 1000);
-  setTimeout(reportHeight, 2500);
+  setTimeout(reportHeight, 250);
+  setTimeout(reportHeight, 900);
+  setTimeout(reportHeight, 2200);
+
+  // 1. Interactive gallery thumbnails & sliders
+  function bindGallery() {
+    var mainSlides = Array.from(document.querySelectorAll('.product__media-item, .product-gallery__media-item, [data-media-id].slider__slide'));
+    var thumbs = Array.from(document.querySelectorAll('.thumbnail-list__item, .product__media-toggle, [data-target]'));
+    var mainImg = document.querySelector('.product__media-item.is-active img, .product__media-item img, .product-media-container img');
+
+    thumbs.forEach(function(th, idx){
+      if (th.dataset.syncroBound) return;
+      th.dataset.syncroBound = '1';
+      th.addEventListener('click', function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        var img = th.querySelector('img');
+        if (img && img.src && mainImg) {
+          mainImg.src = img.src;
+          mainImg.removeAttribute('srcset');
+        }
+        if (mainSlides.length > idx) {
+          mainSlides.forEach(function(s, si){
+            s.classList.toggle('is-active', si === idx);
+            if (si === idx && s.scrollIntoView) {
+              try { s.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch(_) {}
+            }
+          });
+        }
+        thumbs.forEach(function(t){ t.classList.remove('syncro-thumb-active'); });
+        th.classList.add('syncro-thumb-active');
+      }, true);
+    });
+  }
+  bindGallery();
 
   // 2. Make Shopify slider/carousel prev-next buttons work natively
   document.querySelectorAll('slider-component, .slider-mobile-gutter, .slideshow-component').forEach(function(comp){
     var track = comp.querySelector('ul.slider, .slider, [id^="Slider-"]');
     var prev = comp.querySelector('button[name="previous"], .slider-button--prev');
     var next = comp.querySelector('button[name="next"], .slider-button--next');
-    if (track && prev) prev.addEventListener('click', function(e){ e.preventDefault(); track.scrollBy({ left: -track.clientWidth * 0.85, behavior: 'smooth' }); });
-    if (track && next) next.addEventListener('click', function(e){ e.preventDefault(); track.scrollBy({ left: track.clientWidth * 0.85, behavior: 'smooth' }); });
+    if (track && prev) prev.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); track.scrollBy({ left: -track.clientWidth * 0.85, behavior: 'smooth' }); }, true);
+    if (track && next) next.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); track.scrollBy({ left: track.clientWidth * 0.85, behavior: 'smooth' }); }, true);
   });
 
-  // 3. Intercept any CTA link / button / form inside cloned sections -> scroll to Syncro Shop #comprar
+  // 3. Interactive variant pills & bundle/quantity selectors
   document.addEventListener('click', function(e){
-    var target = e.target && e.target.closest ? e.target.closest('a, button') : null;
-    if (!target) return;
-    if (target.closest('summary, details, .slider-button, [name="previous"], [name="next"], .accordion')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    window.parent.postMessage({ type: 'syncro-clone-buy' }, '*');
-  }, true);
-  document.addEventListener('submit', function(e){
-    e.preventDefault();
-    window.parent.postMessage({ type: 'syncro-clone-buy' }, '*');
+    var el = e.target;
+    if (!el || !el.closest) return;
+
+    // Allow native details/accordion/select/slider controls
+    if (el.closest('summary, details, select, option, .slider-button, [name="previous"], [name="next"], .accordion, .thumbnail-list__item')) return;
+
+    // Variant radio / pill label
+    var label = el.closest('fieldset label, .product-form__input label, variant-radios label, variant-selects label');
+    if (label) {
+      var text = (label.textContent || '').trim();
+      if (text) selectedVariant = text;
+      var forId = label.getAttribute('for');
+      if (forId) {
+        var inp = document.getElementById(forId);
+        if (inp) inp.checked = true;
+      }
+      return;
+    }
+
+    // Quantity break / bundle card (Lleva 1, Lleva 2, Lleva 3, Lleva 4...)
+    var bundle = el.closest('[class*="quantity-break"], [class*="bundle"], [class*="tier"], [class*="kaching"], .quantity-breaks__item');
+    if (bundle) {
+      var m = (bundle.textContent || '').match(/(?:lleva|pack|buy|x)\s*(\d+)/i);
+      if (m) selectedQty = Math.max(1, Math.min(20, parseInt(m[1], 10) || 1));
+      var radio = bundle.querySelector('input[type="radio"]');
+      if (radio) radio.checked = true;
+      return;
+    }
+
+    // Buy / Add-to-Cart button or external link -> trigger Syncro Shop COD checkout!
+    var cta = el.closest('button[type="submit"], button[name="add"], .product-form__submit, .add-to-cart, .atc-button, a.button, a.btn, button.button, button.btn, a[href]');
+    if (cta) {
+      e.preventDefault();
+      e.stopPropagation();
+      var qtyInput = document.querySelector('input[name="quantity"]');
+      if (qtyInput && qtyInput.value) {
+        var parsed = parseInt(qtyInput.value, 10);
+        if (parsed > 0) selectedQty = parsed;
+      }
+      window.parent.postMessage({ type: 'syncro-clone-buy', quantity: selectedQty, variant: selectedVariant }, '*');
+    }
   }, true);
 
-  // 4. Live theme customization from parent (Color principal & Tipografía)
+  document.addEventListener('submit', function(e){
+    e.preventDefault();
+    window.parent.postMessage({ type: 'syncro-clone-buy', quantity: selectedQty, variant: selectedVariant }, '*');
+  }, true);
+
+  // 4. Sync selectedImages & live Theme (Color / Font) from parent
+  function applyImages(images) {
+    if (!Array.isArray(images) || images.length === 0) return;
+    var mainImgs = document.querySelectorAll('.product__media-item img, .product-media-container img, .product-gallery__media-item img');
+    if (mainImgs.length > 0) {
+      mainImgs.forEach(function(img, i){
+        var item = img.closest('.product__media-item, .product-gallery__media-item, li');
+        if (i < images.length) {
+          img.src = images[i];
+          img.removeAttribute('srcset');
+          if (item) item.style.display = '';
+        } else if (item) {
+          item.style.display = 'none';
+        }
+      });
+    }
+    var thumbItems = document.querySelectorAll('.thumbnail-list__item, .product-gallery__thumbnail');
+    if (thumbItems.length > 0) {
+      thumbItems.forEach(function(th, i){
+        var img = th.querySelector('img');
+        if (i < images.length && img) {
+          img.src = images[i];
+          img.removeAttribute('srcset');
+          th.style.display = '';
+        } else {
+          th.style.display = 'none';
+        }
+      });
+    }
+    setTimeout(reportHeight, 150);
+  }
+
   window.addEventListener('message', function(ev){
-    if (!ev.data || ev.data.type !== 'syncro-clone-theme') return;
-    var el = document.getElementById('syncro-clone-theme');
-    if (!el) return;
-    var css = '';
-    if (ev.data.fontFamily) {
-      css += 'body, h1, h2, h3, h4, h5, p, span, div, a, button { font-family: ' + ev.data.fontFamily + ' !important; }\\n';
+    if (!ev.data) return;
+    if (ev.data.type === 'syncro-clone-images') {
+      applyImages(ev.data.images);
+      return;
     }
-    if (ev.data.accentColor) {
-      css += ':root { --color-button: ' + ev.data.accentColor + '; --color-link: ' + ev.data.accentColor + '; }\\n'
-        + '.button, .btn, [class*="comparison"] th:nth-child(2), [class*="badge"] { background-color: ' + ev.data.accentColor + ' !important; border-color: ' + ev.data.accentColor + ' !important; }\\n';
+    if (ev.data.type === 'syncro-clone-theme') {
+      var el = document.getElementById('syncro-clone-theme');
+      if (!el) return;
+      var css = '';
+      if (ev.data.fontFamily) {
+        css += 'body, h1, h2, h3, h4, h5, p, span, div, a, button { font-family: ' + ev.data.fontFamily + ' !important; }\\n';
+      }
+      if (ev.data.accentColor) {
+        css += ':root { --color-button: ' + ev.data.accentColor + '; --color-link: ' + ev.data.accentColor + '; }\\n'
+          + '.button, .btn, .product-form__submit, [class*="comparison"] th:nth-child(2), [class*="badge"] { background-color: ' + ev.data.accentColor + ' !important; border-color: ' + ev.data.accentColor + ' !important; }\\n';
+      }
+      el.textContent = css;
+      setTimeout(reportHeight, 100);
     }
-    el.textContent = css;
-    setTimeout(reportHeight, 100);
   });
 })();
 </script>
 </body>
 </html>`;
 
-  // Keep payload safe for JSONB storage (up to 240KB)
-  if (doc.length > 240_000) {
-    return { isShopify: true, cloneHtml: doc.slice(0, 238_000) + '</main></body></html>' };
+  // Keep payload safe for JSONB storage (up to 450KB for full <main> + <head> CSS)
+  if (doc.length > 450_000) {
+    return { isShopify: true, cloneHtml: doc.slice(0, 448_000) + '</main></body></html>' };
   }
   return { isShopify: true, cloneHtml: doc };
 }
 
 function extractFromHtml(html: string, baseUrl: URL) {
-  const images = new Set<string>();
+  const imageMap = new Map<string, string>();
   const videos = new Set<string>();
   let title = '';
   let description = '';
@@ -292,7 +415,7 @@ function extractFromHtml(html: string, baseUrl: URL) {
         for (const im of imgs) {
           const u = typeof im === 'string' ? im : im?.url;
           const abs = u ? absolutizeUrl(u, baseUrl) : null;
-          if (abs && isGoodImageUrl(abs)) images.add(abs);
+          if (abs && isGoodImageUrl(abs)) addUniqueImage(imageMap, abs);
         }
         if (node.aggregateRating) {
           const avg = Number(node.aggregateRating.ratingValue);
@@ -346,23 +469,22 @@ function extractFromHtml(html: string, baseUrl: URL) {
   for (const prop of ['og:image', 'og:image:secure_url', 'twitter:image']) {
     const raw = metaContent(prop);
     const abs = raw ? absolutizeUrl(raw, baseUrl) : null;
-    if (abs && isGoodImageUrl(abs)) images.add(abs);
+    if (abs && isGoodImageUrl(abs)) addUniqueImage(imageMap, abs);
   }
 
-  // 3. Extract ALL images & GIFs from <img>, data-src, data-old-hires, srcset and Shopify JSON
+  // 3. Extract ALL unique images & GIFs from <img>, data-src, data-old-hires, and Shopify JSON
   const imgAttrs = html.matchAll(
     /<img[^>]+(?:data-old-hires|data-zoom-image|data-original|data-src|src)=["']([^"']+)["'][^>]*>/gi,
   );
   for (const m of imgAttrs) {
     const abs = absolutizeUrl(m[1], baseUrl);
     if (abs && isGoodImageUrl(abs)) {
-      images.add(abs);
-      if (images.size >= 24) break;
+      addUniqueImage(imageMap, abs);
+      if (imageMap.size >= 24) break;
     }
   }
 
-  // Also grab direct GIF / Shopify CDN image URLs embedded in scripts/JSON (very common on Shopify product pages!)
-  if (images.size < 24) {
+  if (imageMap.size < 24) {
     const rawMedia = html.matchAll(
       /(?:https?:)?\/\/[^"'\s<>\\]+\.(?:gif|webp|jpe?g|png)(?:\?[^"'\s<>\\]*)?/gi,
     );
@@ -370,14 +492,15 @@ function extractFromHtml(html: string, baseUrl: URL) {
       const cleaned = m[0].replace(/\\u0026/g, '&').replace(/\\/g, '');
       const abs = absolutizeUrl(cleaned, baseUrl);
       if (abs && isGoodImageUrl(abs)) {
-        // Prefer GIFs and Shopify / product media
         if (/\.gif(\?|$)|\/products\/|\/files\/|images-amazon|alicdn|shein|mlstatic/i.test(abs)) {
-          images.add(abs);
-          if (images.size >= 24) break;
+          addUniqueImage(imageMap, abs);
+          if (imageMap.size >= 24) break;
         }
       }
     }
   }
+
+  const images = [...imageMap.values()];
 
   // 4. Extract videos (MP4, WebM, YouTube, Vimeo)
   const vidMatches = html.matchAll(
@@ -405,7 +528,7 @@ function extractFromHtml(html: string, baseUrl: URL) {
     hasSlider: /swiper|slick-slider|splide|carousel|flickity|glide/i.test(html),
     hasComparison: /compar|vs\.?\s|nosotros|otros|competencia|comparison-table/i.test(html),
     hasStats: /\b9[0-9]%|\b8[5-9]%|clientes satisfechos|satisfacción|resultados/i.test(html),
-    hasGifOrVideo: videos.size > 0 || [...images].some((u) => /\.gif(\?|$)/i.test(u)),
+    hasGifOrVideo: videos.size > 0 || images.some((u) => /\.gif(\?|$)/i.test(u)),
     hasFaq: /preguntas frecuentes|faq|accordion/i.test(html),
     themeColor,
   };
@@ -422,12 +545,12 @@ function extractFromHtml(html: string, baseUrl: URL) {
   const looksBlocked =
     /captcha|robot check|verify you are human|access denied|cf-challenge|are you a robot|punish\?x5secdata/i.test(
       html.slice(0, 25_000),
-    ) && !title && images.size === 0;
+    ) && !title && images.length === 0;
 
   return {
     title,
     description,
-    images: [...images].slice(0, 24),
+    images: images.slice(0, 24),
     videos: [...videos].slice(0, 6),
     rating,
     reviews,

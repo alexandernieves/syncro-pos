@@ -11,6 +11,7 @@ import { parseLandingBlocks } from "@/lib/landing-blocks";
 import { ProductGallery } from "@/components/product/product-gallery";
 import { ProductPurchasePanel } from "@/components/product/product-purchase-panel";
 import { ProductLandingBlocks } from "@/components/product/product-landing-blocks";
+import { ShopifyFullPageClone } from "@/components/product/shopify-full-page-clone";
 import { StoreInfoCard } from "@/components/product/store-info-card";
 import { getPublicCheckout } from "@/lib/pos-api";
 import { getCurrentUser } from "@/lib/auth";
@@ -65,6 +66,32 @@ export default async function ProductPage({ params }: ProductPageProps) {
   // A long embedded form does not fit in a sticky column.
   const stickyPanel = checkout?.form.mode !== "embedded";
   const landingBlocks = parseLandingBlocks(product.landingBlocks);
+  const shopifyClone = landingBlocks.find(
+    (b): b is Extract<(typeof landingBlocks)[number], { type: "shopifyClone" }> => b.type === "shopifyClone",
+  );
+
+  // Full-page Shopify clone mode: ONLY keep Syncro Shop's Header & Footer,
+  // rendering the exact cloned Shopify <main> in between with native COD modal on buy!
+  if (shopifyClone) {
+    return (
+      <ShopifyFullPageClone
+        html={shopifyClone.html}
+        images={shopifyClone.images && shopifyClone.images.length > 0 ? shopifyClone.images : product.images}
+        accentColor={shopifyClone.accentColor}
+        fontStyle={shopifyClone.fontStyle}
+        productId={product.id}
+        productName={product.name}
+        productImage={product.images[0] ?? null}
+        variants={product.variants}
+        store={{
+          businessId: product.store.businessId,
+          name: product.store.name,
+        }}
+        checkout={checkout}
+        customer={customer}
+      />
+    );
+  }
 
   return (
     <main id="top" className="mx-auto min-h-screen max-w-7xl scroll-mt-28 px-4 pb-28 pt-5 md:px-8 md:pb-16 md:pt-8">
