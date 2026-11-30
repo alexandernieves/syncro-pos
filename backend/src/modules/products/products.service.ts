@@ -562,9 +562,41 @@ export class ProductsService {
 
   async remove(id: string, userId?: string, businessId?: string) {
     console.log('[ProductsService] Attempting to remove product ID:', id);
-    await this.findOne(id, businessId);
+    const product = await this.findOne(id, businessId);
+    const variantIds = (product.variants ?? []).map((v: any) => v.id).filter(Boolean);
+
     try {
-      const result = await this.prisma.product.delete({ where: { id } });
+      const result = await this.prisma.$transaction(async (tx) => {
+        // Preserve sales, returns and Syncro Shop order history by unlinking nullable FKs
+        if (variantIds.length > 0) {
+          await tx.saleItem.updateMany({
+            where: { variantId: { in: variantIds } },
+            data: { variantId: null },
+          });
+          await tx.saleReturnItem.updateMany({
+            where: { variantId: { in: variantIds } },
+            data: { variantId: null },
+          });
+          await tx.shopOrderItem.updateMany({
+            where: { OR: [{ productId: id }, { variantId: { in: variantIds } }] },
+            data: { productId: null, variantId: null },
+          });
+
+          // Remove non-cascading inventory / procurement rows tied to deleted variants
+          await tx.inventoryMovement.deleteMany({ where: { variantId: { in: variantIds } } });
+          await tx.inventoryTransferItem.deleteMany({ where: { variantId: { in: variantIds } } });
+          await tx.purchaseOrderItem.deleteMany({ where: { variantId: { in: variantIds } } });
+          await tx.supplierReturn.deleteMany({ where: { variantId: { in: variantIds } } });
+        } else {
+          await tx.shopOrderItem.updateMany({
+            where: { productId: id },
+            data: { productId: null },
+          });
+        }
+
+        return tx.product.delete({ where: { id } });
+      });
+
       console.log('[ProductsService] Successfully removed product:', result.name);
 
       if (userId) {
@@ -586,7 +618,7 @@ export class ProductsService {
     } catch (error: any) {
       console.error('[ProductsService] Error deleting product:', error.message);
       if (error.code === 'P2003') {
-        throw new BadRequestException('Este producto tiene historial de ventas o movimientos de inventario y no puede ser eliminado por razones de auditoría.');
+        throw new BadRequestException('No se pudo eliminar el producto por una referencia activa en base de datos.');
       }
       throw error;
     }
