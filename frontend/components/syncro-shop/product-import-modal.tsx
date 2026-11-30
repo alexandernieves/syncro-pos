@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { ShopifyVisualBuilder } from "./shopify-visual-builder";
 import {
   IconArrowLeft,
   IconBuildingStore,
@@ -178,6 +179,7 @@ export function ProductImportModal({
   const [accentColor, setAccentColor] = useState("#F05822");
   const [fontStyle, setFontStyle] = useState<FontStyle>("modern");
   const [useOriginalShopifyStyle, setUseOriginalShopifyStyle] = useState(true);
+  const [editedShopifyHtml, setEditedShopifyHtml] = useState<string | null>(null);
   const [device, setDevice] = useState<"desktop" | "mobile">("mobile");
   const [publishing, setPublishing] = useState(false);
   const [blockNotice, setBlockNotice] = useState<string | null>(null);
@@ -196,6 +198,7 @@ export function ProductImportModal({
     setAccentColor("#F05822");
     setFontStyle("modern");
     setUseOriginalShopifyStyle(true);
+    setEditedShopifyHtml(null);
     setDevice("mobile");
     setPublishing(false);
     setBlockNotice(null);
@@ -217,7 +220,7 @@ export function ProductImportModal({
         {
           id: "shopify-clone",
           type: "shopifyClone",
-          html: preview.shopifyCloneHtml,
+          html: editedShopifyHtml || preview.shopifyCloneHtml,
           sourceUrl: preview.sourceUrl,
           images: selectedImages,
           ...(!useOriginalShopifyStyle ? { accentColor, fontStyle } : {}),
@@ -229,7 +232,7 @@ export function ProductImportModal({
       { id: "theme-cfg", type: "theme", accentColor, fontStyle },
       ...base,
     ];
-  }, [preview, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle]);
+  }, [preview, editedShopifyHtml, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle]);
 
   const activeFontFamily =
     FONT_PRESETS.find((f) => f.id === fontStyle)?.family || FONT_PRESETS[0].family;
@@ -288,6 +291,7 @@ export function ProductImportModal({
       setSelectedImages(result.images.slice(0, 12));
       setActivePhotoIdx(0);
       setUseOriginalShopifyStyle(Boolean(result.isShopify && result.shopifyCloneHtml));
+      setEditedShopifyHtml(null);
       if (result.suggestedTheme?.accentColor) setAccentColor(result.suggestedTheme.accentColor);
       if (result.suggestedTheme?.fontStyle) setFontStyle(result.suggestedTheme.fontStyle);
       setStep("ready");
@@ -350,7 +354,18 @@ export function ProductImportModal({
 
   return (
     <Dialog open={Boolean(product)} onOpenChange={(open) => { if (!open && !publishing) onClose(); }}>
-      <DialogContent className={cn("overflow-hidden p-0", step === "preview" ? "sm:max-w-5xl" : step === "ask" ? "sm:max-w-md" : "sm:max-w-xl")}>
+      <DialogContent
+        className={cn(
+          "overflow-hidden p-0",
+          step === "preview"
+            ? isShopifyClone
+              ? "sm:max-w-[96vw] lg:max-w-[1360px]"
+              : "sm:max-w-5xl"
+            : step === "ask"
+              ? "sm:max-w-md"
+              : "sm:max-w-xl",
+        )}
+      >
         {/* ── STEP 1: ULTRA-MINIMALIST ASK ── */}
         {step === "ask" && (
           <div className="p-6 space-y-5">
@@ -615,7 +630,30 @@ export function ProductImportModal({
               </Button>
             </div>
 
-            {/* Live Color & Typography Bar */}
+            {isShopifyClone && preview.shopifyCloneHtml ? (
+              /* FULL WYSIWYG VISUAL BUILDER FOR CLONED SHOPIFY PAGES */
+              <ShopifyVisualBuilder
+                originalHtml={preview.shopifyCloneHtml}
+                selectedImages={selectedImages}
+                allScrapedImages={preview.images}
+                device={device}
+                accentColor={accentColor}
+                fontStyle={fontStyle}
+                useOriginalShopifyStyle={useOriginalShopifyStyle}
+                onAccentChange={(hex) => {
+                  setUseOriginalShopifyStyle(false);
+                  setAccentColor(hex);
+                }}
+                onFontChange={(f) => {
+                  setUseOriginalShopifyStyle(false);
+                  setFontStyle(f);
+                }}
+                onUseOriginalStyle={() => setUseOriginalShopifyStyle(true)}
+                onHtmlChange={setEditedShopifyHtml}
+              />
+            ) : (
+            <>
+            {/* Live Color & Typography Bar (Non-Shopify modular preview) */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-background px-4 py-2.5">
               {/* Accent Color Picker */}
               <div className="flex items-center gap-2">
@@ -722,16 +760,6 @@ export function ProductImportModal({
                   </div>
                 )}
 
-                {isShopifyClone && preview.shopifyCloneHtml ? (
-                  /* EXTREME FULL-<main> SHOPIFY CLONE PREVIEW (NO Syncro cards, NO BCV, 100% original layout) */
-                  <ShopifyClonePreviewFrame
-                    html={preview.shopifyCloneHtml}
-                    images={selectedImages}
-                    deviceKey={`${device}-${preview.sourceUrl}-${selectedImages.join("|")}`}
-                    accentColor={useOriginalShopifyStyle ? undefined : accentColor}
-                    fontFamily={useOriginalShopifyStyle ? undefined : activeFontFamily}
-                  />
-                ) : (
                 <div className={cn("space-y-6", device === "mobile" ? "p-4" : "p-6 sm:p-8")}>
                   {/* HERO: Gallery + Real Final COD Purchase Panel */}
                   <div className={cn("grid gap-6 items-start", device === "desktop" ? "md:grid-cols-2" : "grid-cols-1")}>
@@ -1082,9 +1110,10 @@ export function ProductImportModal({
                     </div>
                   )}
                 </div>
-                )}
               </div>
             </div>
+            </>
+            )}
           </div>
         )}
       </DialogContent>
