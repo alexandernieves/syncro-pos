@@ -17,6 +17,11 @@ import { cn } from "@/lib/utils";
  * Keep both definitions in sync.
  */
 export type LandingBlock =
+  | { id: string; type: "theme"; accentColor: string; fontStyle: "modern" | "editorial" | "bold" | "minimal" }
+  | { id: string; type: "shopifyClone"; html: string; sourceUrl?: string; images?: string[]; accentColor?: string; fontStyle?: "modern" | "editorial" | "bold" | "minimal" }
+  | { id: string; type: "slider"; title?: string; subtitle?: string; items: { title: string; text?: string; url?: string }[] }
+  | { id: string; type: "comparison"; title?: string; usLabel?: string; othersLabel?: string; rows: { feature: string; us: boolean; others: boolean }[] }
+  | { id: string; type: "stats"; title?: string; subtitle?: string; items: { percent: number; label: string }[] }
   | { id: string; type: "image"; url: string; caption?: string }
   | { id: string; type: "video"; url: string; caption?: string }
   | { id: string; type: "text"; title?: string; body: string }
@@ -32,11 +37,11 @@ export type LandingBlock =
 type TrustIcon = "cash" | "truck" | "shield" | "return" | "star" | "clock";
 const TRUST_ICONS: [TrustIcon, string][] = [["cash", "💵 Pago"], ["truck", "🚚 Envío"], ["shield", "🛡️ Garantía"], ["return", "↩️ Cambios"], ["star", "⭐ Calidad"], ["clock", "⏱️ Rapidez"]];
 
-type BlockType = LandingBlock["type"];
+type EditableBlockType = Exclude<LandingBlock["type"], "theme" | "shopifyClone" | "slider" | "comparison" | "stats">;
 
 const MAX_BLOCKS = 30;
 
-const BLOCK_TYPES: { type: BlockType; label: string; hint: string; icon: typeof IconPhoto }[] = [
+const BLOCK_TYPES: { type: EditableBlockType; label: string; hint: string; icon: typeof IconPhoto }[] = [
   { type: "hero", label: "Portada (hero)", hint: "Imagen grande con titular y botón de compra", icon: IconLayoutNavbar },
   { type: "steps", label: "Paso a paso / cómo se usa", hint: "Pasos numerados, cada uno con imagen o gif", icon: IconListNumbers },
   { type: "trust", label: "Sellos de confianza", hint: "Pago al recibir, garantía, envío, cambios", icon: IconShieldCheck },
@@ -51,7 +56,15 @@ const BLOCK_TYPES: { type: BlockType; label: string; hint: string; icon: typeof 
   { type: "cta", label: "Botón de compra", hint: "Llamado a la acción destacado", icon: IconSpeakerphone },
 ];
 
-function newBlock(type: BlockType): LandingBlock {
+const EXTRA_META: Record<string, { label: string; icon: typeof IconPhoto }> = {
+  shopifyClone: { label: "Clon exacto de Shopify", icon: IconLayoutNavbar },
+  theme: { label: "Tema (Color y Tipografía)", icon: IconTextCaption },
+  slider: { label: "Slider de características", icon: IconLayoutColumns },
+  comparison: { label: "Tabla comparativa", icon: IconArrowsLeftRight },
+  stats: { label: "Métricas de satisfacción (%)", icon: IconListNumbers },
+};
+
+function newBlock(type: EditableBlockType): LandingBlock {
   const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now());
   switch (type) {
     case "image": return { id, type, url: "" };
@@ -78,18 +91,24 @@ function newBlock(type: BlockType): LandingBlock {
 
 function summary(block: LandingBlock): string {
   switch (block.type) {
-    case "text": return block.title || block.body.slice(0, 60);
-    case "imageText": return block.title || block.body.slice(0, 60);
+    case "shopifyClone": return block.sourceUrl || "HTML + CSS clonado de Shopify";
+    case "theme": return `Color ${block.accentColor} · Fuente ${block.fontStyle}`;
+    case "slider": return `${block.title || "Slider"} · ${block.items?.length ?? 0} tarjeta(s)`;
+    case "comparison": return `${block.title || "Comparativa"} · ${block.rows?.length ?? 0} fila(s)`;
+    case "stats": return `${block.title || "Métricas"} · ${block.items?.length ?? 0} indicador(es)`;
+    case "text": return block.title || (block.body || "").slice(0, 60);
+    case "imageText": return block.title || (block.body || "").slice(0, 60);
     case "benefits":
     case "faq":
-    case "testimonials": return `${block.title || ""} · ${block.items.length} elemento(s)`;
+    case "testimonials": return `${block.title || ""} · ${block.items?.length ?? 0} elemento(s)`;
     case "cta":
-    case "hero": return block.title;
-    case "steps": return `${block.title || ""} · ${block.items.length} paso(s)`;
-    case "trust": return block.items.map((i) => i.title).join(" · ");
+    case "hero": return block.title || "";
+    case "steps": return `${block.title || ""} · ${block.items?.length ?? 0} paso(s)`;
+    case "trust": return (block.items ?? []).map((i) => i.title).join(" · ");
     case "image":
     case "video":
     case "beforeAfter": return "caption" in block && block.caption ? block.caption : "";
+    default: return "";
   }
 }
 
@@ -117,7 +136,7 @@ export function LandingBlocksEditor({ value, onChange, upload, previewUrl }: Lan
     [next[index], next[target]] = [next[target], next[index]];
     onChange(next);
   };
-  const add = (type: BlockType) => {
+  const add = (type: EditableBlockType) => {
     if (value.length >= MAX_BLOCKS) return toast.error(`Máximo ${MAX_BLOCKS} bloques`);
     const block = newBlock(type);
     onChange([...value, block]);
@@ -134,7 +153,10 @@ export function LandingBlocksEditor({ value, onChange, upload, previewUrl }: Lan
       )}
 
       {value.map((block, index) => {
-        const meta = BLOCK_TYPES.find((t) => t.type === block.type)!;
+        if (!block || typeof block !== "object") return null;
+        const meta =
+          BLOCK_TYPES.find((t) => t.type === block.type) ??
+          EXTRA_META[block.type] ?? { label: `Bloque (${block.type})`, icon: IconLayoutNavbar };
         const Icon = meta.icon;
         const open = openId === block.id;
         return (
@@ -392,6 +414,29 @@ function BlockFields({ block, onChange, upload }: { block: LandingBlock; onChang
             </>
           )}
         />
+      );
+    case "shopifyClone":
+      return (
+        <div className="space-y-1.5 text-xs text-muted-foreground">
+          <p className="font-semibold text-foreground">Vista clonada automáticamente desde Shopify</p>
+          {block.sourceUrl && <p className="truncate text-[11px]">{block.sourceUrl}</p>}
+          <p className="text-[11px]">
+            Este bloque renderiza el HTML y CSS exacto de la tienda clonada. Puedes eliminarlo con el ícono de papelera si deseas volver a la ficha estándar.
+          </p>
+        </div>
+      );
+    case "theme":
+      return (
+        <div className="flex items-center gap-3 text-xs">
+          <span className="h-5 w-5 rounded-full border" style={{ backgroundColor: block.accentColor }} />
+          <span>Color: <b>{block.accentColor}</b> · Fuente: <b>{block.fontStyle}</b></span>
+        </div>
+      );
+    default:
+      return (
+        <p className="text-[11px] text-muted-foreground">
+          Bloque importado automáticamente. Puedes reordenarlo o eliminarlo desde la barra superior.
+        </p>
       );
   }
 }
