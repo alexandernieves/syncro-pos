@@ -3,12 +3,18 @@
  * The POS editor (syncro-pos/frontend/components/syncro-shop/landing-blocks-editor.tsx)
  * writes this same shape; keep both in sync.
  */
+export type LandingFontStyle = "modern" | "editorial" | "bold" | "minimal";
+
 export type LandingBlock =
+  | { id: string; type: "theme"; accentColor: string; fontStyle: LandingFontStyle }
   | { id: string; type: "image"; url: string; caption?: string }
   | { id: string; type: "video"; url: string; caption?: string }
   | { id: string; type: "text"; title?: string; body: string }
   | { id: string; type: "imageText"; url: string; title?: string; body: string; imageSide?: "left" | "right" }
   | { id: string; type: "benefits"; title?: string; items: { title: string; text?: string }[] }
+  | { id: string; type: "slider"; title?: string; subtitle?: string; items: { title: string; text?: string; url?: string }[] }
+  | { id: string; type: "comparison"; title?: string; usLabel?: string; othersLabel?: string; rows: { feature: string; us: boolean; others: boolean }[] }
+  | { id: string; type: "stats"; title?: string; subtitle?: string; items: { percent: number; label: string }[] }
   | { id: string; type: "beforeAfter"; before: string; after: string; caption?: string }
   | { id: string; type: "faq"; title?: string; items: { question: string; answer: string }[] }
   | { id: string; type: "testimonials"; title?: string; items: { name: string; text: string; rating?: number }[] }
@@ -19,7 +25,24 @@ export type LandingBlock =
 
 export type TrustIcon = "cash" | "truck" | "shield" | "return" | "star" | "clock";
 
-const TYPES = new Set(["image", "video", "text", "imageText", "benefits", "beforeAfter", "faq", "testimonials", "cta", "hero", "steps", "trust"]);
+const TYPES = new Set([
+  "theme",
+  "image",
+  "video",
+  "text",
+  "imageText",
+  "benefits",
+  "slider",
+  "comparison",
+  "stats",
+  "beforeAfter",
+  "faq",
+  "testimonials",
+  "cta",
+  "hero",
+  "steps",
+  "trust",
+]);
 
 /** Drops malformed blocks so a bad save never breaks the product page. */
 export function parseLandingBlocks(value: unknown): LandingBlock[] {
@@ -29,6 +52,8 @@ export function parseLandingBlocks(value: unknown): LandingBlock[] {
     const b = raw as Record<string, unknown>;
     if (typeof b.type !== "string" || !TYPES.has(b.type)) return false;
     switch (b.type) {
+      case "theme":
+        return typeof b.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(b.accentColor);
       case "image":
       case "video":
         return typeof b.url === "string" && b.url.length > 0;
@@ -39,11 +64,15 @@ export function parseLandingBlocks(value: unknown): LandingBlock[] {
       case "hero":
         return typeof b.url === "string" && typeof b.title === "string" && (b.title as string).trim().length > 0;
       case "benefits":
+      case "slider":
+      case "stats":
       case "faq":
       case "testimonials":
       case "steps":
       case "trust":
         return Array.isArray(b.items) && b.items.length > 0;
+      case "comparison":
+        return Array.isArray(b.rows) && b.rows.length > 0;
       case "beforeAfter":
         return typeof b.before === "string" && typeof b.after === "string";
       case "cta":

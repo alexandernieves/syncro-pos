@@ -8,6 +8,11 @@ export type ImportedStorySection = {
   mediaUrl?: string;
 };
 
+export type ImportedThemeSuggestion = {
+  accentColor: string;
+  fontStyle: 'modern' | 'editorial' | 'bold' | 'minimal';
+};
+
 export type ImportedProductPreview = {
   sourceName: string;
   sourceUrl: string;
@@ -24,6 +29,7 @@ export type ImportedProductPreview = {
   faq: { question: string; answer: string }[];
   stories: ImportedStorySection[];
   reviews: { name: string; text: string; rating: number }[];
+  suggestedTheme: ImportedThemeSuggestion;
   landingBlocks: Record<string, any>[];
 };
 
@@ -209,7 +215,19 @@ function extractFromHtml(html: string, baseUrl: URL) {
     if (videos.size >= 6) break;
   }
 
-  // 5. Clean visible text snippet for AI
+  // 5. Structural signals + theme color hint so AI can clone the store's real layout
+  const themeColorRaw = metaContent('theme-color');
+  const themeColor = /^#[0-9a-f]{6}$/i.test(themeColorRaw) ? themeColorRaw : '';
+  const layoutSignals = {
+    hasSlider: /swiper|slick-slider|splide|carousel|flickity|glide/i.test(html),
+    hasComparison: /compar|vs\.?\s|nosotros|otros|competencia|comparison-table/i.test(html),
+    hasStats: /\b9[0-9]%|\b8[5-9]%|clientes satisfechos|satisfacción|resultados/i.test(html),
+    hasGifOrVideo: videos.size > 0 || [...images].some((u) => /\.gif(\?|$)/i.test(u)),
+    hasFaq: /preguntas frecuentes|faq|accordion/i.test(html),
+    themeColor,
+  };
+
+  // 6. Clean visible text snippet for AI
   const bodyText = decodeHtmlEntities(
     html
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -233,6 +251,7 @@ function extractFromHtml(html: string, baseUrl: URL) {
     badges: [...new Set(badges)],
     bodyText,
     looksBlocked,
+    layoutSignals,
   };
 }
 
@@ -263,6 +282,14 @@ export class ProductImporterService {
       badges: [] as string[],
       bodyText: rawText,
       looksBlocked: false,
+      layoutSignals: {
+        hasSlider: false,
+        hasComparison: false,
+        hasStats: false,
+        hasGifOrVideo: false,
+        hasFaq: false,
+        themeColor: '',
+      },
     };
 
     if (rawUrl) {
@@ -321,6 +348,7 @@ export class ProductImporterService {
           faq: [],
           stories: [],
           reviews: [],
+          suggestedTheme: { accentColor: '#F05822', fontStyle: 'modern' },
           landingBlocks: [],
         };
       }
@@ -337,6 +365,7 @@ export class ProductImporterService {
       rating: extracted.rating,
       reviews: extracted.reviews,
       badges: extracted.badges,
+      layoutSignals: extracted.layoutSignals,
     });
 
     return {
@@ -357,8 +386,17 @@ export class ProductImporterService {
     rating: { average: number; count: number } | null;
     reviews: { name: string; text: string; rating: number }[];
     badges: string[];
+    layoutSignals: {
+      hasSlider: boolean;
+      hasComparison: boolean;
+      hasStats: boolean;
+      hasGifOrVideo: boolean;
+      hasFaq: boolean;
+      themeColor: string;
+    };
   }): Promise<Omit<ImportedProductPreview, 'sourceName' | 'sourceUrl'>> {
     const key = process.env.OPENROUTER_API_KEY;
+    const defaultAccent = data.layoutSignals.themeColor || '#F05822';
     const pickStoryMedia = (idx: number) =>
       data.videos[idx] || data.images[idx + 1] || data.images[idx] || data.images[0];
 
@@ -406,6 +444,7 @@ export class ProductImporterService {
         faq: [],
         stories,
         reviews: data.reviews.slice(0, 6),
+        suggestedTheme: { accentColor: defaultAccent, fontStyle: 'modern' as const },
         landingBlocks: blocks,
       };
     };
@@ -413,13 +452,19 @@ export class ProductImporterService {
     if (!key) return buildDefault();
 
     try {
-      const prompt = `Eres un experto en tiendas Shopify COD de altísima conversión (estilo BebiLuna / HogarChic).
-Recibes datos reales de un producto en "${data.sourceName}".
+      const prompt = `Eres un experto en clonar y optimizar tiendas Shopify COD de altísima conversión (estilo BebiLuna / Baby Pop / HogarChic / Dropshipping Viral).
+Recibes datos reales y señales de estructura de un producto en "${data.sourceName}".
+Tu objetivo es CLONAR lo más fielmente posible la estructura narrativa y visual de esa tienda usando nuestros bloques modulares de alta conversión.
 Devuelve un JSON ESTRICTO (sin markdown) en español latinoamericano natural y persuasivo:
 {
   "title": "Nombre comercial vendedor y atractivo del producto en español (máx 75 caracteres)",
   "description": "Descripción vendedora de 2 párrafos cortos enfocados en emoción y beneficios.",
   "badges": ["Hasta 2 etiquetas cortas basadas en datos, ej: Más valorado, Alta demanda"],
+  "suggestedTheme": {
+    "accentColor": "#Hex de 6 dígitos acorde a la marca/categoría (ej: #EC4899 bebé/belleza, #059669 salud/hogar, #111827 lujo/tech, #F05822 ofertas)",
+    "fontStyle": "modern | editorial | bold | minimal"
+  },
+  "sectionOrder": ["Orden recomendado clonando la tienda usando claves: story:0, slider, story:1, stats, comparison, benefits, reviews, faq"],
   "stories": [
     {
       "headline": "Titular emocional grande estilo Shopify (ej: La pijama que hará que tu bebé sea el más adorable y moderno)",
@@ -430,15 +475,46 @@ Devuelve un JSON ESTRICTO (sin markdown) en español latinoamericano natural y p
       "subheadline": "Subtítulo breve persuasivo"
     }
   ],
+  "slider": {
+    "title": "Titular del carrusel de características destacadas",
+    "subtitle": "Subtítulo breve",
+    "items": [
+      {"title": "Característica 1", "text": "Beneficio concreto en 1 línea"},
+      {"title": "Característica 2", "text": "Beneficio concreto en 1 línea"},
+      {"title": "Característica 3", "text": "Beneficio concreto en 1 línea"}
+    ]
+  },
+  "comparison": {
+    "title": "¿Por qué elegir el nuestro?",
+    "usLabel": "Nuestro producto",
+    "othersLabel": "Otros genéricos",
+    "rows": [
+      {"feature": "Ventaja clave 1 del producto", "us": true, "others": false},
+      {"feature": "Ventaja clave 2 del producto", "us": true, "others": false},
+      {"feature": "Ventaja clave 3 del producto", "us": true, "others": false},
+      {"feature": "Pago al recibir sin riesgos", "us": true, "others": false}
+    ]
+  },
+  "stats": {
+    "title": "Resultados comprobados por clientes",
+    "subtitle": "Basado en compradores satisfechos",
+    "items": [
+      {"percent": 96, "label": "Destaca su calidad y suavidad desde el primer día"},
+      {"percent": 94, "label": "Lo volvería a comprar o regalar"},
+      {"percent": 98, "label": "Satisfecho con el pago al recibir"}
+    ]
+  },
   "specifications": [{"label": "Característica", "value": "Valor"}],
   "benefits": [{"title": "Beneficio corto", "text": "Explicación de 1 línea"}],
   "faq": [{"question": "Pregunta frecuente", "answer": "Respuesta clara"}],
   "reviews": [{"name": "Nombre", "text": "Reseña traducida al español", "rating": 5}]
 }
 Reglas:
-- Traduce todo al español natural.
+- Traduce todo al español natural y persuasivo.
+- Clona el tono y ritmo de la tienda original según sus señales de estructura.
 - Usa reseñas reales extraídas si existen; si no había reseñas en la fuente, devuelve "reviews": [].
-- Incluye siempre exactamente 2 "stories" emocionales potentes (para mostrar título grande centrado + imagen/GIF grande debajo).
+- Incluye siempre exactamente 2 "stories" emocionales potentes (titular grande centrado + foto/GIF/video gigante debajo).
+- Incluye "slider" (3-4 cards), "comparison" (4 filas reales del producto) y "stats" (3 métricas coherentes) para maximizar la conversión COD.
 - Máximo 6 especificaciones, 4 beneficios y 3 preguntas frecuentes.`;
 
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -460,12 +536,15 @@ Reglas:
                 descripcionExtraida: data.description,
                 calificacion: data.rating,
                 resenasExtraidas: data.reviews,
+                senalesDeEstructura: data.layoutSignals,
+                cantidadImagenes: data.images.length,
+                cantidadVideos: data.videos.length,
                 textoPagina: data.bodyText.slice(0, 5500),
               }),
             },
           ],
           response_format: { type: 'json_object' },
-          max_tokens: 2400,
+          max_tokens: 3000,
         }),
         signal: AbortSignal.timeout(35_000),
       });
@@ -507,6 +586,38 @@ Reglas:
             .slice(0, 3)
         : [];
 
+      const sliderItems = Array.isArray(ai.slider?.items)
+        ? ai.slider.items
+            .map((it: any, idx: number) => ({
+              title: String(it?.title ?? '').trim().slice(0, 70),
+              text: String(it?.text ?? '').trim().slice(0, 160),
+              url: data.images[(idx + 2) % Math.max(1, data.images.length)] || data.images[0] || undefined,
+            }))
+            .filter((it: any) => it.title)
+            .slice(0, 5)
+        : [];
+
+      const comparisonRows = Array.isArray(ai.comparison?.rows)
+        ? ai.comparison.rows
+            .map((r: any) => ({
+              feature: String(r?.feature ?? '').trim().slice(0, 90),
+              us: r?.us !== false,
+              others: Boolean(r?.others === true),
+            }))
+            .filter((r: any) => r.feature)
+            .slice(0, 6)
+        : [];
+
+      const statsItems = Array.isArray(ai.stats?.items)
+        ? ai.stats.items
+            .map((st: any) => ({
+              percent: Math.max(50, Math.min(100, Math.round(Number(st?.percent ?? 95) || 95))),
+              label: String(st?.label ?? '').trim().slice(0, 110),
+            }))
+            .filter((st: any) => st.label)
+            .slice(0, 4)
+        : [];
+
       const reviews =
         Array.isArray(ai.reviews) && ai.reviews.length > 0
           ? ai.reviews
@@ -523,9 +634,24 @@ Reglas:
         ? [...new Set([...data.badges, ...ai.badges.map((b: any) => String(b).trim().slice(0, 30)).filter(Boolean)])].slice(0, 3)
         : data.badges;
 
-      // Default Shopify Viral ("Baby Pop") blocks: big centered headline + big image/GIF/video
+      const rawAccent = String(ai.suggestedTheme?.accentColor ?? '').trim();
+      const rawFont = String(ai.suggestedTheme?.fontStyle ?? '').trim();
+      const suggestedTheme: ImportedThemeSuggestion = {
+        accentColor: /^#[0-9a-f]{6}$/i.test(rawAccent) ? rawAccent : defaultAccent,
+        fontStyle: (['modern', 'editorial', 'bold', 'minimal'].includes(rawFont) ? rawFont : 'modern') as ImportedThemeSuggestion['fontStyle'],
+      };
+
+      // Assemble cloned store layout following AI's detected section order
+      const defaultOrder = ['story:0', 'slider', 'story:1', 'stats', 'comparison', 'benefits', 'reviews', 'faq'];
+      const order: string[] =
+        Array.isArray(ai.sectionOrder) && ai.sectionOrder.length > 0
+          ? [...new Set([...ai.sectionOrder.map((k: any) => String(k).trim()), ...defaultOrder])]
+          : defaultOrder;
+
       const landingBlocks: Record<string, any>[] = [];
-      stories.forEach((st, idx) => {
+      const pushStory = (idx: number) => {
+        const st = stories[idx];
+        if (!st) return;
         landingBlocks.push({
           id: randomUUID().slice(0, 8),
           type: 'text',
@@ -540,33 +666,63 @@ Reglas:
             url: st.mediaUrl,
           });
         }
-        if (idx === 0 && benefits.length > 0) {
+      };
+
+      for (const section of order) {
+        if (section === 'story:0') pushStory(0);
+        else if (section === 'story:1') pushStory(1);
+        else if (section === 'story:2') pushStory(2);
+        else if (section === 'slider' && sliderItems.length > 0) {
+          landingBlocks.push({
+            id: randomUUID().slice(0, 8),
+            type: 'slider',
+            title: String(ai.slider?.title ?? 'Diseñado al detalle').trim().slice(0, 90),
+            subtitle: String(ai.slider?.subtitle ?? '').trim().slice(0, 140) || undefined,
+            items: sliderItems,
+          });
+        } else if (section === 'comparison' && comparisonRows.length > 0) {
+          landingBlocks.push({
+            id: randomUUID().slice(0, 8),
+            type: 'comparison',
+            title: String(ai.comparison?.title ?? '¿Por qué elegir el nuestro?').trim().slice(0, 90),
+            usLabel: String(ai.comparison?.usLabel ?? 'Nuestro producto').trim().slice(0, 32),
+            othersLabel: String(ai.comparison?.othersLabel ?? 'Otros').trim().slice(0, 32),
+            rows: comparisonRows,
+          });
+        } else if (section === 'stats' && statsItems.length > 0) {
+          landingBlocks.push({
+            id: randomUUID().slice(0, 8),
+            type: 'stats',
+            title: String(ai.stats?.title ?? 'Resultados que enamoran').trim().slice(0, 90),
+            subtitle: String(ai.stats?.subtitle ?? '').trim().slice(0, 140) || undefined,
+            items: statsItems,
+          });
+        } else if (section === 'benefits' && benefits.length > 0) {
           landingBlocks.push({
             id: randomUUID().slice(0, 8),
             type: 'benefits',
             title: '¿Por qué te va a encantar?',
             items: benefits,
           });
+        } else if (section === 'reviews' && reviews.length > 0) {
+          landingBlocks.push({
+            id: randomUUID().slice(0, 8),
+            type: 'testimonials',
+            title: data.rating
+              ? `Valorado ★ ${data.rating.average.toFixed(1)} (${data.rating.count} opiniones)`
+              : 'Lo que dicen quienes ya lo tienen',
+            items: reviews,
+          });
+        } else if (section === 'faq' && faq.length > 0) {
+          landingBlocks.push({
+            id: randomUUID().slice(0, 8),
+            type: 'faq',
+            title: 'Preguntas frecuentes',
+            items: faq,
+          });
         }
-      });
-      if (reviews.length > 0) {
-        landingBlocks.push({
-          id: randomUUID().slice(0, 8),
-          type: 'testimonials',
-          title: data.rating
-            ? `Valorado ★ ${data.rating.average.toFixed(1)} (${data.rating.count} opiniones)`
-            : 'Lo que dicen quienes ya lo tienen',
-          items: reviews,
-        });
       }
-      if (faq.length > 0) {
-        landingBlocks.push({
-          id: randomUUID().slice(0, 8),
-          type: 'faq',
-          title: 'Preguntas frecuentes',
-          items: faq,
-        });
-      }
+
       landingBlocks.push({
         id: randomUUID().slice(0, 8),
         type: 'trust',
@@ -596,6 +752,7 @@ Reglas:
         faq,
         stories,
         reviews,
+        suggestedTheme,
         landingBlocks,
       };
     } catch (err) {
@@ -642,7 +799,7 @@ Reglas:
           .slice(0, 15)
       : undefined;
 
-    const safeBlocks = Array.isArray(payload.landingBlocks) ? payload.landingBlocks.slice(0, 18) : undefined;
+    const safeBlocks = Array.isArray(payload.landingBlocks) ? payload.landingBlocks.slice(0, 24) : undefined;
     const shouldPublish = payload.publish !== false;
 
     return this.prisma.$transaction(async (tx) => {

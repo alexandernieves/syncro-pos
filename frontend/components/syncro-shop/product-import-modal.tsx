@@ -20,6 +20,7 @@ import {
   IconFlame,
   IconLink,
   IconLoader2,
+  IconPalette,
   IconPhoneCall,
   IconPhoto,
   IconRocket,
@@ -27,8 +28,10 @@ import {
   IconSparkles,
   IconStarFilled,
   IconTruckDelivery,
+  IconTypography,
   IconVideo,
   IconWorld,
+  IconX,
 } from "@tabler/icons-react";
 
 type ImportedStorySection = {
@@ -36,6 +39,8 @@ type ImportedStorySection = {
   subheadline: string;
   mediaUrl?: string;
 };
+
+type FontStyle = "modern" | "editorial" | "bold" | "minimal";
 
 type ImportedPreview = {
   sourceName: string;
@@ -53,10 +58,9 @@ type ImportedPreview = {
   faq?: { question: string; answer: string }[];
   stories?: ImportedStorySection[];
   reviews: { name: string; text: string; rating: number }[];
+  suggestedTheme?: { accentColor: string; fontStyle: FontStyle };
   landingBlocks: Record<string, any>[];
 };
-
-type TemplateId = "viral" | "editorial" | "express";
 
 type ProductImportModalProps = {
   product: { id: string; name: string; price?: number; image?: string | null } | null;
@@ -68,153 +72,26 @@ type ProductImportModalProps = {
 const LOADING_STEPS = [
   "Conectando con la tienda online...",
   "Extrayendo fotos, GIFs y videos del producto...",
-  "Analizando reseñas, estrellas y especificaciones...",
-  "Armando plantillas de alta conversión con IA...",
+  "Detectando estructura de la tienda (sliders, comparativas, reseñas)...",
+  "Clonando la ficha de alta conversión con IA...",
 ];
 
-const TEMPLATES: { id: TemplateId; label: string; desc: string }[] = [
-  { id: "viral", label: "Shopify Viral (Baby Pop)", desc: "Titular grande centrado + foto/GIF gigante" },
-  { id: "editorial", label: "Editorial Premium", desc: "Hero inmersivo + bloques foto/texto" },
-  { id: "express", label: "Express Call Center", desc: "Directo al pedido + confianza rápida" },
+const ACCENT_PRESETS: { label: string; hex: string }[] = [
+  { label: "Syncro", hex: "#F05822" },
+  { label: "Negro Lujo", hex: "#111827" },
+  { label: "Rosa Baby", hex: "#EC4899" },
+  { label: "Esmeralda", hex: "#059669" },
+  { label: "Azul Pro", hex: "#2563EB" },
+  { label: "Morado Viral", hex: "#7C3AED" },
+  { label: "Rojo Oferta", hex: "#DC2626" },
 ];
 
-function buildBlocksForTemplate(
-  template: TemplateId,
-  preview: ImportedPreview,
-  selectedImages: string[],
-): Record<string, any>[] {
-  const videos = preview.videos ?? [];
-  const stories = preview.stories ?? [];
-  const benefits = preview.benefits ?? [];
-  const faq = preview.faq ?? [];
-  const reviews = preview.reviews ?? [];
-  const mediaPool = [...videos, ...selectedImages.slice(1), ...selectedImages];
-  const pickMedia = (i: number) => stories[i]?.mediaUrl || mediaPool[i] || selectedImages[0];
-  const isVid = (u: string) => /\.(mp4|webm|mov)(\?|$)|youtube\.com|youtu\.be|vimeo\.com/i.test(u);
-
-  const trustBlock = {
-    id: "tpl-trust",
-    type: "trust",
-    items: [
-      { icon: "cash", title: "Pagas al recibir", text: "Sin tarjeta ni adelantos." },
-      { icon: "truck", title: "Envío rápido", text: "Delivery o retiro en tienda." },
-      { icon: "shield", title: "Confirmación directa", text: "Te llamamos o escribimos en minutos." },
-    ],
-  };
-
-  const ctaBlock = {
-    id: "tpl-cta",
-    type: "cta",
-    title: "¿Listo para recibirlo en tu puerta?",
-    text: "Pídelo hoy en 15 segundos y paga solo cuando lo tengas en tus manos.",
-    buttonLabel: "Pedir ahora",
-  };
-
-  const reviewsBlock =
-    reviews.length > 0
-      ? {
-          id: "tpl-reviews",
-          type: "testimonials",
-          title: preview.rating
-            ? `Valorado ★ ${preview.rating.average.toFixed(1)} (${preview.rating.count} opiniones)`
-            : "Lo que dicen quienes ya lo tienen",
-          items: reviews,
-        }
-      : null;
-
-  const faqBlock =
-    faq.length > 0
-      ? { id: "tpl-faq", type: "faq", title: "Preguntas frecuentes", items: faq }
-      : null;
-
-  const benefitsBlock =
-    benefits.length > 0
-      ? { id: "tpl-benefits", type: "benefits", title: "¿Por qué te va a encantar?", items: benefits }
-      : null;
-
-  if (template === "editorial") {
-    const blocks: Record<string, any>[] = [];
-    const heroImg = selectedImages[0] || preview.images[0];
-    if (heroImg && stories[0]) {
-      blocks.push({
-        id: "tpl-hero",
-        type: "hero",
-        url: heroImg,
-        title: stories[0].headline,
-        text: stories[0].subheadline,
-        buttonLabel: "Pedir ahora",
-      });
-    }
-    stories.forEach((st, i) => {
-      const m = pickMedia(i + 1) || heroImg;
-      if (m) {
-        blocks.push({
-          id: `tpl-it-${i}`,
-          type: "imageText",
-          url: m,
-          title: st.headline,
-          body: st.subheadline,
-          imageSide: i % 2 === 0 ? "left" : "right",
-        });
-      }
-    });
-    if (benefitsBlock) blocks.push(benefitsBlock);
-    if (reviewsBlock) blocks.push(reviewsBlock);
-    if (faqBlock) blocks.push(faqBlock);
-    blocks.push(trustBlock, ctaBlock);
-    return blocks;
-  }
-
-  if (template === "express") {
-    const blocks: Record<string, any>[] = [trustBlock];
-    if (benefitsBlock) blocks.push(benefitsBlock);
-    const firstMedia = pickMedia(0);
-    if (firstMedia && stories[0]) {
-      blocks.push({
-        id: "tpl-exp-t",
-        type: "text",
-        title: stories[0].headline,
-        body: stories[0].subheadline,
-      });
-      blocks.push({
-        id: "tpl-exp-m",
-        type: isVid(firstMedia) ? "video" : "image",
-        url: firstMedia,
-      });
-    }
-    if (reviewsBlock) blocks.push(reviewsBlock);
-    blocks.push(ctaBlock);
-    return blocks;
-  }
-
-  // Default: "viral" (Shopify Baby Pop style — big centered headline + big photo/GIF/video below)
-  const blocks: Record<string, any>[] = [];
-  const list = stories.length > 0
-    ? stories
-    : [{ headline: preview.title, subheadline: preview.description.split("\n")[0] || "", mediaUrl: pickMedia(0) }];
-
-  list.forEach((st, idx) => {
-    blocks.push({
-      id: `tpl-st-t-${idx}`,
-      type: "text",
-      title: st.headline,
-      body: st.subheadline,
-    });
-    const media = pickMedia(idx);
-    if (media) {
-      blocks.push({
-        id: `tpl-st-m-${idx}`,
-        type: isVid(media) ? "video" : "image",
-        url: media,
-      });
-    }
-    if (idx === 0 && benefitsBlock) blocks.push(benefitsBlock);
-  });
-  if (reviewsBlock) blocks.push(reviewsBlock);
-  if (faqBlock) blocks.push(faqBlock);
-  blocks.push(trustBlock, ctaBlock);
-  return blocks;
-}
+const FONT_PRESETS: { id: FontStyle; label: string; family: string }[] = [
+  { id: "modern", label: "Moderna", family: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' },
+  { id: "editorial", label: "Editorial", family: 'Georgia, "Times New Roman", Cambria, serif' },
+  { id: "bold", label: "Bold", family: '"Trebuchet MS", "Arial Black", ui-sans-serif, system-ui, sans-serif' },
+  { id: "minimal", label: "Minimal", family: '"Avenir Next", "Helvetica Neue", Helvetica, Arial, sans-serif' },
+];
 
 export function ProductImportModal({
   product,
@@ -232,7 +109,8 @@ export function ProductImportModal({
   const [replaceName, setReplaceName] = useState(true);
   const [selectedImages, setSelectedImages] = useState<string[]>([]);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
-  const [template, setTemplate] = useState<TemplateId>("viral");
+  const [accentColor, setAccentColor] = useState("#F05822");
+  const [fontStyle, setFontStyle] = useState<FontStyle>("modern");
   const [device, setDevice] = useState<"desktop" | "mobile">("mobile");
   const [publishing, setPublishing] = useState(false);
   const [blockNotice, setBlockNotice] = useState<string | null>(null);
@@ -248,7 +126,8 @@ export function ProductImportModal({
     setReplaceName(true);
     setSelectedImages([]);
     setActivePhotoIdx(0);
-    setTemplate("viral");
+    setAccentColor("#F05822");
+    setFontStyle("modern");
     setDevice("mobile");
     setPublishing(false);
     setBlockNotice(null);
@@ -263,8 +142,15 @@ export function ProductImportModal({
 
   const activeBlocks = useMemo(() => {
     if (!preview) return [];
-    return buildBlocksForTemplate(template, preview, selectedImages);
-  }, [preview, template, selectedImages]);
+    const base = (preview.landingBlocks ?? []).filter((b) => b?.type !== "theme");
+    return [
+      { id: "theme-cfg", type: "theme", accentColor, fontStyle },
+      ...base,
+    ];
+  }, [preview, accentColor, fontStyle]);
+
+  const activeFontFamily =
+    FONT_PRESETS.find((f) => f.id === fontStyle)?.family || FONT_PRESETS[0].family;
 
   if (!product) return null;
 
@@ -319,6 +205,8 @@ export function ProductImportModal({
       setCustomTitle(result.title || product.name);
       setSelectedImages(result.images.slice(0, 12));
       setActivePhotoIdx(0);
+      if (result.suggestedTheme?.accentColor) setAccentColor(result.suggestedTheme.accentColor);
+      if (result.suggestedTheme?.fontStyle) setFontStyle(result.suggestedTheme.fontStyle);
       setStep("ready");
     } catch {
       toast.error("Error de conexión al analizar el enlace");
@@ -635,31 +523,72 @@ export function ProductImportModal({
               </Button>
             </div>
 
-            {/* Live Template Picker Bar */}
-            <div className="flex items-center gap-2 overflow-x-auto border-b bg-background px-4 py-2.5">
-              <span className="shrink-0 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Plantilla UI:
-              </span>
-              {TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => setTemplate(tpl.id)}
-                  className={cn(
-                    "shrink-0 rounded-full border px-3 py-1 text-xs font-bold transition",
-                    template === tpl.id
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {tpl.label}
-                </button>
-              ))}
+            {/* Live Color & Typography Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-background px-4 py-2.5">
+              {/* Accent Color Picker */}
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <IconPalette className="h-3.5 w-3.5" /> Color:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {ACCENT_PRESETS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      title={c.label}
+                      onClick={() => setAccentColor(c.hex)}
+                      style={{ backgroundColor: c.hex }}
+                      className={cn(
+                        "h-5 w-5 rounded-full border transition-transform",
+                        accentColor.toLowerCase() === c.hex.toLowerCase()
+                          ? "scale-115 ring-2 ring-offset-2 ring-slate-900"
+                          : "border-black/15 hover:scale-110",
+                      )}
+                    />
+                  ))}
+                  <label
+                    title="Color personalizado"
+                    className="relative flex h-5 w-5 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-dashed border-slate-400 bg-white text-[10px] font-bold text-slate-600 hover:border-slate-800"
+                  >
+                    +
+                    <input
+                      type="color"
+                      value={accentColor}
+                      onChange={(e) => setAccentColor(e.target.value)}
+                      className="absolute inset-0 cursor-pointer opacity-0"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Typography Picker */}
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <IconTypography className="h-3.5 w-3.5" /> Fuente:
+                </span>
+                {FONT_PRESETS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFontStyle(f.id)}
+                    style={{ fontFamily: f.family }}
+                    className={cn(
+                      "rounded-full border px-2.5 py-0.5 text-xs font-bold transition",
+                      fontStyle === f.id
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-border text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Preview Canvas */}
             <div className="flex-1 overflow-y-auto bg-[#ece8e1] p-4 sm:p-6">
               <div
+                style={{ fontFamily: activeFontFamily }}
                 className={cn(
                   "mx-auto bg-[#f8fafc] transition-all duration-300",
                   device === "mobile"
@@ -751,15 +680,19 @@ export function ProductImportModal({
                         ].map((pk) => (
                           <div
                             key={pk.q}
+                            style={pk.q === 2 ? { borderColor: accentColor, backgroundColor: `${accentColor}12` } : undefined}
                             className={cn(
                               "flex items-center justify-between rounded-xl border-2 px-3 py-2 text-xs",
-                              pk.q === 2 ? "border-primary bg-primary/5" : "border-slate-200 bg-white",
+                              pk.q === 2 ? "" : "border-slate-200 bg-white",
                             )}
                           >
                             <div className="flex items-center gap-2 font-bold text-slate-900">
                               <span>{pk.t}</span>
                               {pk.badge && (
-                                <span className={cn("rounded-full px-1.5 py-0.5 text-[9px] font-black text-white", pk.q === 2 ? "bg-primary" : "bg-emerald-600")}>
+                                <span
+                                  style={{ backgroundColor: pk.q === 2 ? accentColor : "#059669" }}
+                                  className="rounded-full px-1.5 py-0.5 text-[9px] font-black text-white"
+                                >
                                   {pk.badge}
                                 </span>
                               )}
@@ -771,7 +704,7 @@ export function ProductImportModal({
 
                       {/* 3D Tactile COD Button Preview */}
                       <div
-                        style={{ backgroundColor: "#E4572E", borderBottomColor: "#8f3116" }}
+                        style={{ backgroundColor: accentColor, borderBottomColor: "rgba(0,0,0,0.28)" }}
                         className="w-full rounded-xl border-b-[4px] py-3 text-center text-xs font-extrabold uppercase tracking-wide text-white shadow-md"
                       >
                         ⚡ COMPRAR AHORA · ${(unitPrice * 2).toFixed(2)}
@@ -794,14 +727,15 @@ export function ProductImportModal({
                     </div>
                   </div>
 
-                  {/* RENDER SELECTED TEMPLATE BLOCKS (Baby Pop / Editorial / Express) */}
+                  {/* RENDER AI-CLONED STORE BLOCKS WITH LIVE COLOR & TYPOGRAPHY */}
                   <div className="space-y-7 pt-2">
                     {activeBlocks.map((b, idx) => {
+                      if (b.type === "theme") return null;
                       if (b.type === "text") {
                         return (
                           <div key={b.id || idx} className="mx-auto max-w-2xl text-center space-y-2 px-2">
                             {b.title && (
-                              <h3 className="text-xl sm:text-3xl font-black leading-tight tracking-tight text-slate-900">
+                              <h3 className={cn("text-xl sm:text-3xl leading-tight text-slate-900", fontStyle === "bold" ? "font-black uppercase" : "font-black tracking-tight")}>
                                 {b.title}
                               </h3>
                             )}
@@ -827,24 +761,94 @@ export function ProductImportModal({
                           </div>
                         );
                       }
-                      if (b.type === "hero" && b.url) {
+                      if (b.type === "slider" && Array.isArray(b.items)) {
                         return (
-                          <div key={b.id || idx} className="relative overflow-hidden rounded-3xl bg-slate-900 text-white p-6 sm:p-10">
-                            <img src={b.url} alt="" className="absolute inset-0 h-full w-full object-cover opacity-45" />
-                            <div className="relative max-w-md space-y-2">
-                              <h3 className="text-xl sm:text-3xl font-black leading-tight">{b.title}</h3>
-                              {b.text && <p className="text-xs sm:text-sm text-white/90">{b.text}</p>}
+                          <div key={b.id || idx} className="space-y-3">
+                            <div className="text-center space-y-1 px-2">
+                              {b.title && <h3 className="text-lg sm:text-2xl font-black text-slate-900">{b.title}</h3>}
+                              {b.subtitle && <p className="text-xs text-slate-600">{b.subtitle}</p>}
+                            </div>
+                            <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
+                              {b.items.map((it: any, i: number) => (
+                                <div
+                                  key={i}
+                                  className={cn(
+                                    "shrink-0 snap-center overflow-hidden rounded-2xl border bg-white shadow-xs",
+                                    device === "mobile" ? "w-[78%]" : "w-[31%]",
+                                  )}
+                                >
+                                  {it.url && (
+                                    <div className="aspect-[4/3] w-full overflow-hidden bg-slate-100">
+                                      <img src={it.url} alt={it.title} className="h-full w-full object-cover" />
+                                    </div>
+                                  )}
+                                  <div className="p-3 space-y-1">
+                                    <span className="inline-block h-1 w-7 rounded-full" style={{ backgroundColor: accentColor }} />
+                                    <p className="text-xs font-extrabold text-slate-900">{it.title}</p>
+                                    {it.text && <p className="text-[11px] leading-relaxed text-slate-600">{it.text}</p>}
+                                  </div>
+                                </div>
+                              ))}
                             </div>
                           </div>
                         );
                       }
-                      if (b.type === "imageText" && b.url) {
+                      if (b.type === "comparison" && Array.isArray(b.rows)) {
                         return (
-                          <div key={b.id || idx} className={cn("grid gap-4 items-center rounded-3xl border bg-white p-4", device === "desktop" ? "md:grid-cols-2" : "grid-cols-1")}>
-                            <img src={b.url} alt="" className="w-full rounded-2xl object-contain max-h-64" />
-                            <div className="space-y-1.5">
-                              {b.title && <h4 className="text-lg font-black text-slate-900">{b.title}</h4>}
-                              <p className="text-xs leading-relaxed text-slate-600">{b.body}</p>
+                          <div key={b.id || idx} className="space-y-3">
+                            {b.title && <h3 className="text-center text-lg sm:text-2xl font-black text-slate-900">{b.title}</h3>}
+                            <div className="overflow-hidden rounded-2xl border bg-white shadow-xs">
+                              <div className="grid grid-cols-[1fr_76px_76px] items-center border-b text-[11px] font-bold">
+                                <div className="px-3 py-2.5 text-slate-500">Característica</div>
+                                <div className="px-1.5 py-2.5 text-center text-white" style={{ backgroundColor: accentColor }}>
+                                  {b.usLabel || "Nuestro"}
+                                </div>
+                                <div className="bg-slate-50 px-1.5 py-2.5 text-center text-slate-600">
+                                  {b.othersLabel || "Otros"}
+                                </div>
+                              </div>
+                              <div className="divide-y">
+                                {b.rows.map((row: any, i: number) => (
+                                  <div key={i} className="grid grid-cols-[1fr_76px_76px] items-center text-[11px]">
+                                    <div className="px-3 py-2.5 font-medium text-slate-800">{row.feature}</div>
+                                    <div className="flex justify-center py-2.5" style={{ backgroundColor: `${accentColor}12` }}>
+                                      <span className="flex h-5 w-5 items-center justify-center rounded-full text-white" style={{ backgroundColor: accentColor }}>
+                                        <IconCheck className="h-3 w-3" />
+                                      </span>
+                                    </div>
+                                    <div className="flex justify-center bg-slate-50/50 py-2.5">
+                                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-200 text-slate-500">
+                                        {row.others ? <IconCheck className="h-3 w-3 text-emerald-600" /> : <IconX className="h-3 w-3" />}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (b.type === "stats" && Array.isArray(b.items)) {
+                        return (
+                          <div key={b.id || idx} className="rounded-2xl border bg-white p-5 space-y-3.5 shadow-xs">
+                            <div className="text-center space-y-0.5">
+                              {b.title && <h3 className="text-base sm:text-xl font-black text-slate-900">{b.title}</h3>}
+                              {b.subtitle && <p className="text-[11px] text-slate-500">{b.subtitle}</p>}
+                            </div>
+                            <div className="space-y-3">
+                              {b.items.map((st: any, i: number) => (
+                                <div key={i} className="space-y-1">
+                                  <div className="flex items-baseline justify-between gap-2">
+                                    <span className="text-xs font-medium text-slate-800">{st.label}</span>
+                                    <span className="text-base font-black tabular-nums" style={{ color: accentColor }}>
+                                      {st.percent}%
+                                    </span>
+                                  </div>
+                                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                                    <div className="h-full rounded-full" style={{ width: `${st.percent}%`, backgroundColor: accentColor }} />
+                                  </div>
+                                </div>
+                              ))}
                             </div>
                           </div>
                         );
@@ -856,7 +860,9 @@ export function ProductImportModal({
                             <div className={cn("grid gap-2.5", device === "desktop" ? "sm:grid-cols-2" : "grid-cols-1")}>
                               {b.items.map((it: any, i: number) => (
                                 <div key={i} className="flex items-start gap-2 rounded-xl bg-slate-50 p-3">
-                                  <IconCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${accentColor}1A`, color: accentColor }}>
+                                    <IconCheck className="h-3.5 w-3.5" />
+                                  </span>
                                   <div>
                                     <p className="text-xs font-bold text-slate-900">{it.title}</p>
                                     {it.text && <p className="text-[11px] text-slate-600">{it.text}</p>}
@@ -901,18 +907,21 @@ export function ProductImportModal({
                       if (b.type === "trust") {
                         return (
                           <div key={b.id || idx} className="grid grid-cols-3 gap-2 rounded-2xl border bg-white p-3 text-center">
-                            <div className="space-y-1"><IconShieldCheck className="mx-auto h-4 w-4 text-emerald-600" /><p className="text-[10px] font-bold">Pagas al recibir</p></div>
-                            <div className="space-y-1"><IconPhoneCall className="mx-auto h-4 w-4 text-primary" /><p className="text-[10px] font-bold">Te llamamos</p></div>
-                            <div className="space-y-1"><IconTruckDelivery className="mx-auto h-4 w-4 text-slate-700" /><p className="text-[10px] font-bold">Envío rápido</p></div>
+                            <div className="space-y-1"><IconShieldCheck className="mx-auto h-4 w-4" style={{ color: accentColor }} /><p className="text-[10px] font-bold">Pagas al recibir</p></div>
+                            <div className="space-y-1"><IconPhoneCall className="mx-auto h-4 w-4" style={{ color: accentColor }} /><p className="text-[10px] font-bold">Te llamamos</p></div>
+                            <div className="space-y-1"><IconTruckDelivery className="mx-auto h-4 w-4" style={{ color: accentColor }} /><p className="text-[10px] font-bold">Envío rápido</p></div>
                           </div>
                         );
                       }
                       if (b.type === "cta") {
                         return (
-                          <div key={b.id || idx} className="rounded-3xl bg-gradient-to-br from-[#f26b3a] to-[#d94d1e] p-6 text-center text-white space-y-2">
+                          <div key={b.id || idx} style={{ backgroundColor: accentColor }} className="rounded-3xl p-6 text-center text-white space-y-2 shadow-sm">
                             <h3 className="text-lg font-black">{b.title}</h3>
                             {b.text && <p className="text-xs text-white/90">{b.text}</p>}
-                            <span className="mt-2 inline-block rounded-xl border-b-[3px] border-orange-200 bg-white px-6 py-2 text-xs font-extrabold uppercase text-[#d94d1e]">
+                            <span
+                              style={{ color: accentColor }}
+                              className="mt-2 inline-block rounded-xl border-b-[3px] border-black/15 bg-white px-6 py-2 text-xs font-extrabold uppercase"
+                            >
                               {b.buttonLabel || "Pedir ahora"}
                             </span>
                           </div>
