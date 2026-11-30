@@ -33,6 +33,7 @@ import { PosTable } from "@/components/pos-table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SyncroShopBadges } from "@/components/syncro-shop/syncro-shop-badges";
 import { SyncroShopPublishPanel } from "@/components/syncro-shop/syncro-shop-publish-panel";
+import { ProductImportModal } from "@/components/syncro-shop/product-import-modal";
 import { SpecificationsEditor, type Specification } from "@/components/syncro-shop/specifications-editor";
 import { ProductGalleryEditor, MAX_PRODUCT_IMAGES } from "@/components/syncro-shop/product-gallery-editor";
 import { LandingBlocksEditor, type LandingBlock } from "@/components/syncro-shop/landing-blocks-editor";
@@ -174,6 +175,7 @@ export default function ProductosPage() {
   const [editSupplierId, setEditSupplierId] = useState("");
   const [editIsWeighable, setEditIsWeighable] = useState(false);
   const [isSyncroVendor, setIsSyncroVendor] = useState(false);
+  const [importModalProduct, setImportModalProduct] = useState<Product | null>(null);
   const [editIsPublishedOnSyncroShop, setEditIsPublishedOnSyncroShop] = useState(false);
   const [editImages, setEditImages] = useState<string[]>([]);
   const editImage = editImages[0] || "";
@@ -1143,7 +1145,13 @@ export default function ProductosPage() {
                   variant="ghost" size="icon"
                   className={cn("size-8", p.isPublishedOnSyncroShop ? "text-primary bg-primary/10 hover:bg-primary/15" : "text-muted-foreground")}
                   title={p.isPublishedOnSyncroShop ? "Retirar de Syncro Shop" : "Publicar en Syncro Shop"}
-                  onClick={() => toggleSyncroShop(p, { published: !p.isPublishedOnSyncroShop })}
+                  onClick={() => {
+                    if (p.isPublishedOnSyncroShop) {
+                      toggleSyncroShop(p, { published: false });
+                    } else {
+                      setImportModalProduct(p);
+                    }
+                  }}
                 >
                   <IconBuildingStore size={15} />
                 </Button>
@@ -1550,7 +1558,14 @@ export default function ProductosPage() {
                           {isSyncroVendor && (
                             <>
                               <button
-                                onClick={e => { e.stopPropagation(); toggleSyncroShop(p, { published: !p.isPublishedOnSyncroShop }); }}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  if (p.isPublishedOnSyncroShop) {
+                                    toggleSyncroShop(p, { published: false });
+                                  } else {
+                                    setImportModalProduct(p);
+                                  }
+                                }}
                                 className={cn("size-8 rounded-full border shadow-sm flex items-center justify-center transition-colors", p.isPublishedOnSyncroShop ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-primary")}
                                 title={p.isPublishedOnSyncroShop ? "Retirar de Syncro Shop" : "Publicar en Syncro Shop"}
                               >
@@ -3000,6 +3015,30 @@ export default function ProductosPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ProductImportModal
+        product={importModalProduct ? {
+          id: importModalProduct.id,
+          name: importModalProduct.name,
+          price: importModalProduct.variants?.[0]?.price,
+          image: importModalProduct.image,
+        } : null}
+        onClose={() => setImportModalProduct(null)}
+        onPublishNormal={async () => {
+          if (importModalProduct) {
+            await toggleSyncroShop(importModalProduct, { published: true });
+          }
+        }}
+        onPublishedWithImport={(saved) => {
+          if (importModalProduct) {
+            applyShopFields(importModalProduct.id, saved);
+            if (saved?.image) {
+              setProducts(prev => prev.map(item => item.id === importModalProduct.id ? { ...item, image: saved.image } : item));
+            }
+            load();
+          }
+        }}
+      />
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { StorefrontService } from './storefront.service';
 import type { CreateOrderInput } from './storefront.service';
+import { ProductImporterService } from './product-importer.service';
 
 /**
  * Syncro Shop API.
@@ -21,7 +22,10 @@ import type { CreateOrderInput } from './storefront.service';
  */
 @Controller('storefront')
 export class StorefrontController {
-  constructor(private readonly storefront: StorefrontService) {}
+  constructor(
+    private readonly storefront: StorefrontService,
+    private readonly importer: ProductImporterService,
+  ) {}
 
   @Get('public/ads')
   getPublicAds() {
@@ -171,6 +175,37 @@ export class StorefrontController {
   @Get('admin/checkout-form')
   getCheckoutForm(@Request() req: any) {
     return this.storefront.getCheckoutFormForMerchant(req.user?.businessId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('admin/import-preview')
+  previewImport(
+    @Body() body: { url?: string; rawText?: string; productName?: string },
+  ) {
+    return this.importer.previewImport(body ?? {});
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('admin/import-apply/:productId')
+  applyImport(
+    @Param('productId') productId: string,
+    @Body()
+    body: {
+      branchId?: string;
+      description?: string;
+      images?: string[];
+      specifications?: { label: string; value: string }[];
+      landingBlocks?: Record<string, any>[];
+      publish?: boolean;
+    },
+    @Request() req: any,
+  ) {
+    return this.importer.applyImportAndPublish(
+      req.user?.businessId,
+      productId,
+      body?.branchId,
+      body ?? {},
+    );
   }
 
   @UseGuards(JwtAuthGuard)
