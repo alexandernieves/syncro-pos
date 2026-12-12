@@ -35,6 +35,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { StorefrontModule } from './modules/storefront/storefront.module';
 import { SyncroAdminModule } from './modules/syncro-admin/syncro-admin.module';
 import { ChatModule } from './modules/chat/chat.module';
+import { InboxModule } from './modules/inbox/inbox.module';
 import { CreditAdsModule } from './modules/credit-ads/credit-ads.module';
 import { LendingModule } from './modules/lending/lending.module';
 import { UploadModule } from './modules/upload/upload.module';
@@ -87,6 +88,7 @@ import { PushModule } from './modules/push/push.module';
     StorefrontModule,
     SyncroAdminModule,
     ChatModule,
+    InboxModule,
     CreditAdsModule,
     LendingModule,
     UploadModule,

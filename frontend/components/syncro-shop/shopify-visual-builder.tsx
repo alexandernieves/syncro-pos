@@ -52,6 +52,17 @@ export type StickyBarConfig = {
   animation: "none" | "shine" | "pulse" | "shake" | "bounce";
 };
 
+export type FunnelHeaderConfig = {
+  announcementEnabled: boolean;
+  announcementText: string;
+  announcementBg: string;
+  announcementTextColor: string;
+  miniHeaderEnabled: boolean;
+  brandTitle: string;
+  badgeText: string;
+  trustFooterEnabled: boolean;
+};
+
 export const DEFAULT_ORDER_MODAL: OrderModalConfig = {
   title: "Completa tu pedido",
   subtitle: "Pagas solo al recibir en tu puerta · Sin tarjeta",
@@ -64,6 +75,17 @@ export const DEFAULT_STICKY_BAR: StickyBarConfig = {
   buttonLabel: "COMPRAR AHORA",
   buttonColor: "#111827",
   animation: "shine",
+};
+
+export const DEFAULT_FUNNEL_HEADER: FunnelHeaderConfig = {
+  announcementEnabled: true,
+  announcementText: "🚚 ENVÍO RÁPIDO · PAGA SOLO AL RECIBIR EN CASA",
+  announcementBg: "#111827",
+  announcementTextColor: "#FFFFFF",
+  miniHeaderEnabled: false,
+  brandTitle: "",
+  badgeText: "Pago al recibir",
+  trustFooterEnabled: true,
 };
 
 type SelectedElInfo = {
@@ -561,8 +583,10 @@ type ShopifyVisualBuilderProps = {
   useOriginalShopifyStyle: boolean;
   orderModal: OrderModalConfig;
   stickyBar: StickyBarConfig;
+  funnelHeader: FunnelHeaderConfig;
   onOrderModalChange: (next: OrderModalConfig) => void;
   onStickyBarChange: (next: StickyBarConfig) => void;
+  onFunnelHeaderChange: (next: FunnelHeaderConfig) => void;
   onAccentChange: (hex: string) => void;
   onFontChange: (f: FontStyle) => void;
   onUseOriginalStyle: () => void;
@@ -581,8 +605,10 @@ export function ShopifyVisualBuilder({
   useOriginalShopifyStyle,
   orderModal,
   stickyBar,
+  funnelHeader,
   onOrderModalChange,
   onStickyBarChange,
+  onFunnelHeaderChange,
   onAccentChange,
   onFontChange,
   onUseOriginalStyle,
@@ -802,13 +828,43 @@ export function ShopifyVisualBuilder({
                 : "w-full overflow-hidden rounded-2xl border shadow-sm",
             )}
           >
-            {device === "mobile" && (
-              <div className="flex items-center justify-between bg-white px-5 pt-2.5 pb-1.5 text-[11px] font-bold text-slate-800 border-b border-slate-100">
-                <span>← Syncro Shop</span>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
-                  Pagas al recibir
-                </span>
-                <span>🛒</span>
+            {/* Live Preview of Dedicated Product Announcement Bar (zero Syncro Shop branding) */}
+            {funnelHeader.announcementEnabled && (
+              <div
+                style={{
+                  backgroundColor: funnelHeader.announcementBg || "#111827",
+                  color: funnelHeader.announcementTextColor || "#FFFFFF",
+                }}
+                className="w-full px-3 py-1.5 text-center text-[10px] font-extrabold uppercase tracking-wider"
+              >
+                {funnelHeader.announcementText || "🚚 ENVÍO RÁPIDO · PAGA SOLO AL RECIBIR EN CASA"}
+              </div>
+            )}
+
+            {/* Live Preview of Optional Product-Only Mini Header */}
+            {funnelHeader.miniHeaderEnabled && (
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-3.5 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  {selectedImages[0] && (
+                    <img src={selectedImages[0]} alt="" className="h-7 w-7 shrink-0 rounded-md border object-cover" />
+                  )}
+                  <span className="truncate text-xs font-extrabold text-slate-900">
+                    {funnelHeader.brandTitle || productName}
+                  </span>
+                  {funnelHeader.badgeText && (
+                    <span className="hidden shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700 sm:inline">
+                      {funnelHeader.badgeText}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTestModal({ open: true, quantity: 1, variant: "" })}
+                  style={{ backgroundColor: stickyBar.buttonColor }}
+                  className="shrink-0 rounded-md px-2.5 py-1 text-[10px] font-extrabold uppercase text-white"
+                >
+                  {stickyBar.buttonLabel || "COMPRAR"}
+                </button>
               </div>
             )}
             <iframe
@@ -821,6 +877,20 @@ export function ShopifyVisualBuilder({
               style={{ height: `${height}px` }}
               className="block w-full border-0 overflow-hidden transition-[height] duration-150"
             />
+            {funnelHeader.trustFooterEnabled && (
+              <div className="border-t border-slate-100 bg-slate-50/80 px-4 py-4 text-center">
+                <div className="flex flex-wrap items-center justify-center gap-3 text-[10px] font-bold text-slate-700">
+                  <span>💵 Pago contra entrega</span>
+                  <span>·</span>
+                  <span>🚚 Envío rápido</span>
+                  <span>·</span>
+                  <span>🛡️ Compra garantizada</span>
+                </div>
+                <p className="mt-1.5 text-[10px] text-slate-400">
+                  © {new Date().getFullYear()} {funnelHeader.brandTitle || productName}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Slim Sticky Bottom CTA Bar on Scroll (just like original Shopify stores!) */}
@@ -950,8 +1020,121 @@ export function ShopifyVisualBuilder({
             </div>
 
             {inspectorTab === "modal" ? (
-              /* EDITABLE ORDER MODAL + SLIM STICKY FOOTER BAR CONFIG */
+              /* EDITABLE FUNNEL HEADER + ORDER MODAL + SLIM STICKY FOOTER BAR CONFIG */
               <div className="space-y-4">
+                {/* Dedicated Product Funnel Header & Footer */}
+                <div className="space-y-3 rounded-xl border p-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="inline-flex items-center gap-1 text-xs font-bold">
+                      <IconSparkles className="h-3.5 w-3.5 text-primary" /> Encabezado del embudo
+                    </Label>
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-extrabold text-emerald-700">
+                      100% Producto
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <Label className="text-[11px] font-semibold">Barra de anuncio superior</Label>
+                    <Switch
+                      checked={funnelHeader.announcementEnabled}
+                      onCheckedChange={(announcementEnabled) =>
+                        onFunnelHeaderChange({ ...funnelHeader, announcementEnabled })
+                      }
+                    />
+                  </div>
+
+                  {funnelHeader.announcementEnabled && (
+                    <>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Texto de la oferta</Label>
+                        <Input
+                          value={funnelHeader.announcementText}
+                          onChange={(e) =>
+                            onFunnelHeaderChange({ ...funnelHeader, announcementText: e.target.value })
+                          }
+                          placeholder="🚚 ENVÍO RÁPIDO · PAGA AL RECIBIR"
+                          className="h-8 text-xs font-bold"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-[10px] text-muted-foreground">Color de la barra</Label>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {ACCENT_PRESETS.map((c) => (
+                            <button
+                              key={c.hex}
+                              type="button"
+                              onClick={() =>
+                                onFunnelHeaderChange({ ...funnelHeader, announcementBg: c.hex })
+                              }
+                              style={{ backgroundColor: c.hex }}
+                              className={cn(
+                                "h-5 w-5 rounded-full border",
+                                funnelHeader.announcementBg.toLowerCase() === c.hex.toLowerCase() &&
+                                  "ring-2 ring-offset-1 ring-slate-900",
+                              )}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={funnelHeader.announcementBg}
+                            onChange={(e) =>
+                              onFunnelHeaderChange({ ...funnelHeader, announcementBg: e.target.value })
+                            }
+                            className="h-5 w-5 cursor-pointer rounded-full border-0 p-0"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="flex items-center justify-between border-t pt-2.5">
+                    <Label className="text-[11px] font-semibold">Mini-header del producto</Label>
+                    <Switch
+                      checked={funnelHeader.miniHeaderEnabled}
+                      onCheckedChange={(miniHeaderEnabled) =>
+                        onFunnelHeaderChange({ ...funnelHeader, miniHeaderEnabled })
+                      }
+                    />
+                  </div>
+
+                  {funnelHeader.miniHeaderEnabled && (
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Nombre o marca del producto</Label>
+                        <Input
+                          value={funnelHeader.brandTitle}
+                          onChange={(e) =>
+                            onFunnelHeaderChange({ ...funnelHeader, brandTitle: e.target.value })
+                          }
+                          placeholder={productName}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Insignia de confianza</Label>
+                        <Input
+                          value={funnelHeader.badgeText}
+                          onChange={(e) =>
+                            onFunnelHeaderChange({ ...funnelHeader, badgeText: e.target.value })
+                          }
+                          placeholder="Pago al recibir"
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between border-t pt-2.5">
+                    <Label className="text-[11px] font-semibold">Footer de garantías del producto</Label>
+                    <Switch
+                      checked={funnelHeader.trustFooterEnabled}
+                      onCheckedChange={(trustFooterEnabled) =>
+                        onFunnelHeaderChange({ ...funnelHeader, trustFooterEnabled })
+                      }
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-3 rounded-xl border p-3">
                   <div className="flex items-center justify-between">
                     <Label className="inline-flex items-center gap-1 text-xs font-bold">

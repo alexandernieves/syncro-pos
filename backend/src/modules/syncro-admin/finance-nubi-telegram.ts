@@ -187,3 +187,4 @@ export class FinanceNubiTelegramTransport {
     throw new Error('Envía una nota de voz, foto, PDF o CSV/TXT.');
   }
 }
+

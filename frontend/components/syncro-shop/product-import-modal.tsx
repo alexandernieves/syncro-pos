@@ -11,9 +11,11 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import {
+  DEFAULT_FUNNEL_HEADER,
   DEFAULT_ORDER_MODAL,
   DEFAULT_STICKY_BAR,
   ShopifyVisualBuilder,
+  type FunnelHeaderConfig,
   type OrderModalConfig,
   type StickyBarConfig,
 } from "./shopify-visual-builder";
@@ -191,6 +193,7 @@ export function ProductImportModal({
   const [editedShopifyHtml, setEditedShopifyHtml] = useState<string | null>(null);
   const [orderModal, setOrderModal] = useState<OrderModalConfig>(DEFAULT_ORDER_MODAL);
   const [stickyBar, setStickyBar] = useState<StickyBarConfig>(DEFAULT_STICKY_BAR);
+  const [funnelHeader, setFunnelHeader] = useState<FunnelHeaderConfig>(DEFAULT_FUNNEL_HEADER);
   const [editableModularBlocks, setEditableModularBlocks] = useState<Record<string, any>[]>([]);
   const [device, setDevice] = useState<"desktop" | "mobile">("mobile");
   const [publishing, setPublishing] = useState(false);
@@ -213,6 +216,7 @@ export function ProductImportModal({
     setEditedShopifyHtml(null);
     setOrderModal(DEFAULT_ORDER_MODAL);
     setStickyBar(DEFAULT_STICKY_BAR);
+    setFunnelHeader({ ...DEFAULT_FUNNEL_HEADER, brandTitle: product.name });
     setEditableModularBlocks([]);
     setDevice("mobile");
     setPublishing(false);
@@ -240,6 +244,7 @@ export function ProductImportModal({
           images: selectedImages,
           orderModal,
           stickyBar,
+          funnelHeader,
           ...(!useOriginalShopifyStyle ? { accentColor, fontStyle } : {}),
         },
       ];
@@ -249,7 +254,7 @@ export function ProductImportModal({
       { id: "theme-cfg", type: "theme", accentColor, fontStyle },
       ...base,
     ];
-  }, [preview, editedShopifyHtml, editableModularBlocks, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle, orderModal, stickyBar]);
+  }, [preview, editedShopifyHtml, editableModularBlocks, selectedImages, accentColor, fontStyle, useOriginalShopifyStyle, orderModal, stickyBar, funnelHeader]);
 
   const moveModularBlock = (index: number, delta: number) => {
     setEditableModularBlocks((prev) => {
@@ -677,8 +682,10 @@ export function ProductImportModal({
                 useOriginalShopifyStyle={useOriginalShopifyStyle}
                 orderModal={orderModal}
                 stickyBar={stickyBar}
+                funnelHeader={funnelHeader}
                 onOrderModalChange={setOrderModal}
                 onStickyBarChange={setStickyBar}
+                onFunnelHeaderChange={setFunnelHeader}
                 onAccentChange={(hex) => {
                   setUseOriginalShopifyStyle(false);
                   setAccentColor(hex);

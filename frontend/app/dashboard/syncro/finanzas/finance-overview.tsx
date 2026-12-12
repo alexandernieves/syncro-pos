@@ -4,6 +4,7 @@ import { useState } from "react";
 import { es } from "react-day-picker/locale";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Calendar } from "@/components/ui/calendar";
 import { usd } from "@/lib/syncro-admin";
 import { calendarDate, dateKey, readableDate } from "./finance-calendar";
@@ -89,8 +90,12 @@ export function FinanceOverview({ plan, entries, today, expenseAccounts }: {
 }
 
 export function CashForecast({ weeks }: { weeks: { date: string; balance: number }[] }) {
-  return <>
-    <div className="h-64 rounded-xl border bg-card px-2 py-4">
+  return <Tabs defaultValue="chart">
+    <TabsList aria-label="Formato de proyección" className="h-11">
+      <TabsTrigger value="chart">Gráfico</TabsTrigger>
+      <TabsTrigger value="weekly">Saldos semanales</TabsTrigger>
+    </TabsList>
+    <TabsContent value="chart" className="h-64 rounded-xl border bg-card px-2 py-4">
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={weeks} margin={{ top: 5, right: 16, left: 4, bottom: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" />
@@ -100,10 +105,15 @@ export function CashForecast({ weeks }: { weeks: { date: string; balance: number
           <Area dataKey="balance" type="monotone" stroke="var(--primary)" fill="var(--primary)" fillOpacity={0.12} strokeWidth={2} />
         </AreaChart>
       </ResponsiveContainer>
-    </div>
-    <details className="rounded-lg border p-3">
-      <summary className="cursor-pointer text-sm font-medium">Ver los {weeks.length} saldos semanales</summary>
-      <ul className="mt-3 grid gap-2 sm:grid-cols-3">{weeks.map(week => <li key={week.date}>{readableDate(week.date)} · {money(week.balance)}</li>)}</ul>
-    </details>
-  </>;
+    </TabsContent>
+    <TabsContent value="weekly">
+      <table className="w-full text-sm">
+        <thead><tr className="border-b text-muted-foreground"><th scope="col" className="p-2 text-left font-medium">Fecha de corte</th><th scope="col" className="p-2 text-right font-medium">Saldo previsto</th></tr></thead>
+        <tbody>{weeks.map(week => <tr key={week.date} className="border-b last:border-0">
+          <th scope="row" className="p-2 text-left font-normal">{readableDate(week.date)}</th>
+          <td className="p-2 text-right tabular-nums">{money(week.balance)}</td>
+        </tr>)}</tbody>
+      </table>
+    </TabsContent>
+  </Tabs>;
 }
