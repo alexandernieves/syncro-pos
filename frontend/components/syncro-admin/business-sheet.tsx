@@ -264,7 +264,7 @@ export function BusinessSheet({ businessId, onClose, onChanged }: { businessId: 
                 ? "Sus usuarios vuelven a entrar normalmente."
                 : "Sigue con acceso completo mientras prueba el sistema."
           }
-          reason={statusTo === "SUSPENDED" ? { label: "Motivo (lo verá el negocio)", suggestions: ["Falta de pago", "Solicitud del cliente", "Uso indebido"], required: true } : undefined}
+          reason={statusTo === "SUSPENDED" ? { label: "Motivo (lo verá el negocio)", suggestions: ["Suscripción Pendiente", "Solicitud del cliente", "Uso indebido"], required: true } : undefined}
           confirmLabel={statusTo === "SUSPENDED" ? "Suspender" : statusTo === "TRIAL" ? "Pasar a prueba" : "Activar"}
           onConfirm={async (reason) => {
             if (!data || !statusTo) return;
