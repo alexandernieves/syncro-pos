@@ -19,6 +19,7 @@ import {
   type OrderModalConfig,
   type StickyBarConfig,
 } from "./shopify-visual-builder";
+import { buildShopifyStarterHtml } from "@/lib/shopify-starter-template";
 import {
   IconArrowDown,
   IconArrowLeft,
@@ -77,10 +78,29 @@ type ImportedPreview = {
 };
 
 type ProductImportModalProps = {
-  product: { id: string; name: string; price?: number; image?: string | null } | null;
+  product: {
+    id: string;
+    name: string;
+    price?: number;
+    promoPrice?: number | null;
+    description?: string;
+    image?: string | null;
+    images?: string[];
+    landingBlocks?: Record<string, any>[];
+    specifications?: { label: string; value: string }[];
+  } | null;
+  openDirectBuilder?: boolean;
+  draftMode?: boolean;
   onClose: () => void;
   onPublishNormal: () => Promise<void>;
   onPublishedWithImport: (saved: any) => void;
+  onApplyDraft?: (payload: {
+    name?: string;
+    description: string;
+    images: string[];
+    specifications: { label: string; value: string }[];
+    landingBlocks: Record<string, any>[];
+  }) => void;
 };
 
 const LOADING_STEPS = [
@@ -173,9 +193,12 @@ function ShopifyClonePreviewFrame({
 
 export function ProductImportModal({
   product,
+  openDirectBuilder = false,
+  draftMode = false,
   onClose,
   onPublishNormal,
   onPublishedWithImport,
+  onApplyDraft,
 }: ProductImportModalProps) {
   const [step, setStep] = useState<"ask" | "url" | "loading" | "ready" | "preview">("ask");
   const [url, setUrl] = useState("");
@@ -199,29 +222,89 @@ export function ProductImportModal({
   const [publishing, setPublishing] = useState(false);
   const [blockNotice, setBlockNotice] = useState<string | null>(null);
 
+  const isOpen = Boolean(product);
+
   useEffect(() => {
     if (!product) return;
-    setStep("ask");
     setUrl("");
     setRawText("");
     setShowRawText(false);
-    setPreview(null);
     setCustomTitle(product.name);
     setReplaceName(true);
-    setSelectedImages([]);
     setActivePhotoIdx(0);
+    setEditedShopifyHtml(null);
+    setDevice("mobile");
+    setPublishing(false);
+    setBlockNotice(null);
+
+    const baseImages = Array.from(
+      new Set([
+        ...(Array.isArray(product.images) ? product.images : []),
+        ...(product.image ? [product.image] : []),
+      ].filter(Boolean)),
+    ).slice(0, 12);
+
+    if (openDirectBuilder) {
+      const existingClone = Array.isArray(product.landingBlocks)
+        ? product.landingBlocks.find((b) => b?.type === "shopifyClone" && typeof b?.html === "string")
+        : undefined;
+
+      const starterHtml =
+        existingClone?.html ||
+        buildShopifyStarterHtml({
+          title: product.name,
+          description: product.description,
+          price: Number(product.price ?? 0),
+          promoPrice: product.promoPrice,
+          images: baseImages,
+        });
+
+      const cloneImages =
+        Array.isArray(existingClone?.images) && existingClone.images.length > 0
+          ? existingClone.images
+          : baseImages;
+
+      setPreview({
+        sourceName: existingClone ? "Constructor Shopify" : "Plantilla Landing Shopify",
+        sourceUrl: existingClone?.sourceUrl || "",
+        isShopify: true,
+        shopifyCloneHtml: starterHtml,
+        title: product.name,
+        description: product.description || "",
+        images: cloneImages,
+        rating: { average: 4.9, count: 320 },
+        badges: ["Pago al recibir", "Envío rápido"],
+        specifications: product.specifications || [],
+        reviews: [],
+        landingBlocks: [],
+      });
+      setSelectedImages(cloneImages);
+      setAccentColor(existingClone?.accentColor || "#F05822");
+      setFontStyle(existingClone?.fontStyle || "modern");
+      setUseOriginalShopifyStyle(!(existingClone?.accentColor || existingClone?.fontStyle));
+      setOrderModal({ ...DEFAULT_ORDER_MODAL, ...(existingClone?.orderModal || {}) });
+      setStickyBar({ ...DEFAULT_STICKY_BAR, ...(existingClone?.stickyBar || {}) });
+      setFunnelHeader({
+        ...DEFAULT_FUNNEL_HEADER,
+        brandTitle: product.name,
+        ...(existingClone?.funnelHeader || {}),
+      });
+      setEditableModularBlocks([]);
+      setStep("preview");
+      return;
+    }
+
+    setStep("ask");
+    setPreview(null);
+    setSelectedImages(baseImages);
     setAccentColor("#F05822");
     setFontStyle("modern");
     setUseOriginalShopifyStyle(true);
-    setEditedShopifyHtml(null);
     setOrderModal(DEFAULT_ORDER_MODAL);
     setStickyBar(DEFAULT_STICKY_BAR);
     setFunnelHeader({ ...DEFAULT_FUNNEL_HEADER, brandTitle: product.name });
     setEditableModularBlocks([]);
-    setDevice("mobile");
-    setPublishing(false);
-    setBlockNotice(null);
-  }, [product?.id]);
+  }, [isOpen, product?.id, openDirectBuilder]);
 
   useEffect(() => {
     if (step !== "loading") return;
@@ -361,6 +444,27 @@ export function ProductImportModal({
 
   const handleApplyAndPublish = async () => {
     if (!preview) return;
+    const htmlSource = editedShopifyHtml || preview.shopifyCloneHtml || "";
+    const extractedFromHtml =
+      selectedImages.length > 0
+        ? selectedImages
+        : Array.from(htmlSource.matchAll(/<img[^>]+src=["']([^"']+)["']/gi))
+            .map((m) => m[1])
+            .filter((u) => u && !u.includes("placehold.co"))
+            .slice(0, 5);
+
+    if (draftMode || product.id === "draft") {
+      onApplyDraft?.({
+        ...(replaceName && customTitle.trim() ? { name: customTitle.trim() } : {}),
+        description: preview.description,
+        images: extractedFromHtml,
+        specifications: preview.specifications,
+        landingBlocks: activeBlocks,
+      });
+      toast.success("Página landing lista y aplicada al producto");
+      onClose();
+      return;
+    }
     setPublishing(true);
     try {
       const res = await fetch(`${API_URL}/storefront/admin/import-apply/${product.id}`, {
@@ -373,7 +477,7 @@ export function ProductImportModal({
           branchId: localStorage.getItem("currentBranchId") || undefined,
           ...(replaceName && customTitle.trim() ? { name: customTitle.trim() } : {}),
           description: preview.description,
-          images: selectedImages,
+          images: extractedFromHtml,
           specifications: preview.specifications,
           landingBlocks: activeBlocks,
           publish: true,
@@ -381,6 +485,13 @@ export function ProductImportModal({
       });
       const saved = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(saved.message || "No se pudo publicar");
+      onApplyDraft?.({
+        ...(replaceName && customTitle.trim() ? { name: customTitle.trim() } : {}),
+        description: preview.description,
+        images: extractedFromHtml,
+        specifications: preview.specifications,
+        landingBlocks: activeBlocks,
+      });
       toast.success(`"${saved.name || displayTitle}" publicado en Syncro Shop`);
       onPublishedWithImport(saved);
       onClose();
@@ -499,7 +610,12 @@ export function ProductImportModal({
             </div>
 
             <div className="flex items-center justify-between pt-1">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setStep("ask")}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setStep(preview ? "preview" : "ask")}
+              >
                 <IconArrowLeft className="mr-1 h-4 w-4" /> Volver
               </Button>
               <Button type="submit" className="gap-1.5">
@@ -632,9 +748,27 @@ export function ProductImportModal({
           <div className="flex max-h-[92vh] flex-col">
             {/* Top Bar — pr-12 keeps Publish button cleanly clear of Dialog close X */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-3 pr-12">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setStep("ready")} disabled={publishing}>
-                <IconArrowLeft className="mr-1 h-4 w-4" /> Volver
-              </Button>
+              <div className="flex items-center gap-1.5">
+                {openDirectBuilder ? (
+                  <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={publishing}>
+                    <IconX className="mr-1 h-4 w-4" /> Cerrar
+                  </Button>
+                ) : (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setStep("ready")} disabled={publishing}>
+                    <IconArrowLeft className="mr-1 h-4 w-4" /> Volver
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setStep("url")}
+                  disabled={publishing}
+                  className="gap-1.5 text-xs"
+                >
+                  <IconWorld className="h-3.5 w-3.5 text-primary" /> Importar URL
+                </Button>
+              </div>
 
               {/* Device Preview Switcher (Mobile iPhone / Desktop) */}
               <div className="flex items-center gap-1 rounded-xl border bg-background p-1">
@@ -664,7 +798,7 @@ export function ProductImportModal({
 
               <Button type="button" size="sm" onClick={handleApplyAndPublish} disabled={publishing} className="gap-1.5">
                 {publishing ? <IconLoader2 className="h-4 w-4 animate-spin" /> : <IconRocket className="h-4 w-4" />}
-                Publicar ahora
+                {draftMode || product.id === "draft" ? "Guardar diseño y activar" : "Publicar ahora"}
               </Button>
             </div>
 

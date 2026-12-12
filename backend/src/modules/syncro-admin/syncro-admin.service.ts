@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { forgetSuspension } from './suspension';
+import { forgetSuspension, normalizeSuspensionReason } from './suspension';
 import { getShopAdsConfig, saveShopAdsConfig } from './shop-ads';
 
 export const BUSINESS_STATUSES = ['ACTIVE', 'TRIAL', 'SUSPENDED'] as const;
@@ -79,6 +79,7 @@ export class SyncroAdminService {
     const gym = new Map(gym30.map((g) => [g.businessId, g._sum.amount ?? 0]));
     return businesses.map((b) => ({
       ...b,
+      suspendedReason: normalizeSuspensionReason(b.suspendedReason),
       owner: owner.get(b.id) ?? null,
       lastActivityAt: activity.get(b.id) ?? null,
       revenue30d: (sales.get(b.id) ?? 0) + (gym.get(b.id) ?? 0),
@@ -112,6 +113,7 @@ export class SyncroAdminService {
     const { settings, ...rest } = business;
     return {
       ...rest,
+      suspendedReason: normalizeSuspensionReason(rest.suspendedReason),
       enabledModules: (settings[0]?.enabledModules as string[] | null) ?? [],
       lastActivityAt: activity.get(id) ?? null,
       last30d: { sales: sales._count, salesTotal: sales._sum.total ?? 0, gymPayments: gym._count, gymTotal: gym._sum.amount ?? 0 },
@@ -123,12 +125,13 @@ export class SyncroAdminService {
     if (!BUSINESS_STATUSES.includes(status as any)) throw new BadRequestException('Estado no válido');
     const before = await this.prisma.business.findUnique({ where: { id }, select: { status: true } });
     if (!before) throw new NotFoundException('Negocio no encontrado');
+    const normalizedReason = status === 'SUSPENDED' ? normalizeSuspensionReason(reason) : null;
     const updated = await this.prisma.business.update({
       where: { id },
-      data: { status, suspendedReason: status === 'SUSPENDED' ? reason?.trim() || null : null },
+      data: { status, suspendedReason: normalizedReason },
     });
     forgetSuspension(id);
-    await this.audit(adminId, id, 'SYNCRO_STATUS_CHANGE', { from: before.status, to: status, reason: reason || undefined });
+    await this.audit(adminId, id, 'SYNCRO_STATUS_CHANGE', { from: before.status, to: status, reason: normalizedReason || undefined });
     return updated;
   }
 

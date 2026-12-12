@@ -78,9 +78,47 @@ export class ProductsService {
 
     // Clean optional fields
     delete productData.id;
+    const branchId = productData.branchId;
+    const rawImages = productData.images;
+    delete productData.branchId;
+    delete productData.images;
+
     if (productData.categoryId === '') productData.categoryId = null;
     if (productData.supplierId === '') productData.supplierId = null;
     if (productData.businessId === '') productData.businessId = null;
+
+    const specifications = this.normalizeSpecifications(productData.specifications);
+    if (specifications !== undefined) productData.specifications = specifications;
+    const landingBlocks = this.normalizeLandingBlocks(productData.landingBlocks);
+    if (landingBlocks !== undefined) productData.landingBlocks = landingBlocks;
+
+    const published = productData.isPublishedOnSyncroShop === true || productData.isPublishedOnSyncroShop === 'true';
+    const featured = published && (productData.isFeaturedOnSyncroShop === true || productData.isFeaturedOnSyncroShop === 'true');
+    productData.isPublishedOnSyncroShop = published;
+    productData.isFeaturedOnSyncroShop = featured;
+    if (published && productData.businessId && !productData.syncroShopBranchId) {
+      productData.syncroShopBranchId = (await this.resolvePublicationBranch(branchId, productData.businessId)).id;
+    } else if (!published) {
+      productData.syncroShopBranchId = null;
+    }
+    if (featured && productData.businessId) {
+      const featuredCount = await this.prisma.product.count({
+        where: { businessId: productData.businessId, isFeaturedOnSyncroShop: true, isPublishedOnSyncroShop: true },
+      });
+      if (featuredCount >= ProductsService.MAX_FEATURED) {
+        throw new BadRequestException(
+          `Ya tienes ${ProductsService.MAX_FEATURED} productos destacados. Quita uno para destacar este.`,
+        );
+      }
+    }
+
+    const cleanImages = (Array.isArray(rawImages) ? rawImages : [])
+      .map((u: unknown) => (typeof u === 'string' ? u.trim() : ''))
+      .filter(Boolean)
+      .slice(0, ProductsService.MAX_IMAGES);
+    if (!productData.image && cleanImages[0]) {
+      productData.image = cleanImages[0];
+    }
 
     const mappedVariants = variants.map((v: any, index: number) => {
       const price = typeof v.price === 'number' && !isNaN(v.price) ? v.price : Number(v.price) || 0;
@@ -116,12 +154,16 @@ export class ProductsService {
     const product = await this.prisma.product.create({
       data: {
         ...productData,
+        ...(cleanImages.length > 0
+          ? { images: { create: cleanImages.map((url, position) => ({ url, position })) } }
+          : {}),
         variants: {
           create: mappedVariants as any
         }
       },
       include: {
-        variants: true
+        variants: true,
+        images: { orderBy: { position: 'asc' } },
       }
     });
 
@@ -429,6 +471,7 @@ export class ProductsService {
       include: {
         category: true,
         supplier: true,
+        images: { orderBy: { position: 'asc' } },
         variants: {
           include: {
             inventory: {
@@ -455,6 +498,7 @@ export class ProductsService {
   async update(id: string, data: any, userId?: string, businessId?: string) {
     const existing = await this.findOne(id, businessId);
     let { variants, ...productData } = data;
+    const rawImages = productData.images;
     delete productData.businessId;
     delete productData.id;
     delete productData.images;
@@ -494,11 +538,30 @@ export class ProductsService {
       }
     }
 
+    const cleanImages = Array.isArray(rawImages)
+      ? rawImages
+          .map((u: any) => (typeof u === 'string' ? u.trim() : typeof u?.url === 'string' ? u.url.trim() : ''))
+          .filter(Boolean)
+          .slice(0, ProductsService.MAX_IMAGES)
+      : undefined;
+    if (cleanImages && !productData.image && cleanImages[0]) {
+      productData.image = cleanImages[0];
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const updatedProduct = await tx.product.update({
         where: { id },
         data: productData,
       });
+
+      if (cleanImages) {
+        await tx.productImage.deleteMany({ where: { productId: id } });
+        if (cleanImages.length > 0) {
+          await tx.productImage.createMany({
+            data: cleanImages.map((url, position) => ({ productId: id, url, position })),
+          });
+        }
+      }
 
       if (variants && Array.isArray(variants)) {
         for (const v of variants) {

@@ -11,10 +11,11 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  IconPlus, IconBarcode, IconDeviceFloppy, IconX, IconArrowLeft, IconTrash, IconSettings, IconBuildingStore, IconStar
+  IconPlus, IconBarcode, IconDeviceFloppy, IconX, IconArrowLeft, IconTrash, IconSettings, IconBuildingStore, IconStar, IconLayoutNavbar, IconSparkles
 } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
+import { ProductImportModal } from "@/components/syncro-shop/product-import-modal";
 
 const API = API_URL;
 
@@ -59,6 +60,10 @@ export function ProductForm({ productId }: { productId?: string }) {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(!!productId);
   const [image, setImage] = useState("");
+  const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [landingBlocks, setLandingBlocks] = useState<Record<string, any>[]>([]);
+  const [specifications, setSpecifications] = useState<{ label: string; value: string }[]>([]);
+  const [builderOpen, setBuilderOpen] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -99,6 +104,13 @@ export function ProductForm({ productId }: { productId?: string }) {
             setIsPublishedOnSyncroShop(p.isPublishedOnSyncroShop || false);
             setIsFeaturedOnSyncroShop(p.isFeaturedOnSyncroShop || false);
             setImage(p.image || "");
+            setGalleryImages(
+              Array.isArray(p.images)
+                ? p.images.map((im: any) => (typeof im === "string" ? im : im?.url)).filter(Boolean)
+                : [],
+            );
+            setLandingBlocks(Array.isArray(p.landingBlocks) ? p.landingBlocks : []);
+            setSpecifications(Array.isArray(p.specifications) ? p.specifications : []);
             setVariants(p.variants.map((v: any) => ({
               ...v,
               barcode: v.barcode || "",
@@ -159,6 +171,10 @@ export function ProductForm({ productId }: { productId?: string }) {
       const url = productId ? `${API}/products/${productId}` : `${API}/products`;
       const method = productId ? "PUT" : "POST";
       
+      const mergedImages = Array.from(
+        new Set([...(image ? [image] : []), ...galleryImages].filter(Boolean)),
+      ).slice(0, 5);
+
       const payload = {
         name,
         description,
@@ -167,7 +183,11 @@ export function ProductForm({ productId }: { productId?: string }) {
         isWeighable,
         isPublishedOnSyncroShop: isSyncroVendor ? isPublishedOnSyncroShop : false,
         isFeaturedOnSyncroShop: isSyncroVendor ? isFeaturedOnSyncroShop : false,
-        image,
+        branchId: localStorage.getItem("currentBranchId") || undefined,
+        image: image || mergedImages[0] || "",
+        ...(mergedImages.length > 0 ? { images: mergedImages } : {}),
+        ...(landingBlocks.length > 0 ? { landingBlocks } : {}),
+        ...(specifications.length > 0 ? { specifications } : {}),
         variants: variants.map(v => ({
           ...v,
           price: Number(v.price),
@@ -191,6 +211,9 @@ export function ProductForm({ productId }: { productId?: string }) {
       if (res.ok) {
         toast.success("Producto guardado correctamente");
         router.push("/dashboard/productos/todos");
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(Array.isArray(err?.message) ? err.message.join(", ") : err?.message || "No se pudo guardar el producto");
       }
     } catch (e) {
       toast.error("Error al guardar");
@@ -264,21 +287,51 @@ export function ProductForm({ productId }: { productId?: string }) {
 
               {isSyncroVendor && (
                 <>
-                  <div className="flex items-center justify-between p-4 border border-border/60 rounded-xl bg-muted/10 mt-2">
-                    <div className="space-y-1">
-                      <Label htmlFor="syncro-shop-switch" className="font-bold text-sm cursor-pointer flex items-center gap-1.5 text-foreground">
-                        <IconBuildingStore size={16} className="text-primary" /> Publicar en Syncro Shop
-                      </Label>
-                      <p className="text-xs text-muted-foreground font-normal leading-relaxed max-w-[90%]">
-                        Muestra y vende este producto en tu tienda Syncro Shop.
-                      </p>
+                  <div className="p-4 border border-border/60 rounded-xl bg-muted/10 mt-2 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <Label htmlFor="syncro-shop-switch" className="font-bold text-sm cursor-pointer flex items-center gap-1.5 text-foreground">
+                          <IconBuildingStore size={16} className="text-primary" /> Publicar en Syncro Shop
+                        </Label>
+                        <p className="text-xs text-muted-foreground font-normal leading-relaxed max-w-[90%]">
+                          Al activar, se abre el constructor visual estilo Shopify para diseñar la página de venta del producto.
+                        </p>
+                      </div>
+                      <Switch
+                        id="syncro-shop-switch"
+                        checked={isPublishedOnSyncroShop}
+                        onCheckedChange={(checked) => {
+                          setIsPublishedOnSyncroShop(checked);
+                          if (checked) {
+                            setBuilderOpen(true);
+                          } else {
+                            setIsFeaturedOnSyncroShop(false);
+                          }
+                        }}
+                        className="data-[state=checked]:bg-primary shrink-0"
+                      />
                     </div>
-                    <Switch 
-                      id="syncro-shop-switch" 
-                      checked={isPublishedOnSyncroShop} 
-                      onCheckedChange={setIsPublishedOnSyncroShop} 
-                      className="data-[state=checked]:bg-primary shrink-0"
-                    />
+
+                    {(isPublishedOnSyncroShop || landingBlocks.length > 0) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
+                          <IconSparkles size={14} />
+                          {landingBlocks.some((b) => b?.type === "shopifyClone")
+                            ? "Página landing estilo Shopify configurada"
+                            : "Lista para personalizar en el constructor"}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setBuilderOpen(true)}
+                          className="h-8 gap-1.5 text-xs font-bold"
+                        >
+                          <IconLayoutNavbar size={14} className="text-primary" />
+                          Abrir constructor landing
+                        </Button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between p-4 border border-amber-500/30 rounded-xl bg-amber-500/5 mt-2">
@@ -452,6 +505,49 @@ export function ProductForm({ productId }: { productId?: string }) {
           </div>
         </div>
       </div>
+      <ProductImportModal
+        product={
+          builderOpen
+            ? {
+                id: productId || "draft",
+                name: name.trim() || "Nuevo producto",
+                price: Number(variants[0]?.price || 0),
+                promoPrice: variants[0]?.promoPrice ? Number(variants[0].promoPrice) : null,
+                description,
+                image: image || galleryImages[0] || null,
+                images: Array.from(new Set([...(image ? [image] : []), ...galleryImages].filter(Boolean))),
+                landingBlocks,
+                specifications,
+              }
+            : null
+        }
+        openDirectBuilder
+        draftMode={!productId}
+        onClose={() => setBuilderOpen(false)}
+        onPublishNormal={async () => {
+          setIsPublishedOnSyncroShop(true);
+        }}
+        onPublishedWithImport={(saved) => {
+          setIsPublishedOnSyncroShop(true);
+          if (saved?.name) setName(saved.name);
+          if (saved?.image && !image) setImage(saved.image);
+        }}
+        onApplyDraft={(payload) => {
+          setIsPublishedOnSyncroShop(true);
+          if (payload.name && payload.name !== "Nuevo producto" && (!name.trim() || payload.name !== name)) {
+            setName(payload.name);
+          }
+          if (payload.description && !description.trim()) {
+            setDescription(payload.description);
+          }
+          if (payload.images.length > 0) {
+            setGalleryImages(payload.images);
+            if (!image) setImage(payload.images[0]);
+          }
+          setSpecifications(payload.specifications);
+          setLandingBlocks(payload.landingBlocks);
+        }}
+      />
     </div>
   );
 }
