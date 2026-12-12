@@ -71,11 +71,13 @@ type Product = {
   totalStock: number;
   status: 'CRITICAL' | 'LOW' | 'NORMAL';
   image?: string;
+  images?: Array<string | { url: string }>;
   isPublishedOnSyncroShop?: boolean;
   isFeaturedOnSyncroShop?: boolean;
   syncroShopBranchId?: string | null;
   syncroShopBranchName?: string | null;
   specifications?: Specification[];
+  landingBlocks?: Record<string, any>[];
   category?: { id: string, name: string };
   supplier?: { id: string, name: string };
   variants: Variant[];
@@ -3021,7 +3023,14 @@ export default function ProductosPage() {
           id: importModalProduct.id,
           name: importModalProduct.name,
           price: importModalProduct.variants?.[0]?.price,
+          promoPrice: importModalProduct.variants?.[0]?.promoPrice ?? null,
+          description: importModalProduct.description,
           image: importModalProduct.image,
+          images: Array.isArray(importModalProduct.images)
+            ? importModalProduct.images.map((im) => (typeof im === "string" ? im : im?.url)).filter(Boolean)
+            : undefined,
+          landingBlocks: importModalProduct.landingBlocks,
+          specifications: importModalProduct.specifications,
         } : null}
         onClose={() => setImportModalProduct(null)}
         onPublishNormal={async () => {
@@ -3039,6 +3048,8 @@ export default function ProductosPage() {
             syncroShopBranchName: saved?.syncroShopBranchId ? branchNames[saved.syncroShopBranchId] ?? null : null,
             ...(saved?.name ? { name: saved.name } : {}),
             ...(saved?.image ? { image: saved.image } : {}),
+            ...(saved?.description !== undefined ? { description: saved.description } : {}),
+            ...(saved?.landingBlocks ? { landingBlocks: saved.landingBlocks } : {}),
           };
           setProducts(prev => prev.map(item => item.id === targetId ? { ...item, ...updatedFields } : item));
           try {

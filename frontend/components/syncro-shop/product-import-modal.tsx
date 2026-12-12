@@ -224,6 +224,65 @@ export function ProductImportModal({
 
   const isOpen = Boolean(product);
 
+  const openProductInBuilder = (target: NonNullable<ProductImportModalProps["product"]>) => {
+    const baseImages = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(target.images) ? target.images : []),
+          ...(target.image ? [target.image] : []),
+        ].filter(Boolean),
+      ),
+    ).slice(0, 12);
+
+    const existingClone = Array.isArray(target.landingBlocks)
+      ? target.landingBlocks.find((b) => b?.type === "shopifyClone" && typeof b?.html === "string")
+      : undefined;
+
+    const starterHtml =
+      existingClone?.html ||
+      buildShopifyStarterHtml({
+        title: target.name,
+        description: target.description,
+        price: Number(target.price ?? 0),
+        promoPrice: target.promoPrice,
+        images: baseImages,
+      });
+
+    const cloneImages =
+      Array.isArray(existingClone?.images) && existingClone.images.length > 0
+        ? existingClone.images
+        : baseImages;
+
+    setPreview({
+      sourceName: existingClone ? "Constructor Shopify" : "Plantilla Landing Shopify",
+      sourceUrl: existingClone?.sourceUrl || "",
+      isShopify: true,
+      shopifyCloneHtml: starterHtml,
+      title: target.name,
+      description: target.description || "",
+      images: cloneImages,
+      rating: { average: 4.9, count: 320 },
+      badges: ["Pago al recibir", "Envío rápido"],
+      specifications: target.specifications || [],
+      reviews: [],
+      landingBlocks: [],
+    });
+    setSelectedImages(cloneImages);
+    setEditedShopifyHtml(null);
+    setAccentColor(existingClone?.accentColor || "#F05822");
+    setFontStyle(existingClone?.fontStyle || "modern");
+    setUseOriginalShopifyStyle(!(existingClone?.accentColor || existingClone?.fontStyle));
+    setOrderModal({ ...DEFAULT_ORDER_MODAL, ...(existingClone?.orderModal || {}) });
+    setStickyBar({ ...DEFAULT_STICKY_BAR, ...(existingClone?.stickyBar || {}) });
+    setFunnelHeader({
+      ...DEFAULT_FUNNEL_HEADER,
+      brandTitle: target.name,
+      ...(existingClone?.funnelHeader || {}),
+    });
+    setEditableModularBlocks([]);
+    setStep("preview");
+  };
+
   useEffect(() => {
     if (!product) return;
     setUrl("");
@@ -245,52 +304,7 @@ export function ProductImportModal({
     ).slice(0, 12);
 
     if (openDirectBuilder) {
-      const existingClone = Array.isArray(product.landingBlocks)
-        ? product.landingBlocks.find((b) => b?.type === "shopifyClone" && typeof b?.html === "string")
-        : undefined;
-
-      const starterHtml =
-        existingClone?.html ||
-        buildShopifyStarterHtml({
-          title: product.name,
-          description: product.description,
-          price: Number(product.price ?? 0),
-          promoPrice: product.promoPrice,
-          images: baseImages,
-        });
-
-      const cloneImages =
-        Array.isArray(existingClone?.images) && existingClone.images.length > 0
-          ? existingClone.images
-          : baseImages;
-
-      setPreview({
-        sourceName: existingClone ? "Constructor Shopify" : "Plantilla Landing Shopify",
-        sourceUrl: existingClone?.sourceUrl || "",
-        isShopify: true,
-        shopifyCloneHtml: starterHtml,
-        title: product.name,
-        description: product.description || "",
-        images: cloneImages,
-        rating: { average: 4.9, count: 320 },
-        badges: ["Pago al recibir", "Envío rápido"],
-        specifications: product.specifications || [],
-        reviews: [],
-        landingBlocks: [],
-      });
-      setSelectedImages(cloneImages);
-      setAccentColor(existingClone?.accentColor || "#F05822");
-      setFontStyle(existingClone?.fontStyle || "modern");
-      setUseOriginalShopifyStyle(!(existingClone?.accentColor || existingClone?.fontStyle));
-      setOrderModal({ ...DEFAULT_ORDER_MODAL, ...(existingClone?.orderModal || {}) });
-      setStickyBar({ ...DEFAULT_STICKY_BAR, ...(existingClone?.stickyBar || {}) });
-      setFunnelHeader({
-        ...DEFAULT_FUNNEL_HEADER,
-        brandTitle: product.name,
-        ...(existingClone?.funnelHeader || {}),
-      });
-      setEditableModularBlocks([]);
-      setStep("preview");
+      openProductInBuilder(product);
       return;
     }
 
@@ -365,7 +379,11 @@ export function ProductImportModal({
   const displayTitle = replaceName && customTitle.trim() ? customTitle.trim() : product.name;
   const unitPrice = Number(product.price ?? 0);
 
-  const handlePublishAsIs = async () => {
+  const handlePublishAsIs = () => {
+    openProductInBuilder(product);
+  };
+
+  const handlePublishDirectWithoutBuilder = async () => {
     setPublishing(true);
     try {
       await onPublishNormal();
@@ -507,8 +525,28 @@ export function ProductImportModal({
   return (
     <Dialog open={Boolean(product)} onOpenChange={(open) => { if (!open && !publishing) onClose(); }}>
       <DialogContent
+        data-paper="1"
+        style={{
+          colorScheme: "light",
+          ["--background" as any]: "#ffffff",
+          ["--foreground" as any]: "#0f172a",
+          ["--card" as any]: "#ffffff",
+          ["--card-foreground" as any]: "#0f172a",
+          ["--popover" as any]: "#ffffff",
+          ["--popover-foreground" as any]: "#0f172a",
+          ["--secondary" as any]: "#f1f5f9",
+          ["--secondary-foreground" as any]: "#0f172a",
+          ["--muted" as any]: "#f1f5f9",
+          ["--muted-foreground" as any]: "#475569",
+          ["--accent" as any]: "#f1f5f9",
+          ["--accent-foreground" as any]: "#0f172a",
+          ["--border" as any]: "#e2e8f0",
+          ["--input" as any]: "#cbd5e1",
+          backgroundColor: "#ffffff",
+          color: "#0f172a",
+        }}
         className={cn(
-          "overflow-hidden p-0",
+          "overflow-hidden p-0 bg-white text-slate-900",
           step === "preview"
             ? isShopifyClone
               ? "sm:max-w-[96vw] lg:max-w-[1360px]"
@@ -539,7 +577,6 @@ export function ProductImportModal({
                 onClick={handlePublishAsIs}
                 className="h-11 rounded-xl font-semibold"
               >
-                {publishing ? <IconLoader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
                 No, publicar así
               </Button>
               <Button
@@ -552,6 +589,14 @@ export function ProductImportModal({
                 Sí, importar
               </Button>
             </div>
+            <button
+              type="button"
+              disabled={publishing}
+              onClick={handlePublishDirectWithoutBuilder}
+              className="w-full text-center text-[11px] text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline"
+            >
+              {publishing ? "Publicando..." : "Publicar rápido sin abrir constructor"}
+            </button>
           </div>
         )}
 

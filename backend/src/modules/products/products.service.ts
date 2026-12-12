@@ -378,6 +378,7 @@ export class ProductsService {
       include: {
         category: true,
         syncroShopBranch: { select: { id: true, name: true } },
+        images: { orderBy: { position: 'asc' }, select: { url: true, position: true } },
         variants: {
           include: {
             inventory: branchId ? {

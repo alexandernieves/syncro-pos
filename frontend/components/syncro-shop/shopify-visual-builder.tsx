@@ -39,10 +39,18 @@ import {
 type FontStyle = "modern" | "editorial" | "bold" | "minimal";
 
 export type OrderModalConfig = {
+  presentation: "modal" | "embedded";
   title: string;
   subtitle: string;
+  badgeText: string;
+  namePlaceholder: string;
+  phonePlaceholder: string;
+  addressPlaceholder: string;
+  showEmail: boolean;
+  showNotes: boolean;
   buttonLabel: string;
   buttonColor: string;
+  subtext: string;
 };
 
 export type StickyBarConfig = {
@@ -64,10 +72,38 @@ export type FunnelHeaderConfig = {
 };
 
 export const DEFAULT_ORDER_MODAL: OrderModalConfig = {
+  presentation: "modal",
   title: "Completa tu pedido",
   subtitle: "Pagas solo al recibir en tu puerta · Sin tarjeta",
+  badgeText: "Sin tarjeta · Pagas solo al recibir",
+  namePlaceholder: "Nombre y apellido *",
+  phonePlaceholder: "412 123 4567",
+  addressPlaceholder: "Dirección de entrega o referencia *",
+  showEmail: false,
+  showNotes: false,
   buttonLabel: "CONFIRMAR PEDIDO CONTRA ENTREGA",
   buttonColor: "#111827",
+  subtext: "No pagas nada ahora · Te contactamos para confirmar tu entrega.",
+};
+
+const LIGHT_BUILDER_STYLE: React.CSSProperties = {
+  colorScheme: "light",
+  ["--background" as any]: "#ffffff",
+  ["--foreground" as any]: "#0f172a",
+  ["--card" as any]: "#ffffff",
+  ["--card-foreground" as any]: "#0f172a",
+  ["--popover" as any]: "#ffffff",
+  ["--popover-foreground" as any]: "#0f172a",
+  ["--secondary" as any]: "#f1f5f9",
+  ["--secondary-foreground" as any]: "#0f172a",
+  ["--muted" as any]: "#f1f5f9",
+  ["--muted-foreground" as any]: "#475569",
+  ["--accent" as any]: "#f1f5f9",
+  ["--accent-foreground" as any]: "#0f172a",
+  ["--border" as any]: "#e2e8f0",
+  ["--input" as any]: "#cbd5e1",
+  backgroundColor: "#ffffff",
+  color: "#0f172a",
 };
 
 export const DEFAULT_STICKY_BAR: StickyBarConfig = {
@@ -666,6 +702,13 @@ export function ShopifyVisualBuilder({
       if (d.type === "syncro-clone-height" && typeof d.height === "number") {
         setHeight(Math.max(360, Math.min(24000, Math.ceil(d.height) + 16)));
       } else if (d.type === "syncro-clone-buy") {
+        if (orderModal.presentation === "embedded") {
+          const el = document.getElementById("sb-embedded-form-preview");
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            return;
+          }
+        }
         setTestModal({
           open: true,
           quantity: Math.max(1, Number(d.quantity ?? 1) || 1),
@@ -684,7 +727,7 @@ export function ShopifyVisualBuilder({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [initialMainHtml, originalHtml, onHtmlChange]);
+  }, [initialMainHtml, originalHtml, onHtmlChange, orderModal.presentation]);
 
   const handleUndo = () => {
     if (history.length < 2) return;
@@ -735,7 +778,7 @@ export function ShopifyVisualBuilder({
   );
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col">
+    <div data-paper="1" style={LIGHT_BUILDER_STYLE} className="flex flex-1 min-h-0 flex-col bg-white text-slate-900">
       {/* Builder Sub-Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-background px-4 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -877,6 +920,101 @@ export function ShopifyVisualBuilder({
               style={{ height: `${height}px` }}
               className="block w-full border-0 overflow-hidden transition-[height] duration-150"
             />
+            {orderModal.presentation === "embedded" && (
+              <div
+                id="sb-embedded-form-preview"
+                className="border-t border-slate-200 bg-slate-50/70 px-4 py-6"
+              >
+                <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-4 shadow-md space-y-3.5 text-slate-900">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      {orderModal.badgeText && (
+                        <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                          {orderModal.badgeText}
+                        </span>
+                      )}
+                      <h3 className="mt-1.5 text-base font-black text-slate-900">{orderModal.title}</h3>
+                      <p className="text-[11px] text-slate-500">{orderModal.subtitle}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode(true);
+                        setInspectorTab("modal");
+                      }}
+                      className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      Editar
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {selectedImages[0] && (
+                        <img src={selectedImages[0]} alt="" className="h-9 w-9 rounded-lg border border-slate-200 bg-white object-cover" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-slate-900">{productName}</p>
+                        <p className="text-[10px] text-slate-500">1 und.</p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-black text-slate-900">${productPrice.toFixed(2)}</span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <input
+                      readOnly
+                      value=""
+                      placeholder={orderModal.namePlaceholder || "Nombre y apellido *"}
+                      className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400"
+                    />
+                    <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white">
+                      <span className="flex items-center bg-slate-100 border-r border-slate-200 px-2.5 text-xs font-extrabold text-slate-800">🟢 +58</span>
+                      <input
+                        readOnly
+                        value=""
+                        placeholder={orderModal.phonePlaceholder || "412 123 4567"}
+                        className="h-9 flex-1 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none"
+                      />
+                    </div>
+                    {orderModal.showEmail && (
+                      <input
+                        readOnly
+                        value=""
+                        placeholder="Correo electrónico"
+                        className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400"
+                      />
+                    )}
+                    <input
+                      readOnly
+                      value=""
+                      placeholder={orderModal.addressPlaceholder || "Dirección de entrega o referencia *"}
+                      className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400"
+                    />
+                    {orderModal.showNotes && (
+                      <input
+                        readOnly
+                        value=""
+                        placeholder="Nota o referencia adicional"
+                        className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400"
+                      />
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => toast.success(`Formulario integrado listo: ${productName}`)}
+                    style={{ backgroundColor: orderModal.buttonColor }}
+                    className="w-full rounded-xl py-2.5 text-xs font-extrabold uppercase tracking-wide text-white shadow-md"
+                  >
+                    {orderModal.buttonLabel || "CONFIRMAR PEDIDO"}
+                  </button>
+                  {orderModal.subtext && (
+                    <p className="text-center text-[10px] text-slate-500">{orderModal.subtext}</p>
+                  )}
+                </div>
+              </div>
+            )}
             {funnelHeader.trustFooterEnabled && (
               <div className="border-t border-slate-100 bg-slate-50/80 px-4 py-4 text-center">
                 <div className="flex flex-wrap items-center justify-center gap-3 text-[10px] font-bold text-slate-700">
@@ -925,16 +1063,35 @@ export function ShopifyVisualBuilder({
             </div>
           )}
 
-          {/* LIVE TESTABLE COD ORDER MODAL PREVIEW */}
+          {/* LIVE TESTABLE COD ORDER MODAL PREVIEW (always isolated light mode) */}
           {testModal.open && (
             <div
-              className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/55 backdrop-blur-xs sm:items-center sm:p-4"
+              data-paper="1"
+              style={LIGHT_BUILDER_STYLE}
+              className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4"
               onClick={() => setTestModal((t) => ({ ...t, open: false }))}
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="relative w-full max-w-md rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl space-y-4"
+                style={{ backgroundColor: "#ffffff", color: "#0f172a" }}
+                className="relative w-full max-w-md rounded-t-3xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl sm:rounded-3xl space-y-4"
               >
+                <div className="flex items-center justify-between gap-2 pr-8">
+                  <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                    {orderModal.badgeText || "Vista previa interactiva del pedido"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTestModal((t) => ({ ...t, open: false }));
+                      setEditMode(true);
+                      setInspectorTab("modal");
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    Editar modal →
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setTestModal((t) => ({ ...t, open: false }))}
@@ -943,17 +1100,14 @@ export function ShopifyVisualBuilder({
                   <IconX className="h-4 w-4" />
                 </button>
                 <div>
-                  <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                    Vista previa interactiva del pedido
-                  </span>
-                  <h3 className="mt-1.5 text-lg font-black text-slate-900">{orderModal.title}</h3>
+                  <h3 className="text-lg font-black text-slate-900">{orderModal.title}</h3>
                   <p className="text-xs text-slate-500">{orderModal.subtitle}</p>
                 </div>
 
-                <div className="flex items-center justify-between rounded-2xl border bg-slate-50 p-3">
+                <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {selectedImages[0] && (
-                      <img src={selectedImages[0]} alt="" className="h-11 w-11 rounded-xl border bg-white object-cover" />
+                      <img src={selectedImages[0]} alt="" className="h-11 w-11 rounded-xl border border-slate-200 bg-white object-cover" />
                     )}
                     <div className="min-w-0">
                       <p className="truncate text-xs font-bold text-slate-900">{productName}</p>
@@ -968,12 +1122,33 @@ export function ShopifyVisualBuilder({
                 </div>
 
                 <div className="space-y-2.5">
-                  <Input placeholder="Nombre y apellido *" className="h-10 text-xs" />
-                  <div className="flex overflow-hidden rounded-lg border bg-white">
-                    <span className="flex items-center bg-slate-100 border-r px-2.5 text-xs font-extrabold text-slate-800">🟢 +58</span>
-                    <input placeholder="412 123 4567" className="h-10 flex-1 px-3 text-xs outline-none" />
+                  <input
+                    placeholder={orderModal.namePlaceholder || "Nombre y apellido *"}
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none"
+                  />
+                  <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white">
+                    <span className="flex items-center bg-slate-100 border-r border-slate-200 px-2.5 text-xs font-extrabold text-slate-800">🟢 +58</span>
+                    <input
+                      placeholder={orderModal.phonePlaceholder || "412 123 4567"}
+                      className="h-10 flex-1 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none"
+                    />
                   </div>
-                  <Input placeholder="Dirección de entrega o referencia *" className="h-10 text-xs" />
+                  {orderModal.showEmail && (
+                    <input
+                      placeholder="Correo electrónico"
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none"
+                    />
+                  )}
+                  <input
+                    placeholder={orderModal.addressPlaceholder || "Dirección de entrega o referencia *"}
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none"
+                  />
+                  {orderModal.showNotes && (
+                    <input
+                      placeholder="Nota o referencia adicional"
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none"
+                    />
+                  )}
                 </div>
 
                 <button
@@ -987,6 +1162,9 @@ export function ShopifyVisualBuilder({
                 >
                   {orderModal.buttonLabel || "CONFIRMAR PEDIDO"}
                 </button>
+                {orderModal.subtext && (
+                  <p className="text-center text-[11px] text-slate-500">{orderModal.subtext}</p>
+                )}
               </div>
             </div>
           )}
@@ -1138,20 +1316,72 @@ export function ShopifyVisualBuilder({
                 <div className="space-y-3 rounded-xl border p-3">
                   <div className="flex items-center justify-between">
                     <Label className="inline-flex items-center gap-1 text-xs font-bold">
-                      <IconReceipt className="h-3.5 w-3.5 text-primary" /> Modal de pedido COD
+                      <IconReceipt className="h-3.5 w-3.5 text-primary" /> Formulario de pedido COD
                     </Label>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       className="h-6 px-2 text-[10px] font-bold"
-                      onClick={() => setTestModal({ open: true, quantity: 2, variant: "" })}
+                      onClick={() => {
+                        if (orderModal.presentation === "embedded") {
+                          document.getElementById("sb-embedded-form-preview")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                        } else {
+                          setTestModal({ open: true, quantity: 2, variant: "" });
+                        }
+                      }}
                     >
-                      Probar modal
+                      {orderModal.presentation === "embedded" ? "Ir al formulario" : "Probar modal"}
                     </Button>
                   </div>
+
+                  {/* Modal vs Embedded presentation toggle */}
                   <div className="space-y-1">
-                    <Label className="text-[10px] text-muted-foreground">Título del modal</Label>
+                    <Label className="text-[10px] text-muted-foreground">Formato del formulario</Label>
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border bg-slate-100 p-1">
+                      <button
+                        type="button"
+                        onClick={() => onOrderModalChange({ ...orderModal, presentation: "modal" })}
+                        className={cn(
+                          "rounded-md py-1.5 text-[11px] font-bold transition",
+                          orderModal.presentation !== "embedded"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:text-slate-900",
+                        )}
+                      >
+                        Ventana Modal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOrderModalChange({ ...orderModal, presentation: "embedded" });
+                          setTimeout(() => {
+                            document.getElementById("sb-embedded-form-preview")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                          }, 80);
+                        }}
+                        className={cn(
+                          "rounded-md py-1.5 text-[11px] font-bold transition",
+                          orderModal.presentation === "embedded"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:text-slate-900",
+                        )}
+                      >
+                        Integrado (página)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">Insignia superior</Label>
+                    <Input
+                      value={orderModal.badgeText}
+                      onChange={(e) => onOrderModalChange({ ...orderModal, badgeText: e.target.value })}
+                      placeholder="Sin tarjeta · Pagas solo al recibir"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">Título del formulario</Label>
                     <Input
                       value={orderModal.title}
                       onChange={(e) => onOrderModalChange({ ...orderModal, title: e.target.value })}
@@ -1166,12 +1396,56 @@ export function ShopifyVisualBuilder({
                       className="h-8 text-xs"
                     />
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5 border-t pt-2">
+                    <Label className="text-[10px] font-bold text-slate-700">Campos del cliente</Label>
+                    <Input
+                      value={orderModal.namePlaceholder}
+                      onChange={(e) => onOrderModalChange({ ...orderModal, namePlaceholder: e.target.value })}
+                      placeholder="Nombre y apellido *"
+                      className="h-7 text-[11px]"
+                    />
+                    <Input
+                      value={orderModal.phonePlaceholder}
+                      onChange={(e) => onOrderModalChange({ ...orderModal, phonePlaceholder: e.target.value })}
+                      placeholder="412 123 4567"
+                      className="h-7 text-[11px]"
+                    />
+                    <Input
+                      value={orderModal.addressPlaceholder}
+                      onChange={(e) => onOrderModalChange({ ...orderModal, addressPlaceholder: e.target.value })}
+                      placeholder="Dirección de entrega o referencia *"
+                      className="h-7 text-[11px]"
+                    />
+                    <div className="flex items-center justify-between pt-1">
+                      <Label className="text-[11px] font-medium">Pedir correo electrónico</Label>
+                      <Switch
+                        checked={orderModal.showEmail}
+                        onCheckedChange={(showEmail) => onOrderModalChange({ ...orderModal, showEmail })}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <Label className="text-[11px] font-medium">Pedir nota o referencia extra</Label>
+                      <Switch
+                        checked={orderModal.showNotes}
+                        onCheckedChange={(showNotes) => onOrderModalChange({ ...orderModal, showNotes })}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1 border-t pt-2">
                     <Label className="text-[10px] text-muted-foreground">Texto del botón confirmar</Label>
                     <Input
                       value={orderModal.buttonLabel}
                       onChange={(e) => onOrderModalChange({ ...orderModal, buttonLabel: e.target.value })}
                       className="h-8 text-xs font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">Nota debajo del botón</Label>
+                    <Input
+                      value={orderModal.subtext}
+                      onChange={(e) => onOrderModalChange({ ...orderModal, subtext: e.target.value })}
+                      placeholder="No pagas nada ahora..."
+                      className="h-8 text-xs"
                     />
                   </div>
                   <div className="space-y-1.5">
