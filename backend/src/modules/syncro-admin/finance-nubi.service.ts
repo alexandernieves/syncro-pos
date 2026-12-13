@@ -11,6 +11,7 @@ import { describeDraft, storeDrafts, validateDrafts, type CalendarEventDraft, ty
 import { financeNubiSecret, FinanceNubiTransport } from './finance-nubi-transport';
 import { FinanceNubiTelegramTransport } from './finance-nubi-telegram';
 import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
+import { describeOpsAction, FinanceNubiOpsService, validateOpsActions, type SyncroOpsAction } from './finance-nubi-ops';
 
 const minutes = (value: number) => new Date(Date.now() + value * 60_000);
 const noDraft = { pending: Prisma.DbNull, fiscalDocument: null };
@@ -39,6 +40,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     private readonly transport: FinanceNubiTransport,
     private readonly telegram: FinanceNubiTelegramTransport,
     private readonly ai: FinanceNubiAi,
+    private readonly ops: FinanceNubiOpsService,
     private readonly bcv: BcvService,
     private readonly gcal: FinanceGoogleCalendarService,
   ) {}
@@ -78,7 +80,9 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     const aiUsage = rawPlan?.aiUsage ?? null;
     const activeModel = typeof rawPlan?.aiModel === 'string' && rawPlan.aiModel.trim()
       ? rawPlan.aiModel.trim()
-      : (process.env.SYNCRO_FINANCE_OPENROUTER_MODEL || defaultFinanceModel);
+      : (this.ai.isGeminiConfigured()
+          ? (process.env.SYNCRO_FINANCE_GEMINI_MODEL || defaultFinanceModel)
+          : (process.env.SYNCRO_FINANCE_OPENROUTER_MODEL || 'google/gemini-2.5-flash'));
     return {
       ...status,
       phones,
@@ -89,15 +93,17 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       aiUsage,
       model: activeModel,
       availableModels: financeModelOptions,
-      aiConfigured: !!process.env.OPENROUTER_API_KEY,
+      aiConfigured: this.ai.isAnyAiConfigured(),
+      geminiConfigured: this.ai.isGeminiConfigured(),
+      openRouterConfigured: this.ai.isOpenRouterConfigured(),
     };
   }
 
   async setModel(user: any, rawModel: unknown) {
     await requireFinanceScope(this.prisma, user, 'company');
     const model = typeof rawModel === 'string' ? rawModel.trim() : '';
-    if (!/^[a-z0-9._-]+\/[a-z0-9._:-]+$/i.test(model) || model.length > 100) {
-      throw new BadRequestException('Modelo de OpenRouter inválido');
+    if (!/^(gemini:[a-z0-9._-]+|[a-z0-9._-]+\/[a-z0-9._:-]+)$/i.test(model) || model.length > 100) {
+      throw new BadRequestException('Modelo de IA inválido');
     }
     const scope = `personal:${user.id}`;
     const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
@@ -237,7 +243,16 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
     if (command === '/start') {
       await this.change(row, { activeUntil: minutes(30 * 24 * 60) });
-      await send(`¡Hola! Ya estoy lista contigo en *${row.workspace === 'personal' ? 'Mis finanzas' : 'Empresa Syncro'}*. Escríbeme o mándame notas de voz, fotos de tickets, captures o PDFs.`);
+      await send(
+        `¡Hola! Soy *Nubi AI* contigo en *${row.workspace === 'personal' ? 'Mis finanzas' : 'Empresa Syncro'}*.\n\n` +
+        `Estoy conectada a internet (Google Search + lectura de URLs)${row.workspace === 'company' ? ', administración de clientes/suscripciones de Syncro Central' : ''}, Google Calendar, notas de voz, imágenes y PDFs.\n\n` +
+        `Pregúntame o pídeme lo que necesites sin límites. Usa /limpiar cuando quieras iniciar un tema nuevo.`,
+      );
+      return { ok: true };
+    }
+    if (command === '/limpiar' || command === '/reset' || command === '/nuevo') {
+      await this.change(row, { history: Prisma.DbNull, ...noDraft, activeUntil: minutes(30 * 24 * 60) });
+      await send('Conversación reiniciada. Tu memoria guardada y tus datos siguen intactos. ¿En qué trabajamos ahora?');
       return { ok: true };
     }
     if (command === 'memoria') {
@@ -259,22 +274,27 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       return { ok: true };
     }
 
-    const pendingObj = row.pending as { id?: string; rows?: unknown; fiscal?: Prisma.InputJsonObject } | null;
+    const pendingObj = row.pending as { id?: string; rows?: unknown; opsActions?: unknown; fiscal?: Prisma.InputJsonObject } | null;
+    const hasPending = Boolean(pendingObj?.id);
     const hasAttachment = Boolean(!cb && (msg.voice || msg.audio || msg.photo?.length || msg.document));
-    const isNaturalConfirm = !hasAttachment && !!pendingObj?.id && /^(confirmar|confirmo|confirmado|s[ií]|dale|ok|okay|listo|perfecto|claro|an[oó]talo|gu[aá]rdalo|de una|va|hagale|h[aá]gale|adelante)[\s!.,]*$/i.test(text);
-    const isNaturalCancel = !hasAttachment && !!pendingObj?.id && /^(cancelar|cancela|no|descartar|descarta|d[eé]jalo|olv[ií]dalo)[\s!.,]*$/i.test(text);
+    const isNaturalConfirm = !hasAttachment && hasPending && /^(confirmar|confirmo|confirmado|s[ií]|dale|ok|okay|listo|perfecto|claro|an[oó]talo|gu[aá]rdalo|de una|va|hagale|h[aá]gale|adelante)[\s!.,]*$/i.test(text);
+    const isNaturalCancel = !hasAttachment && hasPending && /^(cancelar|cancela|no|descartar|descarta|d[eé]jalo|olv[ií]dalo)[\s!.,]*$/i.test(text);
 
     if (isNaturalConfirm && pendingObj?.id) {
       let result: Awaited<ReturnType<typeof storeDrafts>> | null = null;
       let calendarDrafts: (CalendarEventDraft | UpdateCalendarEventDraft | DeleteCalendarEventDraft)[] = [];
+      let opsList: SyncroOpsAction[] = [];
       try {
+        opsList = validateOpsActions(pendingObj.opsActions);
         result = await this.prisma.$transaction(async tx => {
           const session = await tx.centralFinanceBotPhone.updateMany({
             where: { phone: key, userId: row.userId, revision: row.revision },
             data: { ...noDraft, activeUntil: minutes(30 * 24 * 60), revision: { increment: 1 } },
           });
           if (!session.count) return null;
-          const validated = validateDrafts(pendingObj.rows, todayKey());
+          const validated = Array.isArray(pendingObj.rows) && pendingObj.rows.length
+            ? validateDrafts(pendingObj.rows, todayKey())
+            : [];
           const isCal = (d: FinanceDraft): d is CalendarEventDraft | UpdateCalendarEventDraft | DeleteCalendarEventDraft =>
             d.kind === 'calendarEvent' || d.kind === 'updateCalendarEvent' || d.kind === 'deleteCalendarEvent';
           calendarDrafts = validated.filter(isCal);
@@ -285,6 +305,17 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       } catch {
         await send('No pude guardar ese lote. Revisa los datos e intenta de nuevo.');
         return { ok: true };
+      }
+      const opsDone: string[] = [];
+      const opsErrors: string[] = [];
+      if (result && opsList.length) {
+        for (const op of opsList) {
+          try {
+            opsDone.push(await this.ops.executeOpsAction(op, row.userId));
+          } catch (err) {
+            opsErrors.push(err instanceof Error ? err.message : 'Error ejecutando acción operativa.');
+          }
+        }
       }
       let calendarDone = 0;
       let calendarError = '';
@@ -308,7 +339,9 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         const parts: string[] = [];
         if (result.saved > 0) parts.push(`${result.saved === 1 ? '1 registro guardado' : `${result.saved} registros guardados`} en Syncro Finanzas`);
         if (calendarDone > 0) parts.push(`${calendarDone === 1 ? '1 cambio aplicado' : `${calendarDone} cambios aplicados`} en Google Calendar`);
+        if (opsDone.length > 0) parts.push(opsDone.join(' · '));
         if (calendarError) parts.push(`⚠️ ${calendarError}`);
+        if (opsErrors.length) parts.push(`⚠️ ${opsErrors.join(' · ')}`);
         await send(`¡Listo! ${parts.join(' · ') || 'Sin cambios nuevos'}.${result.duplicates ? ` (Omití ${result.duplicates} duplicado(s)).` : ''}`);
       }
       return { ok: true };
@@ -358,10 +391,21 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         ? String((personalPlanRow?.data as Record<string, any>).aiModel)
         : undefined;
 
-      const output = await this.ai.respond(history, submitted, media, { ...snapshot, esNotaDeVoz: wasAudio, preferenciasDelUsuario: row.memory }, selectedModel);
+      const allowOps = row.workspace === 'company';
+      const output = await this.ai.respondAgentic({
+        history,
+        text: submitted,
+        media,
+        context: { ...snapshot, esNotaDeVoz: wasAudio, preferenciasDelUsuario: row.memory },
+        modelOverride: selectedModel,
+        allowOps,
+        wasAudio,
+        runTool: (name, args) => this.ops.runTool(name, args, { scope, userId: row.userId, allowOps }),
+      });
       void this.recordAiUsage(row.userId, output.usage, false);
 
       let drafts: FinanceDraft[] = [];
+      let opsActions: SyncroOpsAction[] = [];
       let question = output.reply;
       if (output.drafts.length) {
         try {
@@ -370,21 +414,35 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
           question = err instanceof Error ? err.message : 'Revisa los datos antes de guardar.';
         }
       }
-      const review = drafts.length ? '\n\n' + drafts.map((d, i) => `${i + 1}. ${describeDraft(d)}`).join('\n') : '';
+      if (allowOps && output.opsActions.length) {
+        try {
+          opsActions = validateOpsActions(output.opsActions);
+        } catch (err) {
+          question = err instanceof Error ? err.message : 'Revisa la acción operativa antes de confirmar.';
+        }
+      }
+      const draftLines = [
+        ...drafts.map((d) => describeDraft(d)),
+        ...opsActions.map((a) => describeOpsAction(a)),
+      ];
+      const review = draftLines.length ? '\n\n' + draftLines.map((line, i) => `${i + 1}. ${line}`).join('\n') : '';
       const updatedHistory: FinanceHistory = [
         ...history,
         { role: 'user', content: submitted },
-        { role: 'assistant', content: (question + review).slice(0, 14_000) },
-      ].slice(-16) as FinanceHistory;
+        { role: 'assistant', content: (question + review).slice(0, 16_000) },
+      ].slice(-28) as FinanceHistory;
       const learned = output.learn && !/\b\d{8,}\b|\S+@\S+|\b(contrase[nñ]a|password|clave|pin|otp)\b/i.test(output.learn)
         ? [...row.memory.filter(v => v !== output.learn), output.learn].slice(-20)
         : undefined;
 
+      const hasPendingActions = drafts.length > 0 || opsActions.length > 0;
       await this.change(row, {
         history: updatedHistory,
         activeUntil: minutes(30 * 24 * 60),
         ...(learned ? { memory: learned } : {}),
-        pending: drafts.length ? { id: eventId, rows: drafts } as Prisma.InputJsonObject : Prisma.DbNull,
+        pending: hasPendingActions
+          ? { id: eventId, ...(drafts.length ? { rows: drafts } : {}), ...(opsActions.length ? { opsActions } : {}) } as Prisma.InputJsonObject
+          : Prisma.DbNull,
       });
 
       let sentVoice = false;
@@ -404,18 +462,18 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      if (drafts.length) {
-        const textBody = (sentVoice ? '' : (question || 'Aquí tienes el resumen.')) +
+      if (hasPendingActions) {
+        const textBody = (sentVoice ? '' : (question || 'Aquí tienes la propuesta lista.')) +
           (sentVoice ? review.trimStart() : review) +
-          '\n\nToca *Guardar* o dime *dale* para registrarlo.';
+          '\n\nToca *Guardar* o dime *dale* para ejecutarlo.';
         await send(textBody.trim(), true);
       } else if (!sentVoice) {
-        await send(question || 'Aquí tienes el resumen.');
+        await send(question || 'Aquí tienes el resultado.');
       }
     } catch (error) {
-      const safeReason = error instanceof Error ? error.message.slice(0, 160) : 'unknown';
+      const safeReason = error instanceof Error ? error.message.slice(0, 180) : 'unknown';
       this.logger.warn(`No se pudo procesar un mensaje de Nubi Telegram: ${safeReason}`);
-      const detail = error instanceof Error && /^(Envía|No pude|OpenRouter)/.test(error.message)
+      const detail = error instanceof Error && /^(Envía|No pude|OpenRouter|Gemini|Configura|Error en Google)/.test(error.message)
         ? error.message
         : 'No pude procesar este mensaje. Intenta nuevamente.';
       await send(detail);

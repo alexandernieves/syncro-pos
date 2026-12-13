@@ -92,6 +92,10 @@ export class FinanceNubiTelegramTransport {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
     return escaped
+      .replace(/```(?:\w+)?\n([\s\S]*?)```/g, (_m, code: string) => `<pre>${code.trim()}</pre>`)
+      .replace(/`([^`\n]+?)`/g, '<code>$1</code>')
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
+      .replace(/^#{1,6}\s+(.+)$/gm, '<b>$1</b>')
       .replace(/\*{2,}([^*\n]+?)\*{2,}/g, '<b>$1</b>')
       .replace(/\*([^*\n]+?)\*/g, '<b>$1</b>');
   }

@@ -43,6 +43,8 @@ type Settings = {
   model: string;
   availableModels?: { id: string; label: string }[];
   aiConfigured: boolean;
+  geminiConfigured?: boolean;
+  openRouterConfigured?: boolean;
   googleCalendar?: { configured: boolean; connected: boolean; email: string | null };
   aiUsage?: AiUsage | null;
   openRouterKey?: OpenRouterKeyInfo | null;
@@ -142,7 +144,7 @@ export default function FinanceNubiSettings() {
           )}
         </div>
         <p className="text-sm text-muted-foreground">
-          Usa la API oficial de Telegram (gratis, sin restricciones de Meta, con notas de voz de Nubi y botones rápidos de Guardar/Cancelar).
+          Usa la API oficial de Telegram con acceso libre a Google Search, lectura de URLs, control de operaciones de Syncro Central (espacio Empresa Syncro), notas de voz y botones rápidos.
         </p>
         {!settings.telegram?.configured ? (
           <p className="text-xs text-muted-foreground">
@@ -201,7 +203,7 @@ export default function FinanceNubiSettings() {
       <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
         <div className="flex items-center gap-2"><MessageCircle className="size-5 text-primary" /><h2 className="font-semibold">Conecta el número de Nubi</h2></div>
         <p role="status" className="text-sm">{connected ? "WhatsApp conectado" : settings.state === "NOT_CONFIGURED" ? "Falta configurar Evolution o el secreto del webhook en el backend." : "WhatsApp sin conectar"}</p>
-        {settings.aiConfigured ? <p className="text-xs text-muted-foreground">Modelo: {settings.model}</p> : <p className="text-sm text-destructive">Falta configurar la clave de OpenRouter.</p>}
+        {settings.aiConfigured ? <p className="text-xs text-muted-foreground">Modelo: {settings.model}</p> : <p className="text-sm text-destructive">Falta configurar GEMINI_API_KEY o OPENROUTER_API_KEY en el backend.</p>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={busy || settings.state === "NOT_CONFIGURED"} onClick={() => void act(async () => {
             const result = await adminApi<{ qr: string | null; connected: boolean }>(path + "/connect", { method: "POST" });
@@ -235,9 +237,17 @@ export default function FinanceNubiSettings() {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cpu className="size-5 text-primary" />
-            <h2 className="font-semibold">Consumo de IA (Nubi Finanzas · OpenRouter)</h2>
+            <h2 className="font-semibold">Motor de IA (Google Gemini directo / OpenRouter)</h2>
           </div>
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void act(load)}>Actualizar</Button>
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <span className={`rounded-full px-2.5 py-0.5 font-medium ${settings.geminiConfigured ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+            Google Gemini API: {settings.geminiConfigured ? "Conectado (Internet + Audio/PDF)" : "Sin GEMINI_API_KEY"}
+          </span>
+          <span className={`rounded-full px-2.5 py-0.5 font-medium ${settings.openRouterConfigured ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+            OpenRouter: {settings.openRouterConfigured ? "Configurado" : "No configurado"}
+          </span>
         </div>
         {settings.aiConfigured && settings.availableModels && settings.availableModels.length > 0 && (
           <div className="max-w-md">
