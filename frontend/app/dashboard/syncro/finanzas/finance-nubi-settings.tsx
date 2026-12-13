@@ -101,7 +101,7 @@ export default function FinanceNubiSettings() {
     const values = new FormData(form);
     void act(async () => {
       await adminApi(path + "/phones", {
-        method: "POST", body: JSON.stringify({ phone: values.get("phone"), workspace: values.get("workspace") }),
+        method: "POST", body: JSON.stringify({ phone: values.get("phone"), workspace: "personal" }),
       });
       form.reset();
     });
@@ -114,7 +114,7 @@ export default function FinanceNubiSettings() {
     void act(async () => {
       await adminApi(path + "/telegram/chats", {
         method: "POST",
-        body: JSON.stringify({ chatId: values.get("chatId"), workspace: values.get("workspace") }),
+        body: JSON.stringify({ chatId: values.get("chatId"), workspace: "personal" }),
       });
       form.reset();
     });
@@ -144,7 +144,7 @@ export default function FinanceNubiSettings() {
           )}
         </div>
         <p className="text-sm text-muted-foreground">
-          Usa la API oficial de Telegram con acceso libre a Google Search, lectura de URLs, control de operaciones de Syncro Central (espacio Empresa Syncro), notas de voz y botones rápidos.
+          Usa la API oficial de Telegram con acceso unificado a Google Search, lectura de URLs, operaciones de Syncro Central, tus finanzas, Google Calendar, notas de voz y botones rápidos.
         </p>
         {!settings.telegram?.configured ? (
           <p className="text-xs text-muted-foreground">
@@ -178,7 +178,6 @@ export default function FinanceNubiSettings() {
             Tu Chat ID de Telegram
             <Input name="chatId" inputMode="numeric" placeholder="Ej. 123456789" required maxLength={20} />
           </label>
-          <FinanceSelect name="workspace" label="Espacio autorizado" defaultValue="personal" options={Object.entries(workspaceNames)} />
           <Button type="submit" disabled={busy}>Autorizar Chat ID</Button>
         </form>
         <p className="text-xs text-muted-foreground">
@@ -190,7 +189,7 @@ export default function FinanceNubiSettings() {
               <li key={chat.chatId} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3">
                 <div>
                   <p className="font-medium">Chat ID: {chat.chatId}</p>
-                  <p className="text-xs text-muted-foreground">{workspaceNames[chat.workspace]} · siempre activo</p>
+                  <p className="text-xs text-muted-foreground">Asistente unificado · siempre activo</p>
                 </div>
                 <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => void act(() => adminApi(`${path}/telegram/chats/${chat.chatId}`, { method: "DELETE" }))}>
                   Revocar
@@ -339,15 +338,14 @@ export default function FinanceNubiSettings() {
       </section>
       <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
         <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary" /><h2 className="font-semibold">Números autorizados por ti</h2></div>
-        <p className="text-sm text-muted-foreground">Cada número puede acceder al espacio que selecciones. Autoriza únicamente números que controlas y que sean distintos del número que escanea el QR.</p>
+        <p className="text-sm text-muted-foreground">Autoriza únicamente números que controlas y que sean distintos del número que escanea el QR.</p>
         <form onSubmit={add} className="flex flex-wrap items-end gap-2">
           <label className="text-sm font-medium">Número de WhatsApp<Input name="phone" type="tel" inputMode="tel" placeholder="+58 412 0000000" required maxLength={24} /></label>
-          <FinanceSelect name="workspace" label="Espacio autorizado" defaultValue="personal" options={Object.entries(workspaceNames)} />
           <Button type="submit" disabled={busy}>Autorizar</Button>
         </form>
         {settings.phones.length === 0 ? <p className="text-sm text-muted-foreground">Todavía no autorizaste números.</p> : <ul className="space-y-2">
           {settings.phones.map(row => <li key={row.phone} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3">
-            <div><p className="font-medium">+{row.phone}</p><p className="text-xs text-muted-foreground">{workspaceNames[row.workspace]}{row.activeUntil && Date.parse(row.activeUntil) > Date.now() ? " · sesión activa" : ""}</p></div>
+            <div><p className="font-medium">+{row.phone}</p><p className="text-xs text-muted-foreground">Asistente unificado{row.activeUntil && Date.parse(row.activeUntil) > Date.now() ? " · sesión activa" : ""}</p></div>
             <div className="flex flex-wrap gap-1">
               <Button size="sm" type="button" variant="outline" disabled={busy || !connected} onClick={() => void act(async () => {
                 const issued = await adminApi<{ code: string; expiresAt: string }>(`${path}/phones/${row.phone}/code`, { method: "POST" });

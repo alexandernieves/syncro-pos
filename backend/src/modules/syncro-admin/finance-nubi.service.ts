@@ -174,8 +174,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     await requireFinanceScope(this.prisma, user, 'company');
     const raw = String(input?.chatId ?? '').trim();
     if (!/^-?\d{5,20}$/.test(raw)) throw new BadRequestException('Ingresa un Chat ID numérico válido de Telegram');
-    const workspace = input?.workspace;
-    if (workspace !== 'company' && workspace !== 'personal') throw new BadRequestException('Selecciona qué espacio autorizas');
+    const workspace = input?.workspace === 'company' ? 'company' : 'personal';
     const key = `tg:${raw}`;
     try {
       await this.prisma.centralFinanceBotPhone.create({
@@ -484,8 +483,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   async authorize(user: any, input: any) {
     await requireFinanceScope(this.prisma, user, 'company');
     const phone = phoneNumber(input?.phone);
-    const workspace = input?.workspace;
-    if (workspace !== 'company' && workspace !== 'personal') throw new BadRequestException('Selecciona qué espacio autorizas');
+    const workspace = input?.workspace === 'company' ? 'company' : 'personal';
     try {
       await this.prisma.centralFinanceBotPhone.create({ data: { phone, userId: user.id, workspace } });
     } catch (error) {
