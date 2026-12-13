@@ -102,6 +102,11 @@ export type DeleteCalendarEventDraft = Common & {
   kind: 'deleteCalendarEvent';
   eventId: string;
 };
+export type GmailDraft = Common & {
+  kind: 'gmailDraft';
+  to: string;
+  body: string;
+};
 export type FinanceDraft =
   | LedgerDraft
   | IncomePlanDraft
@@ -123,7 +128,8 @@ export type FinanceDraft =
   | AdjustBalanceDraft
   | CalendarEventDraft
   | UpdateCalendarEventDraft
-  | DeleteCalendarEventDraft;
+  | DeleteCalendarEventDraft
+  | GmailDraft;
 
 const whole = (value: unknown, min = 1) =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= 2_000_000_000;
@@ -211,6 +217,12 @@ export function validateDrafts(proposed: unknown, today: string): FinanceDraft[]
       const eventId = typeof row.eventId === 'string' && row.eventId.trim() ? row.eventId.trim().slice(0, 200) : '';
       if (!eventId) throw new Error('Indica qué evento del calendario quieres cancelar.');
       return { kind, eventId, date, description };
+    }
+    if (kind === 'gmailDraft') {
+      const to = typeof row.to === 'string' && row.to.includes('@') ? row.to.trim().slice(0, 200) : '';
+      const body = typeof row.body === 'string' && row.body.trim() ? row.body.trim().slice(0, 4000) : '';
+      if (!to || !body) throw new Error('Indica el destinatario (correo) y el texto del borrador para Gmail.');
+      return { kind, date, description, to, body };
     }
     if (kind === 'deleteObligation') {
       const matchName = typeof row.matchName === 'string' && row.matchName.trim() ? row.matchName.trim().slice(0, 200) : description;
@@ -346,6 +358,9 @@ export function describeDraft(row: FinanceDraft) {
   }
   if (row.kind === 'deleteCalendarEvent') {
     return `Cancelar en Google Calendar · ${row.description} (${row.date})`;
+  }
+  if (row.kind === 'gmailDraft') {
+    return `Borrador Gmail para ${row.to} · Asunto: ${row.description}`;
   }
   if (row.kind === 'deleteObligation') {
     const amt = row.matchCents != null ? ` · $${(row.matchCents / 100).toFixed(2)}` : '';

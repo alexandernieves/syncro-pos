@@ -9,6 +9,22 @@ export type GoogleCalendarTokenData = {
   accessToken?: string;
   expiresAt?: number;
   email?: string | null;
+  scopes?: string[];
+};
+
+export type EmailSummary = {
+  id: string;
+  threadId?: string;
+  from: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  unread: boolean;
+};
+
+export type EmailDetail = EmailSummary & {
+  to: string;
+  body: string;
 };
 
 export type CalendarEventInput = {
@@ -20,7 +36,12 @@ export type CalendarEventInput = {
 };
 
 const TIMEZONE = 'America/Caracas';
-const SCOPE = 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/userinfo.email';
+const SCOPE = [
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/userinfo.email',
+].join(' ');
 
 @Injectable()
 export class FinanceGoogleCalendarService {
@@ -117,11 +138,19 @@ export class FinanceGoogleCalendarService {
       throw new BadRequestException('Google no devolvió refresh_token. Revoca el acceso previo en tu cuenta Google e intenta de nuevo.');
     }
 
+    const prevScopes = Array.isArray((data.googleCalendar as any)?.scopes)
+      ? ((data.googleCalendar as any).scopes as string[])
+      : [];
+    const grantedScopes: string[] = typeof tokenJson.scope === 'string'
+      ? tokenJson.scope.split(/\s+/).map((s: string) => s.trim()).filter(Boolean)
+      : prevScopes;
+
     const googleCalendar: GoogleCalendarTokenData = {
       refreshToken,
       accessToken: tokenJson.access_token,
       expiresAt: Date.now() + Math.max(60, Number(tokenJson.expires_in ?? 3500) - 120) * 1000,
       email,
+      scopes: grantedScopes,
     };
 
     const updated = { ...data, googleCalendar };
@@ -130,16 +159,20 @@ export class FinanceGoogleCalendarService {
       create: { scope, data: updated as Prisma.InputJsonObject },
       update: { data: updated as Prisma.InputJsonObject },
     });
-    return { email };
+    return { email, gmailConnected: grantedScopes.some(s => s.includes('gmail')) };
   }
 
   async getStatus(userId: string) {
     const scope = `personal:${userId}`;
     const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
     const gcal = (existing?.data as Record<string, any> | null)?.googleCalendar as GoogleCalendarTokenData | undefined;
+    const scopes = Array.isArray(gcal?.scopes) ? gcal.scopes : [];
+    const connected = Boolean(gcal?.refreshToken);
+    const gmailConnected = connected && scopes.some(s => s.includes('gmail'));
     return {
       configured: this.isConfigured(),
-      connected: Boolean(gcal?.refreshToken),
+      connected,
+      gmailConnected,
       email: gcal?.email ?? null,
     };
   }
@@ -331,6 +364,173 @@ export class FinanceGoogleCalendarService {
       summary: String(item.summary || 'Evento sin título'),
       start: String(item.start?.dateTime || item.start?.date || ''),
     }));
+  }
+
+  private decodeBase64Url(data?: string): string {
+    if (!data) return '';
+    try {
+      const normalized = data.replace(/-/g, '+').replace(/_/g, '/');
+      return Buffer.from(normalized, 'base64').toString('utf8');
+    } catch {
+      return '';
+    }
+  }
+
+  private extractEmailBody(payload: any): string {
+    if (!payload) return '';
+    if (payload.mimeType === 'text/plain' && payload.body?.data) {
+      return this.decodeBase64Url(payload.body.data).trim();
+    }
+    const parts = Array.isArray(payload.parts) ? payload.parts : [];
+    for (const part of parts) {
+      const plain = this.extractEmailBody(part);
+      if (plain && part.mimeType !== 'text/html') return plain;
+    }
+    if (payload.mimeType === 'text/html' && payload.body?.data) {
+      return this.decodeBase64Url(payload.body.data)
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+    for (const part of parts) {
+      if (part.mimeType === 'text/html' && part.body?.data) {
+        return this.extractEmailBody(part);
+      }
+    }
+    return payload.body?.data ? this.decodeBase64Url(payload.body.data).trim() : '';
+  }
+
+  private async requireGmailToken(userId: string): Promise<string> {
+    const status = await this.getStatus(userId);
+    if (!status.connected) {
+      throw new Error('Tu cuenta Google aún no está conectada. Conéctala en Syncro → Nubi AI.');
+    }
+    if (!status.gmailConnected) {
+      throw new Error('Falta autorizar el permiso de Gmail. Ve a Syncro / PWA → Nubi AI y pulsa "Reconectar Google (Calendar + Gmail)".');
+    }
+    const token = await this.getAccessToken(userId);
+    if (!token) {
+      throw new Error('La sesión de Google venció. Reconecta tu cuenta en Syncro → Nubi AI.');
+    }
+    return token;
+  }
+
+  private parseGmailError(status: number, bodyText: string): string {
+    if (status === 403 && /disabled|has not been used/i.test(bodyText)) {
+      return 'Falta activar "Gmail API" en tu proyecto de Google Cloud Console (APIs y servicios → Biblioteca → Gmail API).';
+    }
+    if (status === 401 || status === 403) {
+      return 'Permiso de Gmail insuficiente o vencido. Reconecta Google en Syncro → Nubi AI.';
+    }
+    return `Gmail respondió ${status}: ${bodyText.slice(0, 180)}`;
+  }
+
+  async searchEmails(userId: string, query = '', maxResults = 8): Promise<EmailSummary[]> {
+    const token = await this.requireGmailToken(userId);
+    const limit = Math.max(1, Math.min(20, Math.round(maxResults || 8)));
+    const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
+    listUrl.searchParams.set('maxResults', String(limit));
+    if (query.trim()) listUrl.searchParams.set('q', query.trim());
+
+    const listRes = await fetch(listUrl.toString(), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!listRes.ok) {
+      throw new Error(this.parseGmailError(listRes.status, await listRes.text().catch(() => '')));
+    }
+    const listJson = await listRes.json().catch(() => null);
+    const ids: { id: string; threadId?: string }[] = Array.isArray(listJson?.messages) ? listJson.messages : [];
+    if (!ids.length) return [];
+
+    const details: Array<EmailSummary | null> = await Promise.all(
+      ids.slice(0, limit).map(async (item): Promise<EmailSummary | null> => {
+        const msgUrl = new URL(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(item.id)}`);
+        msgUrl.searchParams.set('format', 'metadata');
+        for (const header of ['From', 'Subject', 'Date']) msgUrl.searchParams.append('metadataHeaders', header);
+        const res = await fetch(msgUrl.toString(), {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null);
+        if (!res?.ok) return null;
+        const json = await res.json().catch(() => null);
+        const headers: { name?: string; value?: string }[] = Array.isArray(json?.payload?.headers) ? json.payload.headers : [];
+        const h = (name: string) => headers.find(x => x.name?.toLowerCase() === name.toLowerCase())?.value ?? '';
+        const labels: string[] = Array.isArray(json?.labelIds) ? json.labelIds : [];
+        return {
+          id: String(json?.id || item.id),
+          threadId: json?.threadId ? String(json.threadId) : item.threadId,
+          from: h('From'),
+          subject: h('Subject') || '(Sin asunto)',
+          date: h('Date'),
+          snippet: String(json?.snippet || ''),
+          unread: labels.includes('UNREAD'),
+        };
+      }),
+    );
+
+    return details.filter((d): d is EmailSummary => d !== null);
+  }
+
+  async readEmail(userId: string, messageId: string): Promise<EmailDetail> {
+    const token = await this.requireGmailToken(userId);
+    const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=full`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) {
+      throw new Error(this.parseGmailError(res.status, await res.text().catch(() => '')));
+    }
+    const json = await res.json();
+    const headers: { name?: string; value?: string }[] = Array.isArray(json?.payload?.headers) ? json.payload.headers : [];
+    const h = (name: string) => headers.find(x => x.name?.toLowerCase() === name.toLowerCase())?.value ?? '';
+    const labels: string[] = Array.isArray(json?.labelIds) ? json.labelIds : [];
+    const body = (this.extractEmailBody(json?.payload) || String(json?.snippet || '')).slice(0, 6000);
+    return {
+      id: String(json?.id || messageId),
+      threadId: json?.threadId ? String(json.threadId) : undefined,
+      from: h('From'),
+      to: h('To'),
+      subject: h('Subject') || '(Sin asunto)',
+      date: h('Date'),
+      snippet: String(json?.snippet || ''),
+      unread: labels.includes('UNREAD'),
+      body,
+    };
+  }
+
+  async createEmailDraft(userId: string, input: { to: string; subject: string; body: string }): Promise<{ id: string }> {
+    const token = await this.requireGmailToken(userId);
+    const to = String(input.to || '').replace(/[\r\n]+/g, ' ').trim();
+    const subject = String(input.subject || '').replace(/[\r\n]+/g, ' ').trim();
+    const body = String(input.body || '').trim();
+    if (!to || !subject || !body) {
+      throw new Error('Indica destinatario (to), asunto (subject) y cuerpo (body) del correo.');
+    }
+    const encodedSubject = `=?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`;
+    const mime = [
+      `To: ${to}`,
+      `Subject: ${encodedSubject}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      body,
+    ].join('\r\n');
+    const raw = Buffer.from(mime, 'utf8').toString('base64url');
+    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { raw } }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) {
+      throw new Error(this.parseGmailError(res.status, await res.text().catch(() => '')));
+    }
+    const json = await res.json().catch(() => null);
+    return { id: String(json?.id || 'draft') };
   }
 }
 

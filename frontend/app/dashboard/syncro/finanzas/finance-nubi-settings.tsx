@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Bot, Brain, CalendarDays, CheckCircle2, Clock, Copy, Cpu, ExternalLink, Link2, LogOut, MessageCircle, Pencil, Plus, QrCode, Send, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, BellRing, BookOpen, Bot, Brain, CalendarDays, Check, CheckCircle2, Clock, Copy, Cpu, ExternalLink, Link2, LogOut, Mail, MessageCircle, Pencil, Plus, QrCode, RefreshCw, Send, ShieldCheck, Trash2, Upload, Volume2, VolumeX, XCircle } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { NubiFace } from "@/components/portal/nubi-face";
 import { adminApi } from "@/lib/syncro-admin";
@@ -87,6 +87,22 @@ type NubiConnection = {
   detail: string;
   permissions: string[];
 };
+type NubiKnowledgeDoc = {
+  id: string;
+  title: string;
+  content: string;
+  updatedAt: string;
+};
+type NubiReminder = {
+  id: string;
+  title: string;
+  dueAt: string;
+  dueLabel: string;
+  repeat: "none" | "daily" | "weekly";
+  escalateVoice: boolean;
+  escalateMinutes: number;
+  status: "pending" | "notified" | "escalated" | "done";
+};
 type TelegramChat = { chatId: string; workspace: "personal" | "company"; activeUntil: string | null };
 type Settings = {
   connected: boolean;
@@ -99,7 +115,7 @@ type Settings = {
   aiConfigured: boolean;
   geminiConfigured?: boolean;
   openRouterConfigured?: boolean;
-  googleCalendar?: { configured: boolean; connected: boolean; email: string | null };
+  googleCalendar?: { configured: boolean; connected: boolean; gmailConnected?: boolean; email: string | null };
   aiUsage?: AiUsage | null;
   openRouterKey?: OpenRouterKeyInfo | null;
   geminiStatus?: GeminiStatus | null;
@@ -107,6 +123,8 @@ type Settings = {
   geminiPlan?: GeminiPlan | null;
   botPersona?: BotPersona | null;
   memories?: string[];
+  knowledgeBase?: NubiKnowledgeDoc[];
+  reminders?: NubiReminder[];
   connections?: NubiConnection[];
 };
 const usdMicro = (value: number) => `$${(value || 0).toFixed(4)}`;
@@ -153,6 +171,15 @@ export default function FinanceNubiSettings() {
   const [personaTone, setPersonaTone] = useState("Directo, estratégico y resolutivo");
   const [personaInstructions, setPersonaInstructions] = useState("");
   const [newMemory, setNewMemory] = useState("");
+  const [remTitle, setRemTitle] = useState("");
+  const [remDate, setRemDate] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
+  const [remTime, setRemTime] = useState("15:00");
+  const [remRepeat, setRemRepeat] = useState<"none" | "daily" | "weekly">("none");
+  const [remEscalate, setRemEscalate] = useState(true);
+  const [remMinutes, setRemMinutes] = useState("10");
+  const [docTitle, setDocTitle] = useState("");
+  const [docContent, setDocContent] = useState("");
+  const [expandedDoc, setExpandedDoc] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const result = await adminApi<Settings>(path);
@@ -280,6 +307,84 @@ export default function FinanceNubiSettings() {
         body: JSON.stringify({ notes: current.filter(item => item !== note) }),
       });
     });
+  }
+
+  function createReminder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!remTitle.trim()) return;
+    void act(async () => {
+      await adminApi(path + "/reminders", {
+        method: "POST",
+        body: JSON.stringify({
+          title: remTitle.trim(),
+          date: remDate,
+          time: remTime,
+          repeat: remRepeat,
+          escalateVoice: remEscalate,
+          escalateMinutes: Number(remMinutes) || 10,
+        }),
+      });
+      setRemTitle("");
+    });
+  }
+
+  function updateReminder(id: string, action: "done" | "snooze" | "toggleVoice") {
+    void act(() => adminApi(`${path}/reminders/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ action }),
+    }));
+  }
+
+  function deleteReminder(id: string) {
+    void act(() => adminApi(`${path}/reminders/${encodeURIComponent(id)}`, { method: "DELETE" }));
+  }
+
+  function saveKnowledgeDoc(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!docTitle.trim() || !docContent.trim()) return;
+    void act(async () => {
+      await adminApi(path + "/knowledge", {
+        method: "POST",
+        body: JSON.stringify({ title: docTitle.trim(), content: docContent.trim() }),
+      });
+      setDocTitle("");
+      setDocContent("");
+    });
+  }
+
+  function handleKnowledgeFile(file: File | undefined) {
+    if (!file) return;
+    const baseTitle = file.name.replace(/\.[^.]+$/, "").slice(0, 100) || "Documento";
+    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+      if (file.size > 4 * 1024 * 1024) {
+        setError("El PDF no puede superar 4 MB.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const base64 = result.includes(",") ? result.split(",")[1] : "";
+        if (!base64) return;
+        void act(async () => {
+          await adminApi(path + "/knowledge", {
+            method: "POST",
+            body: JSON.stringify({ title: docTitle.trim() || baseTitle, fileBase64: base64, mimeType: "application/pdf" }),
+          });
+          setDocTitle("");
+          setDocContent("");
+        });
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+    void file.text().then(text => {
+      if (!docTitle.trim()) setDocTitle(baseTitle);
+      setDocContent(text.slice(0, 8000));
+    }).catch(() => setError("No pude leer ese archivo. Usa .txt, .md, .csv o .pdf."));
+  }
+
+  function deleteKnowledgeDoc(id: string) {
+    void act(() => adminApi(`${path}/knowledge/${encodeURIComponent(id)}`, { method: "DELETE" }));
   }
 
   const connected = !!settings?.connected;
@@ -769,19 +874,241 @@ export default function FinanceNubiSettings() {
         })()}
       </section>
       <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
-        <div className="flex items-center gap-2"><CalendarDays className="size-5 text-primary" /><h2 className="font-semibold">Google Calendar (Agenda personal)</h2></div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BellRing className="size-5 text-primary" />
+            <div>
+              <h2 className="font-semibold">Recordatorios inteligentes (con insistencia por voz)</h2>
+              <p className="text-xs text-muted-foreground">
+                Nubi te avisa en Telegram con botones y, si no confirmas a tiempo, insiste gratis con una nota de voz de Fish Audio.
+              </p>
+            </div>
+          </div>
+        </div>
+        <form onSubmit={createReminder} className="grid gap-2.5 rounded-xl border bg-muted/20 p-3 sm:grid-cols-12 sm:items-end">
+          <div className="sm:col-span-5">
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Qué recordar</label>
+            <Input value={remTitle} onChange={e => setRemTitle(e.target.value)} placeholder="Ej: Cobrar suscripción a Ph Químicos" maxLength={180} required />
+          </div>
+          <div className="sm:col-span-3">
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Fecha</label>
+            <Input type="date" value={remDate} onChange={e => setRemDate(e.target.value)} required />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Hora (VET)</label>
+            <Input type="time" value={remTime} onChange={e => setRemTime(e.target.value)} required />
+          </div>
+          <div className="sm:col-span-2">
+            <FinanceSelect
+              label="Repetición"
+              value={remRepeat}
+              options={[
+                ["none", "Una vez"],
+                ["daily", "Diario"],
+                ["weekly", "Semanal"],
+              ]}
+              onChange={v => setRemRepeat(v as "none" | "daily" | "weekly")}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-12">
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={remEscalate}
+                onChange={e => setRemEscalate(e.target.checked)}
+                className="size-4 accent-primary"
+              />
+              Insistir con nota de voz si no respondo en
+              <Input
+                type="number"
+                min={1}
+                max={60}
+                value={remMinutes}
+                onChange={e => setRemMinutes(e.target.value)}
+                disabled={!remEscalate}
+                className="h-7 w-16 px-2 text-center text-xs"
+              />
+              min
+            </label>
+            <Button type="submit" size="sm" disabled={busy}>
+              <Plus className="size-3.5" /> Programar recordatorio
+            </Button>
+          </div>
+        </form>
+        {(settings.reminders?.length ?? 0) === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            Todavía no tienes recordatorios programados. También puedes decirle directo a Nubi en Telegram: «recuérdame a las 3 PM...».
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {settings.reminders!.map(rem => {
+              const badge = rem.status === "done"
+                ? { text: "Listo", cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" }
+                : rem.status === "escalated"
+                  ? { text: "Insistido por voz", cls: "bg-amber-500/15 text-amber-700 dark:text-amber-300" }
+                  : rem.status === "notified"
+                    ? { text: "Esperando respuesta", cls: "bg-primary/15 text-primary" }
+                    : { text: "Programado", cls: "bg-muted text-muted-foreground" };
+              return (
+                <li key={rem.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/20 p-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className={`text-sm font-medium ${rem.status === "done" ? "line-through text-muted-foreground" : ""}`}>{rem.title}</p>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>{badge.text}</span>
+                      {rem.repeat !== "none" && (
+                        <span className="rounded-full border px-2 py-0.5 text-[10px] text-muted-foreground">
+                          {rem.repeat === "daily" ? "Diario" : "Semanal"}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {rem.dueLabel} · {rem.escalateVoice ? `Insistencia por voz tras ${rem.escalateMinutes} min` : "Solo aviso texto"}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {rem.status !== "done" && (
+                      <>
+                        <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => updateReminder(rem.id, "done")} title="Marcar listo">
+                          <Check className="size-3.5" /> Listo
+                        </Button>
+                        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => updateReminder(rem.id, "snooze")} title="Posponer 15 minutos">
+                          +15m
+                        </Button>
+                        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => updateReminder(rem.id, "toggleVoice")} title="Activar/desactivar insistencia por voz">
+                          {rem.escalateVoice ? <Volume2 className="size-3.5 text-primary" /> : <VolumeX className="size-3.5 text-muted-foreground" />}
+                        </Button>
+                      </>
+                    )}
+                    <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => deleteReminder(rem.id)} aria-label="Eliminar recordatorio">
+                      <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BookOpen className="size-5 text-primary" />
+            <div>
+              <h2 className="font-semibold">Base de Conocimiento de Syncro ({settings.knowledgeBase?.length ?? 0}/12)</h2>
+              <p className="text-xs text-muted-foreground">
+                Sube PDFs, archivos de texto o pega precios, planes, guiones de cobranza y reglas de tu empresa (como archivos de un Custom GPT).
+              </p>
+            </div>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted">
+            <Upload className="size-3.5 text-primary" /> Subir PDF / TXT / MD
+            <input
+              type="file"
+              accept=".pdf,.txt,.md,.csv,.json,application/pdf,text/plain,text/markdown,text/csv"
+              className="hidden"
+              disabled={busy}
+              onChange={e => {
+                handleKnowledgeFile(e.currentTarget.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+          </label>
+        </div>
+        <form onSubmit={saveKnowledgeDoc} className="space-y-2 rounded-xl border bg-muted/20 p-3">
+          <Input value={docTitle} onChange={e => setDocTitle(e.target.value)} placeholder="Título (ej: Planes y precios Syncro POS 2026)" maxLength={100} required />
+          <textarea
+            value={docContent}
+            onChange={e => setDocContent(e.target.value)}
+            maxLength={8000}
+            rows={3}
+            placeholder="Pega aquí la información oficial, políticas, links o instrucciones que Nubi debe consultar siempre..."
+            className="w-full rounded-xl border bg-background px-3 py-2 text-xs shadow-xs outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            required
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">{docContent.length}/8000 caracteres</span>
+            <Button type="submit" size="sm" disabled={busy || !docTitle.trim() || !docContent.trim()}>
+              <Plus className="size-3.5" /> Guardar documento
+            </Button>
+          </div>
+        </form>
+        {(settings.knowledgeBase?.length ?? 0) > 0 && (
+          <ul className="space-y-2">
+            {settings.knowledgeBase!.map(doc => {
+              const isOpen = expandedDoc === doc.id;
+              return (
+                <li key={doc.id} className="rounded-xl border bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedDoc(isOpen ? null : doc.id)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="truncate text-sm font-semibold">{doc.title}</p>
+                      <p className="text-[11px] text-muted-foreground">{intFmt(doc.content.length)} caracteres · Clic para {isOpen ? "ocultar" : "ver"}</p>
+                    </button>
+                    <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => deleteKnowledgeDoc(doc.id)} aria-label="Eliminar documento">
+                      <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                    </Button>
+                  </div>
+                  {isOpen && (
+                    <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border bg-background p-2.5 font-sans text-xs text-muted-foreground">
+                      {doc.content}
+                    </pre>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
+        <div className="flex items-center gap-2"><CalendarDays className="size-5 text-primary" /><h2 className="font-semibold">Google Workspace (Calendar + Gmail)</h2></div>
         <p className="text-sm text-muted-foreground">
-          Conecta tu calendario personal de Google para que Nubi pueda agendar tus reuniones de trabajo, citas o recordatorios de pago directo desde WhatsApp (solo para tu usuario).
+          Conecta tu cuenta de Google para que Nubi agende reuniones en Google Calendar, busque correos/facturas en tu Gmail y prepare borradores por Telegram o WhatsApp.
         </p>
         {settings.googleCalendar?.connected ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 p-3">
-            <div>
-              <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">Google Calendar conectado</p>
-              {settings.googleCalendar.email && <p className="text-xs text-muted-foreground">{settings.googleCalendar.email}</p>}
+          <div className="space-y-2.5 rounded-xl border bg-muted/30 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                  Google conectado{settings.googleCalendar.email ? ` · ${settings.googleCalendar.email}` : ""}
+                </p>
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-400">
+                    <CalendarDays className="size-3" /> Calendar activo
+                  </span>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ${settings.googleCalendar.gmailConnected ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
+                    <Mail className="size-3" /> {settings.googleCalendar.gmailConnected ? "Gmail activo" : "Gmail pendiente de permiso"}
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {!settings.googleCalendar.gmailConnected && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy || !settings.googleCalendar?.configured}
+                    onClick={() => void act(async () => {
+                      const res = await adminApi<{ url: string }>(path + "/google/auth-url");
+                      window.location.href = res.url;
+                    })}
+                  >
+                    <RefreshCw className="size-3.5" /> Reconectar Google (Calendar + Gmail)
+                  </Button>
+                )}
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void act(() => adminApi(path + "/google", { method: "DELETE" }))}>
+                  Desconectar
+                </Button>
+              </div>
             </div>
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void act(() => adminApi(path + "/google", { method: "DELETE" }))}>
-              Desconectar
-            </Button>
+            {!settings.googleCalendar.gmailConnected && (
+              <p className="text-[11px] text-muted-foreground">
+                Tip: asegúrate de tener habilitada la <strong>Gmail API</strong> en tu proyecto de Google Cloud Console antes de reconectar.
+              </p>
+            )}
           </div>
         ) : (
           <div className="space-y-2">
@@ -799,7 +1126,7 @@ export default function FinanceNubiSettings() {
                 window.location.href = res.url;
               })}
             >
-              <CalendarDays className="size-4" /> Conectar Google Calendar
+              <CalendarDays className="size-4" /> Conectar Google (Calendar + Gmail)
             </Button>
           </div>
         )}

@@ -6,12 +6,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BcvService } from '../settings/bcv.service';
 import { fiscalRecordData, fiscalSupport } from './central-fiscal-data';
 import { requireFinanceScope } from './finance-access';
-import { defaultBotPersona, defaultFinanceModel, financeModelOptions, FinanceNubiAi, type AiCallUsage, type BotPersona, type FinanceHistory } from './finance-nubi-ai';
-import { describeDraft, storeDrafts, validateDrafts, type CalendarEventDraft, type DeleteCalendarEventDraft, type FinanceDraft, type LedgerDraft, type UpdateCalendarEventDraft } from './finance-nubi-drafts';
+import { defaultBotPersona, defaultFinanceModel, financeModelOptions, FinanceNubiAi, type AiCallUsage, type BotPersona, type FinanceHistory, type KnowledgeDocSummary } from './finance-nubi-ai';
+import { describeDraft, storeDrafts, validateDrafts, type CalendarEventDraft, type DeleteCalendarEventDraft, type FinanceDraft, type GmailDraft, type LedgerDraft, type UpdateCalendarEventDraft } from './finance-nubi-drafts';
 import { financeNubiSecret, FinanceNubiTransport } from './finance-nubi-transport';
-import { FinanceNubiTelegramTransport } from './finance-nubi-telegram';
+import { FinanceNubiTelegramTransport, type TelegramInlineButton } from './finance-nubi-telegram';
 import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
-import { describeOpsAction, FinanceNubiOpsService, validateOpsActions, type SyncroOpsAction } from './finance-nubi-ops';
+import { caracasIsoFromParts, describeOpsAction, FinanceNubiOpsService, shiftReminderDateTime, validateOpsActions, type NubiReminder, type SyncroOpsAction } from './finance-nubi-ops';
 
 const minutes = (value: number) => new Date(Date.now() + value * 60_000);
 const noDraft = { pending: Prisma.DbNull, fiscalDocument: null };
@@ -36,6 +36,33 @@ export type NubiConnection = {
   permissions: string[];
 };
 
+export type NubiKnowledgeDoc = KnowledgeDocSummary & { updatedAt: string };
+
+function resolveKnowledgeBase(rawPlan: Record<string, any> | null | undefined): NubiKnowledgeDoc[] {
+  const list = Array.isArray(rawPlan?.knowledgeBase) ? rawPlan.knowledgeBase : [];
+  return list
+    .filter((d: any) => d && typeof d.id === 'string' && typeof d.title === 'string' && typeof d.content === 'string')
+    .map((d: any) => ({
+      id: d.id,
+      title: d.title.trim(),
+      content: d.content.trim(),
+      updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date().toISOString(),
+    }));
+}
+
+function resolveReminders(rawPlan: Record<string, any> | null | undefined): NubiReminder[] {
+  const list = Array.isArray(rawPlan?.nubiReminders) ? rawPlan.nubiReminders : [];
+  return list.filter((r: any) => r && typeof r.id === 'string' && typeof r.title === 'string' && typeof r.dueAt === 'string');
+}
+
+function reminderButtons(id: string): TelegramInlineButton[][] {
+  return [[
+    { text: '✅ Listo', callback_data: `rem_done:${id}` },
+    { text: '⏰ +15 min', callback_data: `rem_snooze15:${id}` },
+    { text: '📅 Mañana', callback_data: `rem_tomorrow:${id}` },
+  ]];
+}
+
 function resolveBotPersona(rawPlan: Record<string, any> | null | undefined): BotPersona {
   const raw = (rawPlan?.botPersona ?? {}) as Record<string, any>;
   return {
@@ -55,8 +82,10 @@ function buildConnections(input: {
   whatsappConnected: boolean;
   whatsappState: string;
   whatsappPhonesCount: number;
-  googleCalendar: { configured: boolean; connected: boolean; email: string | null };
+  googleCalendar: { configured: boolean; connected: boolean; gmailConnected?: boolean; email: string | null };
   fishAudioConfigured: boolean;
+  remindersCount?: number;
+  knowledgeCount?: number;
 }): NubiConnection[] {
   const hasProactiveChannel =
     (input.telegram.connected && input.telegramChatsCount > 0) ||
@@ -154,11 +183,25 @@ function buildConnections(input: {
       id: 'gmail',
       name: 'Gmail (Correo Google)',
       category: 'Google Workspace',
-      status: 'not_integrated',
-      statusLabel: 'No conectado · Falta OAuth Gmail',
+      status: input.googleCalendar.gmailConnected
+        ? 'connected'
+        : input.googleCalendar.connected
+          ? 'partial'
+          : 'disconnected',
+      statusLabel: input.googleCalendar.gmailConnected
+        ? 'Conectado'
+        : input.googleCalendar.connected
+          ? 'Falta reconectar permiso'
+          : 'Sin conectar',
       account: input.googleCalendar.email ?? null,
-      detail: 'Actualmente Google OAuth solo tiene acceso a tu Calendario. Para que Nubi lea o redacte correos falta habilitar Gmail API y su permiso OAuth.',
-      permissions: ['Leer bandeja y buscar facturas (pendiente)', 'Crear borradores / enviar correos (pendiente)'],
+      detail: input.googleCalendar.gmailConnected
+        ? 'Acceso de lectura, búsqueda y borradores en tu bandeja de Gmail.'
+        : input.googleCalendar.connected
+          ? 'Ya tienes Calendar conectado; pulsa "Reconectar Google (Calendar + Gmail)" abajo para autorizar también Gmail.'
+          : 'Conecta tu cuenta Google para que Nubi busque correos, facturas y prepare borradores.',
+      permissions: input.googleCalendar.gmailConnected
+        ? ['Buscar y leer correos en vivo', 'Crear borradores con confirmación']
+        : ['Lectura de bandeja (gmail.readonly)', 'Borradores (gmail.compose)'],
     },
     {
       id: 'fish_audio',
@@ -167,18 +210,18 @@ function buildConnections(input: {
       status: input.fishAudioConfigured ? 'connected' : 'disconnected',
       statusLabel: input.fishAudioConfigured ? 'Activo' : 'Sin FISH_AUDIO_API_KEY',
       detail: input.fishAudioConfigured
-        ? 'Responde con notas de voz naturales cuando le hablas por audio.'
-        : 'Configura FISH_AUDIO_API_KEY para habilitar respuestas habladas.',
-      permissions: ['Síntesis de voz en español'],
+        ? 'Responde con notas de voz e insiste por audio en Telegram si no confirmas un recordatorio.'
+        : 'Configura FISH_AUDIO_API_KEY para habilitar respuestas e insistencias habladas.',
+      permissions: ['Notas de voz en español', 'Insistencia hablada en recordatorios'],
     },
     {
       id: 'daily_alerts',
-      name: 'Alertas y Resúmenes (Cron)',
+      name: 'Radar diario + Recordatorios',
       category: 'Automatización',
       status: hasProactiveChannel ? 'connected' : 'disconnected',
       statusLabel: hasProactiveChannel ? 'Activo · Automático' : 'En espera de canal',
-      detail: 'Radar diario 8:00 AM (deudas, pagos, fiscal y agenda Google) y resumen dominical 7:00 PM.',
-      permissions: ['Notificación diaria 8:00 AM VET', 'Resumen semanal domingos 7:00 PM VET'],
+      detail: `Radar diario 8:00 AM (Syncro Central, finanzas y agenda), resumen semanal y ${input.remindersCount ?? 0} recordatorio(s) activo(s).`,
+      permissions: ['Parte diario 8:00 AM VET', 'Recordatorios con botones e insistencia', `${input.knowledgeCount ?? 0} doc(s) en Base de Conocimiento`],
     },
   ];
 }
@@ -227,7 +270,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         select: { phone: true, workspace: true, activeUntil: true, memory: true },
         orderBy: { createdAt: 'asc' },
       }),
-      this.gcal.getStatus(user.id).catch(() => ({ configured: false, connected: false, email: null })),
+      this.gcal.getStatus(user.id).catch(() => ({ configured: false, connected: false, gmailConnected: false, email: null })),
       this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope }, select: { data: true } }),
       this.telegram.status().catch(() => ({ configured: false, connected: false, botUsername: null, webhookUrl: null })),
     ]);
@@ -240,6 +283,9 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     const memories = Array.from(new Set(allPhones.flatMap(p => (Array.isArray(p.memory) ? p.memory : [])))).slice(-20);
     const rawPlan = personalPlan?.data as Record<string, any> | null;
     const botPersona = resolveBotPersona(rawPlan);
+    const knowledgeBase = resolveKnowledgeBase(rawPlan);
+    const reminders = resolveReminders(rawPlan).sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+    const activeRemindersCount = reminders.filter(r => r.status !== 'done').length;
     const aiUsage = rawPlan?.aiUsage ?? null;
     const geminiUsageRaw = rawPlan?.geminiUsage ?? null;
     const day = todayKey();
@@ -276,6 +322,8 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       whatsappPhonesCount: phones.length,
       googleCalendar,
       fishAudioConfigured: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
+      remindersCount: activeRemindersCount,
+      knowledgeCount: knowledgeBase.length,
     });
     return {
       ...status,
@@ -290,6 +338,8 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       geminiPlan,
       botPersona,
       memories,
+      knowledgeBase,
+      reminders,
       connections,
       model: activeModel,
       availableModels: financeModelOptions,
@@ -297,6 +347,134 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       geminiConfigured: this.ai.isGeminiConfigured(),
       openRouterConfigured: this.ai.isOpenRouterConfigured(),
     };
+  }
+
+  async upsertKnowledgeDoc(
+    user: any,
+    body: { id?: string; title?: string; content?: string; fileBase64?: string; mimeType?: string },
+  ) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    const title = String(body?.title ?? '').trim().slice(0, 100);
+    if (!title) throw new BadRequestException('Escribe un título para el documento.');
+    let content = typeof body?.content === 'string' ? body.content.trim() : '';
+    if (!content && body?.fileBase64 && body?.mimeType) {
+      if (body.fileBase64.length > 6_000_000) throw new BadRequestException('El archivo es demasiado pesado (máximo ~4 MB).');
+      content = await this.ai.extractDocumentText(body.fileBase64, body.mimeType);
+    }
+    content = content.slice(0, 8_000);
+    if (!content) throw new BadRequestException('El documento no tiene contenido.');
+
+    const scope = `personal:${user.id}`;
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+    const data = (existing?.data ?? { income: 0, grocery: 0, dining: 0, reserve: 0, payday1: 15, payday2: 31, obligations: [], debts: [] }) as Record<string, any>;
+    const list = resolveKnowledgeBase(data);
+    const id = typeof body?.id === 'string' && body.id.trim() ? body.id.trim().slice(0, 40) : randomUUID().slice(0, 8);
+    const nextDoc: NubiKnowledgeDoc = { id, title, content, updatedAt: new Date().toISOString() };
+    const idx = list.findIndex(d => d.id === id);
+    if (idx >= 0) list[idx] = nextDoc;
+    else list.unshift(nextDoc);
+    const trimmed = list.slice(0, 12);
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope },
+      create: { scope, data: { ...data, knowledgeBase: trimmed } as Prisma.InputJsonObject },
+      update: { data: { ...data, knowledgeBase: trimmed } as Prisma.InputJsonObject },
+    });
+    return { knowledgeBase: trimmed };
+  }
+
+  async deleteKnowledgeDoc(user: any, id: string) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    const scope = `personal:${user.id}`;
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+    const data = (existing?.data ?? {}) as Record<string, any>;
+    const next = resolveKnowledgeBase(data).filter(d => d.id !== id);
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope },
+      create: { scope, data: { ...data, knowledgeBase: next } as Prisma.InputJsonObject },
+      update: { data: { ...data, knowledgeBase: next } as Prisma.InputJsonObject },
+    });
+    return { knowledgeBase: next };
+  }
+
+  async createReminderApi(
+    user: any,
+    body: { title?: string; date?: string; time?: string; repeat?: string; escalateVoice?: boolean; escalateMinutes?: number },
+  ) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    const title = String(body?.title ?? '').trim().slice(0, 180);
+    if (!title) throw new BadRequestException('Escribe qué quieres que te recuerde Nubi.');
+    const { dueAt, dueLabel } = caracasIsoFromParts(body?.date, body?.time);
+    const repeat: NubiReminder['repeat'] = body?.repeat === 'daily' || body?.repeat === 'weekly' ? body.repeat : 'none';
+    const escalateVoice = body?.escalateVoice !== false;
+    const escalateMinutes = Math.max(1, Math.min(60, Math.round(Number(body?.escalateMinutes) || 10)));
+    const reminder: NubiReminder = {
+      id: randomUUID().slice(0, 8),
+      title,
+      dueAt,
+      dueLabel,
+      repeat,
+      escalateVoice,
+      escalateMinutes,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    const scope = `personal:${user.id}`;
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+    const data = (existing?.data ?? { income: 0, grocery: 0, dining: 0, reserve: 0, payday1: 15, payday2: 31, obligations: [], debts: [] }) as Record<string, any>;
+    const list = [...resolveReminders(data), reminder].slice(-50);
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope },
+      create: { scope, data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
+      update: { data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
+    });
+    return { reminder };
+  }
+
+  async updateReminderApi(
+    user: any,
+    id: string,
+    body: { action?: 'done' | 'snooze' | 'toggleVoice'; snoozeMinutes?: number },
+  ) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    const scope = `personal:${user.id}`;
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+    const data = (existing?.data ?? {}) as Record<string, any>;
+    const list = resolveReminders(data);
+    const idx = list.findIndex(r => r.id === id);
+    if (idx < 0) throw new NotFoundException('Recordatorio no encontrado');
+    const cur = list[idx];
+    if (body?.action === 'toggleVoice') {
+      list[idx] = { ...cur, escalateVoice: !cur.escalateVoice };
+    } else if (body?.action === 'snooze') {
+      const mins = Math.max(5, Math.min(240, Math.round(Number(body?.snoozeMinutes) || 15)));
+      const shifted = shiftReminderDateTime(new Date(Date.now() + mins * 60_000).toISOString(), 0);
+      list[idx] = { ...cur, dueAt: shifted.dueAt, dueLabel: shifted.dueLabel, status: 'pending', notifiedAt: null, escalatedAt: null };
+    } else if (cur.repeat === 'daily' || cur.repeat === 'weekly') {
+      const next = shiftReminderDateTime(cur.dueAt, cur.repeat === 'daily' ? 1 : 7);
+      list[idx] = { ...cur, dueAt: next.dueAt, dueLabel: next.dueLabel, status: 'pending', notifiedAt: null, escalatedAt: null };
+    } else {
+      list[idx] = { ...cur, status: 'done' };
+    }
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope },
+      create: { scope, data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
+      update: { data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
+    });
+    return { reminder: list[idx] };
+  }
+
+  async deleteReminderApi(user: any, id: string) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    const scope = `personal:${user.id}`;
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+    const data = (existing?.data ?? {}) as Record<string, any>;
+    const next = resolveReminders(data).filter(r => r.id !== id);
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope },
+      create: { scope, data: { ...data, nubiReminders: next } as Prisma.InputJsonObject },
+      update: { data: { ...data, nubiReminders: next } as Prisma.InputJsonObject },
+    });
+    return { ok: true };
   }
 
   async setBotPersona(
@@ -534,21 +712,61 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       return { ok: true };
     }
 
-    const send = (reply: string, withButtons = false) => this.telegram.send(chatId, reply, withButtons);
+    const send = (reply: string, buttons: boolean | TelegramInlineButton[][] = false) =>
+      this.telegram.send(chatId, reply, buttons);
+
+    if (cb?.data && typeof cb.data === 'string' && cb.data.startsWith('rem_')) {
+      const [actionKey, remId] = cb.data.split(':');
+      if (remId) {
+        const personalScope = `personal:${row.userId}`;
+        const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope } });
+        const data = (existing?.data ?? {}) as Record<string, any>;
+        const list = resolveReminders(data);
+        const idx = list.findIndex(r => r.id === remId);
+        if (idx < 0) {
+          await send('Ese recordatorio ya no está activo.');
+          return { ok: true };
+        }
+        const cur = list[idx];
+        if (actionKey === 'rem_done') {
+          if (cur.repeat === 'daily' || cur.repeat === 'weekly') {
+            const next = shiftReminderDateTime(cur.dueAt, cur.repeat === 'daily' ? 1 : 7);
+            list[idx] = { ...cur, dueAt: next.dueAt, dueLabel: next.dueLabel, status: 'pending', notifiedAt: null, escalatedAt: null };
+            await send(`✅ Listo: *${cur.title}*\nPróximo aviso: ${next.dueLabel}`);
+          } else {
+            list[idx] = { ...cur, status: 'done' };
+            await send(`✅ Marcado como hecho: *${cur.title}*`);
+          }
+        } else if (actionKey === 'rem_snooze15' || actionKey === 'rem_tomorrow') {
+          const next = actionKey === 'rem_tomorrow'
+            ? shiftReminderDateTime(cur.dueAt, 1)
+            : shiftReminderDateTime(new Date(Date.now() + 15 * 60_000).toISOString(), 0);
+          list[idx] = { ...cur, dueAt: next.dueAt, dueLabel: next.dueLabel, status: 'pending', notifiedAt: null, escalatedAt: null };
+          await send(`${actionKey === 'rem_tomorrow' ? '📅 Movido para mañana' : '⏰ Pospuesto 15 min'}: *${cur.title}* (${next.dueLabel})`);
+        }
+        await this.prisma.centralFinancePlan.upsert({
+          where: { scope: personalScope },
+          create: { scope: personalScope, data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
+          update: { data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
+        });
+      }
+      return { ok: true };
+    }
 
     if (command === '/start') {
       await this.change(row, { activeUntil: minutes(30 * 24 * 60) });
       const [planRow, gcalStatus] = await Promise.all([
         this.prisma.centralFinancePlan.findUnique({ where: { scope: `personal:${row.userId}` }, select: { data: true } }),
-        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, email: null })),
+        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, gmailConnected: false, email: null })),
       ]);
       const persona = resolveBotPersona(planRow?.data as Record<string, any> | null);
       const calendarLine = gcalStatus.connected
         ? `Google Calendar (${gcalStatus.email || 'conectado'})`
         : 'Google Calendar (sin vincular)';
+      const gmailLine = gcalStatus.gmailConnected ? 'Gmail conectado' : 'Gmail (pendiente reconectar Google)';
       await send(
         `¡Hola! Soy *${persona.name}* — *${persona.role}* de ${persona.company}.\n\n` +
-        `Estoy conectada en un solo lugar a internet (Google Search + lectura de URLs), operaciones de Syncro Central, Syncro Finanzas, ${calendarLine}, notas de voz, imágenes y PDFs.\n\n` +
+        `Estoy conectada en un solo lugar a internet (Google Search + lectura de URLs), operaciones de Syncro Central, Syncro Finanzas, ${calendarLine}, ${gmailLine}, recordatorios con voz, notas de voz, imágenes y PDFs.\n\n` +
         `Pregúntame o pídeme lo que necesites sin límites. Usa /limpiar cuando quieras iniciar un tema nuevo.`,
       );
       return { ok: true };
@@ -586,6 +804,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     if (isNaturalConfirm && pendingObj?.id) {
       let result: Awaited<ReturnType<typeof storeDrafts>> | null = null;
       let calendarDrafts: (CalendarEventDraft | UpdateCalendarEventDraft | DeleteCalendarEventDraft)[] = [];
+      let gmailDrafts: GmailDraft[] = [];
       let opsList: SyncroOpsAction[] = [];
       try {
         opsList = validateOpsActions(pendingObj.opsActions);
@@ -600,8 +819,10 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
             : [];
           const isCal = (d: FinanceDraft): d is CalendarEventDraft | UpdateCalendarEventDraft | DeleteCalendarEventDraft =>
             d.kind === 'calendarEvent' || d.kind === 'updateCalendarEvent' || d.kind === 'deleteCalendarEvent';
+          const isGmail = (d: FinanceDraft): d is GmailDraft => d.kind === 'gmailDraft';
           calendarDrafts = validated.filter(isCal);
-          const financeOnly = validated.filter(d => !isCal(d));
+          gmailDrafts = validated.filter(isGmail);
+          const financeOnly = validated.filter(d => !isCal(d) && !isGmail(d));
           if (!financeOnly.length) return { saved: 0, duplicates: 0 };
           return storeDrafts(tx, scope, row.userId, pendingObj.id!, financeOnly);
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -638,12 +859,26 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
           }
         }
       }
+      let gmailDone = 0;
+      let gmailError = '';
+      if (result && gmailDrafts.length) {
+        for (const g of gmailDrafts) {
+          try {
+            await this.gcal.createEmailDraft(row.userId, { to: g.to, subject: g.description, body: g.body });
+            gmailDone++;
+          } catch (err) {
+            gmailError = err instanceof Error ? err.message : 'Error creando borrador en Gmail.';
+          }
+        }
+      }
       if (result) {
         const parts: string[] = [];
         if (result.saved > 0) parts.push(`${result.saved === 1 ? '1 registro guardado' : `${result.saved} registros guardados`} en Syncro Finanzas`);
         if (calendarDone > 0) parts.push(`${calendarDone === 1 ? '1 cambio aplicado' : `${calendarDone} cambios aplicados`} en Google Calendar`);
+        if (gmailDone > 0) parts.push(`${gmailDone === 1 ? '1 borrador creado' : `${gmailDone} borradores creados`} en Gmail`);
         if (opsDone.length > 0) parts.push(opsDone.join(' · '));
         if (calendarError) parts.push(`⚠️ ${calendarError}`);
+        if (gmailError) parts.push(`⚠️ ${gmailError}`);
         if (opsErrors.length) parts.push(`⚠️ ${opsErrors.join(' · ')}`);
         await send(`¡Listo! ${parts.join(' · ') || 'Sin cambios nuevos'}.${result.duplicates ? ` (Omití ${result.duplicates} duplicado(s)).` : ''}`);
       }
@@ -691,13 +926,14 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       const history = Array.isArray(row.history) ? row.history as FinanceHistory : [];
       const [personalPlanRow, gcalStatus] = await Promise.all([
         this.prisma.centralFinancePlan.findUnique({ where: { scope: `personal:${row.userId}` }, select: { data: true } }),
-        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, email: null })),
+        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, gmailConnected: false, email: null })),
       ]);
       const rawPlan = personalPlanRow?.data as Record<string, any> | null;
       const selectedModel = typeof rawPlan?.aiModel === 'string'
         ? String(rawPlan.aiModel)
         : undefined;
       const persona = resolveBotPersona(rawPlan);
+      const knowledgeDocs = resolveKnowledgeBase(rawPlan);
 
       const allowOps = true;
       const output = await this.ai.respondAgentic({
@@ -705,6 +941,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         text: submitted,
         media,
         persona,
+        knowledgeDocs,
         context: {
           ...snapshot,
           esNotaDeVoz: wasAudio,
@@ -716,7 +953,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
             syncroCentralOperaciones: true,
             syncroFinanzas: true,
             googleCalendar: gcalStatus.connected ? (gcalStatus.email || true) : false,
-            gmail: false,
+            gmail: gcalStatus.gmailConnected ? (gcalStatus.email || true) : false,
             vozFishAudio: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
           },
         },
@@ -1131,7 +1368,16 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         ? String(rawPlan.aiModel)
         : undefined;
       const persona = resolveBotPersona(rawPlan);
-      const output = await this.ai.respond(history, submitted, media, { ...snapshot, esNotaDeVoz: wasAudio, preferenciasDelUsuario: row.memory, identidadDelAgente: persona }, selectedModel, persona);
+      const knowledgeDocs = resolveKnowledgeBase(rawPlan);
+      const output = await this.ai.respond(
+        history,
+        submitted,
+        media,
+        { ...snapshot, esNotaDeVoz: wasAudio, preferenciasDelUsuario: row.memory, identidadDelAgente: persona },
+        selectedModel,
+        persona,
+        knowledgeDocs,
+      );
       void this.recordAiUsage(row.userId, output.usage, false);
       let drafts: FinanceDraft[] = [];
       let question = output.reply;
@@ -1234,6 +1480,117 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     ]).catch(() => this.logger.warn('No se pudo limpiar el estado vencido de Nubi Finanzas'));
   }
 
+  @Cron('* * * * *', { timeZone: 'America/Caracas' })
+  async checkRemindersAndEscalate() {
+    const hasTelegram = this.telegram.isConfigured();
+    const hasWhatsApp = Boolean(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY);
+    if (!hasTelegram && !hasWhatsApp) return;
+
+    const plans = await this.prisma.centralFinancePlan.findMany({
+      where: { scope: { startsWith: 'personal:' } },
+      select: { scope: true, data: true },
+    });
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    for (const row of plans) {
+      const data = (row.data ?? {}) as Record<string, any>;
+      const reminders = resolveReminders(data);
+      if (!reminders.length) continue;
+
+      const userId = row.scope.slice('personal:'.length);
+      let changed = false;
+      const persona = resolveBotPersona(data);
+      let tgChats: { phone: string }[] | null = null;
+      let waPhones: { phone: string }[] | null = null;
+
+      const loadTargets = async () => {
+        if (tgChats !== null && waPhones !== null) return;
+        const rows = await this.prisma.centralFinanceBotPhone.findMany({
+          where: { userId },
+          select: { phone: true },
+        });
+        tgChats = rows.filter(r => r.phone.startsWith('tg:'));
+        waPhones = rows.filter(r => !r.phone.startsWith('tg:'));
+      };
+
+      for (let i = 0; i < reminders.length; i++) {
+        const rem = reminders[i];
+        const dueMs = Date.parse(rem.dueAt);
+        if (!Number.isFinite(dueMs)) continue;
+
+        if (rem.status === 'pending' && nowMs >= dueMs) {
+          await loadTargets();
+          const msg = `⏰ *Recordatorio de ${persona.name}*\n\n• *${rem.title}*\n_(${rem.dueLabel})_`;
+          let delivered = false;
+          if (hasTelegram && tgChats!.length) {
+            for (const c of tgChats!) {
+              try {
+                await this.telegram.send(c.phone.slice(3), msg, reminderButtons(rem.id));
+                delivered = true;
+              } catch { /* resilient per chat */ }
+            }
+          } else if (hasWhatsApp && waPhones!.length) {
+            for (const w of waPhones!) {
+              try {
+                await this.transport.send(w.phone, msg);
+                delivered = true;
+              } catch { /* resilient per phone */ }
+            }
+          }
+          if (delivered) {
+            reminders[i] = { ...rem, status: 'notified', notifiedAt: nowIso };
+            changed = true;
+          }
+        } else if (rem.status === 'notified' && rem.escalateVoice && rem.notifiedAt) {
+          const notifiedMs = Date.parse(rem.notifiedAt);
+          const waitMs = Math.max(1, rem.escalateMinutes || 10) * 60_000;
+          if (Number.isFinite(notifiedMs) && nowMs - notifiedMs >= waitMs) {
+            await loadTargets();
+            const spoken = `Hola, soy ${persona.name}, tu ${persona.role}. Te insisto con tu recordatorio pendiente: ${rem.title}. Toca Listo cuando lo resuelvas.`;
+            const audioB64 = process.env.FISH_AUDIO_API_KEY ? await this.ai.synthesizeVoice(spoken) : null;
+            let delivered = false;
+            if (hasTelegram && tgChats!.length) {
+              for (const c of tgChats!) {
+                const cid = c.phone.slice(3);
+                try {
+                  if (audioB64) {
+                    await this.telegram.sendAudio(cid, audioB64, {
+                      caption: `🎙️ *Insistencia (${persona.name}):* ${rem.title}`,
+                      buttons: reminderButtons(rem.id),
+                    });
+                  } else {
+                    await this.telegram.send(cid, `🔔 *Recordatorio sin confirmar (${persona.name}):* ${rem.title}`, reminderButtons(rem.id));
+                  }
+                  delivered = true;
+                } catch { /* resilient */ }
+              }
+            } else if (hasWhatsApp && waPhones!.length) {
+              for (const w of waPhones!) {
+                try {
+                  if (audioB64) await this.transport.sendAudio(w.phone, audioB64);
+                  await this.transport.send(w.phone, `🔔 *Recordatorio sin confirmar:* ${rem.title}`);
+                  delivered = true;
+                } catch { /* resilient */ }
+              }
+            }
+            if (delivered) {
+              reminders[i] = { ...rem, status: 'escalated', escalatedAt: nowIso };
+              changed = true;
+            }
+          }
+        }
+      }
+
+      if (changed) {
+        await this.prisma.centralFinancePlan.update({
+          where: { scope: row.scope },
+          data: { data: { ...data, nubiReminders: reminders } as Prisma.InputJsonObject },
+        }).catch(() => {});
+      }
+    }
+  }
+
   @Cron('0 8 * * *', { timeZone: 'America/Caracas' })
   async sendDailyProactiveAlerts() {
     const hasWhatsApp = Boolean(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY);
@@ -1242,6 +1599,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     const today = todayKey();
     const tomorrow = new Date(Date.parse(`${today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     const inTwoDays = new Date(Date.parse(`${today}T12:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10);
+    const opsLines = await this.ops.getMorningOpsBriefing().catch(() => []);
     const phones = await this.prisma.centralFinanceBotPhone.findMany({
       where: { workspace: 'personal' },
       select: { phone: true, userId: true },
@@ -1258,27 +1616,36 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
           this.gcal.listUpcomingEvents(row.userId, 1).catch(() => []),
         ]);
         const data = (plan?.data ?? {}) as Record<string, any>;
+        const persona = resolveBotPersona(data);
         const alerts: string[] = [];
+        if (opsLines.length) {
+          alerts.push(`*Operaciones Syncro Central:*`, ...opsLines);
+        }
+        const financeAlerts: string[] = [];
         const debts = Array.isArray(data.debts) ? data.debts : [];
         for (const d of debts) {
           if (d?.date === today || d?.date === tomorrow) {
-            alerts.push(`• *Deuda:* ${d.name} vence ${d.date === today ? 'hoy' : 'mañana'} ($${(Number(d.minimum || 0) / 100).toFixed(2)})`);
+            financeAlerts.push(`• *Deuda:* ${d.name} vence ${d.date === today ? 'hoy' : 'mañana'} ($${(Number(d.minimum || 0) / 100).toFixed(2)})`);
           }
         }
         const obligations = Array.isArray(data.obligations) ? data.obligations : [];
         for (const ob of obligations) {
           if (ob?.kind === 'payment' && (ob?.date === today || ob?.date === tomorrow)) {
-            alerts.push(`• *Pago programado:* ${ob.name} vence ${ob.date === today ? 'hoy' : 'mañana'} ($${(Number(ob.cents || 0) / 100).toFixed(2)})`);
+            financeAlerts.push(`• *Pago programado:* ${ob.name} vence ${ob.date === today ? 'hoy' : 'mañana'} ($${(Number(ob.cents || 0) / 100).toFixed(2)})`);
           }
         }
         for (const dec of fiscal) {
-          alerts.push(`• *Fiscal:* Declaración ${dec.tax ?? ''} (${dec.period ?? ''}) vence el ${dec.dueDate}`);
+          financeAlerts.push(`• *Fiscal:* Declaración ${dec.tax ?? ''} (${dec.period ?? ''}) vence el ${dec.dueDate}`);
         }
         if (calendarEvents.length) {
-          alerts.push(`• *Agenda hoy:* ${calendarEvents.slice(0, 3).map(e => e.summary).join(' · ')}`);
+          financeAlerts.push(`• *Agenda hoy:* ${calendarEvents.slice(0, 3).map(e => e.summary).join(' · ')}`);
+        }
+        if (financeAlerts.length) {
+          if (alerts.length) alerts.push('');
+          alerts.push(`*Finanzas y Agenda:*`, ...financeAlerts);
         }
         if (alerts.length) {
-          const msg = `¡Buenos días! Aquí tienes tu radar de hoy en *Syncro Finanzas*:\n\n${alerts.join('\n')}\n\nSi necesitas ajustar algo o agendar un pendiente, escríbeme por aquí.`;
+          const msg = `¡Buenos días! Soy *${persona.name}* (${persona.role}). Aquí tienes tu parte de hoy:\n\n${alerts.join('\n')}\n\nDime qué atacamos primero o dime si quieres agendar un recordatorio.`;
           if (row.phone.startsWith('tg:')) {
             if (this.telegram.isConfigured()) await this.telegram.send(row.phone.slice(3), msg);
           } else {

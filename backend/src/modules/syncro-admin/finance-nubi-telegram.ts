@@ -4,6 +4,8 @@ import type { FinanceMedia } from './finance-nubi-transport';
 
 const maxMedia = 5 * 1024 * 1024;
 
+export type TelegramInlineButton = { text: string; callback_data: string };
+
 @Injectable()
 export class FinanceNubiTelegramTransport {
   isConfigured() {
@@ -100,16 +102,18 @@ export class FinanceNubiTelegramTransport {
       .replace(/\*([^*\n]+?)\*/g, '<b>$1</b>');
   }
 
-  async send(chatId: string, text: string, withConfirmButtons = false) {
+  async send(chatId: string, text: string, buttons: boolean | TelegramInlineButton[][] = false) {
     let remaining = text.trim();
-    const replyMarkup = withConfirmButtons
+    const replyMarkup = buttons === true
       ? {
           inline_keyboard: [[
             { text: '✅ Guardar', callback_data: 'confirm' },
             { text: '❌ Cancelar', callback_data: 'cancel' },
           ]],
         }
-      : undefined;
+      : Array.isArray(buttons) && buttons.length
+        ? { inline_keyboard: buttons }
+        : undefined;
 
     while (remaining) {
       const split = remaining.length > 3800 ? Math.max(remaining.lastIndexOf('\n', 3800), 0) || 3800 : remaining.length;
@@ -134,11 +138,22 @@ export class FinanceNubiTelegramTransport {
     }
   }
 
-  async sendAudio(chatId: string, audioBase64: string) {
+  async sendAudio(
+    chatId: string,
+    audioBase64: string,
+    opts?: { caption?: string; buttons?: TelegramInlineButton[][] },
+  ) {
     const buffer = Buffer.from(audioBase64, 'base64');
     const form = new FormData();
     form.append('chat_id', chatId);
     form.append('voice', new Blob([buffer], { type: 'audio/mpeg' }), 'nubi.mp3');
+    if (opts?.caption) {
+      form.append('caption', this.toHtml(opts.caption.slice(0, 950)));
+      form.append('parse_mode', 'HTML');
+    }
+    if (opts?.buttons?.length) {
+      form.append('reply_markup', JSON.stringify({ inline_keyboard: opts.buttons }));
+    }
     const res = await fetch(`https://api.telegram.org/bot${this.token()}/sendVoice`, {
       method: 'POST',
       body: form,
@@ -149,7 +164,9 @@ export class FinanceNubiTelegramTransport {
       const form2 = new FormData();
       form2.append('chat_id', chatId);
       form2.append('audio', new Blob([buffer], { type: 'audio/mpeg' }), 'nubi.mp3');
-      form2.append('title', 'Nubi Finanzas');
+      form2.append('title', 'Nubi · Jefe de operaciones');
+      if (opts?.caption) form2.append('caption', opts.caption.slice(0, 950));
+      if (opts?.buttons?.length) form2.append('reply_markup', JSON.stringify({ inline_keyboard: opts.buttons }));
       const res2 = await fetch(`https://api.telegram.org/bot${this.token()}/sendAudio`, {
         method: 'POST',
         body: form2,

@@ -1,9 +1,70 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { SyncroAdminService, BUSINESS_STATUSES, PLANS } from './syncro-admin.service';
 import { BusinessModulesService, type ModuleAction } from '../business-modules/business-modules.service';
 import { ModuleRequestsService } from '../business-modules/module-requests.service';
 import { FinanceNubiAi, type AiCallUsage } from './finance-nubi-ai';
+import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
+
+export type NubiReminder = {
+  id: string;
+  title: string;
+  dueAt: string; // ISO UTC
+  dueLabel: string; // e.g. 2026-12-13 15:30 VET
+  repeat: 'none' | 'daily' | 'weekly';
+  escalateVoice: boolean;
+  escalateMinutes: number;
+  status: 'pending' | 'notified' | 'escalated' | 'done';
+  notifiedAt?: string | null;
+  escalatedAt?: string | null;
+  createdAt: string;
+};
+
+export function caracasToday(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Caracas',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+export function formatCaracasLabel(dateStr: string, timeStr: string): string {
+  return `${dateStr} ${timeStr} VET`;
+}
+
+export function caracasIsoFromParts(dateInput?: string, timeInput?: string): { dueAt: string; dueLabel: string; date: string; time: string } {
+  const date = typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())
+    ? dateInput.trim()
+    : caracasToday();
+  const timeMatch = typeof timeInput === 'string' ? /^(\d{1,2}):(\d{2})$/.exec(timeInput.trim()) : null;
+  if (!timeMatch) throw new BadRequestException('Indica la hora en formato HH:mm (ej. 15:30).');
+  const hh = Number(timeMatch[1]);
+  const mm = Number(timeMatch[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) throw new BadRequestException('Hora inválida.');
+  const time = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  const iso = new Date(`${date}T${time}:00-04:00`).toISOString();
+  return { dueAt: iso, dueLabel: formatCaracasLabel(date, time), date, time };
+}
+
+export function shiftReminderDateTime(isoUtc: string, addDays: number): { dueAt: string; dueLabel: string } {
+  const nextMs = Date.parse(isoUtc) + addDays * 86_400_000;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Caracas',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(nextMs));
+  const p = (t: string) => parts.find(x => x.type === t)?.value ?? '00';
+  const date = `${p('year')}-${p('month')}-${p('day')}`;
+  const time = `${p('hour')}:${p('minute')}`;
+  return { dueAt: new Date(nextMs).toISOString(), dueLabel: formatCaracasLabel(date, time) };
+}
 
 export type SyncroOpsAction =
   | { kind: 'suspend_business'; businessId: string; businessName: string; reason: string }
@@ -174,7 +235,48 @@ export class FinanceNubiOpsService {
     private readonly modules: BusinessModulesService,
     private readonly requests: ModuleRequestsService,
     private readonly ai: FinanceNubiAi,
+    private readonly gcal: FinanceGoogleCalendarService,
   ) {}
+
+  async getMorningOpsBriefing(): Promise<string[]> {
+    const [allBusinesses, unreadCount, pendingReqs] = await Promise.all([
+      this.admin.getAllBusinesses().catch(() => [] as Awaited<ReturnType<SyncroAdminService['getAllBusinesses']>>),
+      this.prisma.message.count({ where: { isRead: false, sender: { role: { not: 'syncropos' } } } }).catch(() => 0),
+      this.requests.all('REQUESTED').catch(() => []),
+    ]);
+    const now = Date.now();
+    const soon = now + 3 * 86_400_000;
+    const inactiveLimit = now - 7 * 86_400_000;
+
+    const overdue = allBusinesses.filter(
+      b => b.status !== 'SUSPENDED' && b.subscriptionEndsAt && new Date(b.subscriptionEndsAt).getTime() < now,
+    );
+    const expiringSoon = allBusinesses.filter(
+      b => b.status === 'ACTIVE' && b.subscriptionEndsAt && new Date(b.subscriptionEndsAt).getTime() >= now && new Date(b.subscriptionEndsAt).getTime() <= soon,
+    );
+    const inactive = allBusinesses.filter(
+      b => b.status === 'ACTIVE' && (!b.lastActivityAt || new Date(b.lastActivityAt).getTime() < inactiveLimit),
+    );
+
+    const lines: string[] = [];
+    if (overdue.length) {
+      lines.push(`• *Suscripciones vencidas (${overdue.length}):* ${overdue.slice(0, 4).map(b => b.name).join(', ')}`);
+    }
+    if (expiringSoon.length) {
+      lines.push(`• *Por vencer en ≤3 días (${expiringSoon.length}):* ${expiringSoon.slice(0, 4).map(b => b.name).join(', ')}`);
+    }
+    if (inactive.length) {
+      lines.push(`• *Activos sin ventas 7d (${inactive.length}):* ${inactive.slice(0, 3).map(b => b.name).join(', ')}`);
+    }
+    if (unreadCount > 0) {
+      lines.push(`• *Soporte sin leer:* ${unreadCount} ${unreadCount === 1 ? 'mensaje pendiente' : 'mensajes pendientes'}`);
+    }
+    const reqCount = Array.isArray(pendingReqs) ? pendingReqs.length : 0;
+    if (reqCount > 0) {
+      lines.push(`• *Solicitudes de módulos:* ${reqCount} pendientes`);
+    }
+    return lines;
+  }
 
   async executeOpsAction(a: SyncroOpsAction, adminId: string): Promise<string> {
     switch (a.kind) {
@@ -234,6 +336,97 @@ export class FinanceNubiOpsService {
       const safeUrl = assertPublicHttpUrl(args?.url);
       const res = await this.ai.readWebpage(safeUrl);
       return { result: { url: safeUrl, content: res.content }, usage: res.usage };
+    }
+
+    if (name === 'gmail_search') {
+      const query = typeof args?.query === 'string' ? args.query.trim() : '';
+      const limit = Math.max(1, Math.min(20, Number(args?.limit) || 8));
+      const emails = await this.gcal.searchEmails(ctx.userId, query, limit);
+      return { result: { count: emails.length, emails } };
+    }
+
+    if (name === 'gmail_read') {
+      const messageId = typeof args?.messageId === 'string' ? args.messageId.trim() : '';
+      if (!messageId) return { result: { error: 'Falta el messageId del correo.' } };
+      const detail = await this.gcal.readEmail(ctx.userId, messageId);
+      return { result: detail };
+    }
+
+    if (name === 'nubi_create_reminder') {
+      const title = typeof args?.title === 'string' ? args.title.trim().slice(0, 180) : '';
+      if (!title) return { result: { error: 'Falta el título del recordatorio.' } };
+      const { dueAt, dueLabel } = caracasIsoFromParts(args?.date, args?.time);
+      const repeat: NubiReminder['repeat'] = args?.repeat === 'daily' || args?.repeat === 'weekly' ? args.repeat : 'none';
+      const escalateVoice = args?.escalateVoice !== false;
+      const escalateMinutes = Math.max(1, Math.min(60, Math.round(Number(args?.escalateMinutes) || 10)));
+      const reminder: NubiReminder = {
+        id: randomUUID().slice(0, 8),
+        title,
+        dueAt,
+        dueLabel,
+        repeat,
+        escalateVoice,
+        escalateMinutes,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      const personalScope = `personal:${ctx.userId}`;
+      const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope } });
+      const data = (existing?.data ?? { income: 0, grocery: 0, dining: 0, reserve: 0, payday1: 15, payday2: 31, obligations: [], debts: [] }) as Record<string, any>;
+      const list = Array.isArray(data.nubiReminders) ? [...(data.nubiReminders as NubiReminder[])] : [];
+      list.push(reminder);
+      await this.prisma.centralFinancePlan.upsert({
+        where: { scope: personalScope },
+        create: { scope: personalScope, data: { ...data, nubiReminders: list.slice(-50) } as Prisma.InputJsonObject },
+        update: { data: { ...data, nubiReminders: list.slice(-50) } as Prisma.InputJsonObject },
+      });
+      return { result: { created: true, reminder } };
+    }
+
+    if (name === 'nubi_list_reminders') {
+      const personalScope = `personal:${ctx.userId}`;
+      const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope } });
+      const raw = (existing?.data as Record<string, any> | null)?.nubiReminders;
+      const reminders = Array.isArray(raw) ? (raw as NubiReminder[]) : [];
+      return { result: { reminders } };
+    }
+
+    if (name === 'nubi_update_reminder') {
+      const id = typeof args?.id === 'string' ? args.id.trim() : '';
+      const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : 'done';
+      const personalScope = `personal:${ctx.userId}`;
+      const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope } });
+      const data = (existing?.data ?? {}) as Record<string, any>;
+      const list: NubiReminder[] = Array.isArray(data.nubiReminders) ? [...(data.nubiReminders as NubiReminder[])] : [];
+      const idx = list.findIndex(r => r.id === id || r.title.toLowerCase().includes(id.toLowerCase()));
+      if (idx < 0) return { result: { error: 'No encontré ese recordatorio.' } };
+      if (action === 'delete') {
+        const [removed] = list.splice(idx, 1);
+        await this.prisma.centralFinancePlan.update({
+          where: { scope: personalScope },
+          data: { data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
+        });
+        return { result: { deleted: true, title: removed.title } };
+      }
+      if (action === 'snooze') {
+        const mins = Math.max(5, Math.min(240, Math.round(Number(args?.snoozeMinutes) || 15)));
+        const nextMs = Date.now() + mins * 60_000;
+        const shifted = shiftReminderDateTime(new Date(nextMs).toISOString(), 0);
+        list[idx] = { ...list[idx], dueAt: shifted.dueAt, dueLabel: shifted.dueLabel, status: 'pending', notifiedAt: null, escalatedAt: null };
+      } else {
+        const cur = list[idx];
+        if (cur.repeat === 'daily' || cur.repeat === 'weekly') {
+          const next = shiftReminderDateTime(cur.dueAt, cur.repeat === 'daily' ? 1 : 7);
+          list[idx] = { ...cur, dueAt: next.dueAt, dueLabel: next.dueLabel, status: 'pending', notifiedAt: null, escalatedAt: null };
+        } else {
+          list[idx] = { ...cur, status: 'done' };
+        }
+      }
+      await this.prisma.centralFinancePlan.update({
+        where: { scope: personalScope },
+        data: { data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
+      });
+      return { result: { updated: true, reminder: list[idx] } };
     }
 
     if (name === 'syncro_finance_ledger') {
