@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BcvService } from '../settings/bcv.service';
 import { fiscalRecordData, fiscalSupport } from './central-fiscal-data';
 import { requireFinanceScope } from './finance-access';
-import { defaultFinanceModel, financeModelOptions, FinanceNubiAi, type AiCallUsage, type FinanceHistory } from './finance-nubi-ai';
+import { defaultBotPersona, defaultFinanceModel, financeModelOptions, FinanceNubiAi, type AiCallUsage, type BotPersona, type FinanceHistory } from './finance-nubi-ai';
 import { describeDraft, storeDrafts, validateDrafts, type CalendarEventDraft, type DeleteCalendarEventDraft, type FinanceDraft, type LedgerDraft, type UpdateCalendarEventDraft } from './finance-nubi-drafts';
 import { financeNubiSecret, FinanceNubiTransport } from './finance-nubi-transport';
 import { FinanceNubiTelegramTransport } from './finance-nubi-telegram';
@@ -22,6 +22,166 @@ const equal = (left: string, right: string) => timingSafeEqual(Buffer.from(hash(
 const todayKey = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date());
+
+export type NubiConnectionStatus = 'connected' | 'partial' | 'disconnected' | 'not_integrated';
+
+export type NubiConnection = {
+  id: string;
+  name: string;
+  category: 'Canales' | 'IA e Internet' | 'Google Workspace' | 'Syncro Empresa' | 'Automatización';
+  status: NubiConnectionStatus;
+  statusLabel: string;
+  account?: string | null;
+  detail: string;
+  permissions: string[];
+};
+
+function resolveBotPersona(rawPlan: Record<string, any> | null | undefined): BotPersona {
+  const raw = (rawPlan?.botPersona ?? {}) as Record<string, any>;
+  return {
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : defaultBotPersona.name,
+    role: typeof raw.role === 'string' && raw.role.trim() ? raw.role.trim() : defaultBotPersona.role,
+    company: typeof raw.company === 'string' && raw.company.trim() ? raw.company.trim() : defaultBotPersona.company,
+    tone: typeof raw.tone === 'string' && raw.tone.trim() ? raw.tone.trim() : defaultBotPersona.tone,
+    instructions: typeof raw.instructions === 'string' ? raw.instructions.trim() : defaultBotPersona.instructions,
+  };
+}
+
+function buildConnections(input: {
+  geminiStatus: { configured: boolean; valid: boolean; activeModel: string | null; error: string | null };
+  activeModel: string;
+  telegram: { configured: boolean; connected: boolean; botUsername: string | null };
+  telegramChatsCount: number;
+  whatsappConnected: boolean;
+  whatsappState: string;
+  whatsappPhonesCount: number;
+  googleCalendar: { configured: boolean; connected: boolean; email: string | null };
+  fishAudioConfigured: boolean;
+}): NubiConnection[] {
+  const hasProactiveChannel =
+    (input.telegram.connected && input.telegramChatsCount > 0) ||
+    (input.whatsappConnected && input.whatsappPhonesCount > 0);
+
+  return [
+    {
+      id: 'syncro_ops',
+      name: 'Syncro Central · Operaciones',
+      category: 'Syncro Empresa',
+      status: 'connected',
+      statusLabel: 'Conectado · Control total',
+      detail: 'Lectura y gestión operativa en tiempo real de clientes, suscripciones, módulos, soporte y auditoría.',
+      permissions: ['Ver MRR, vencimientos y negocios', 'Inspeccionar usuarios y soporte', 'Suspender, activar y registrar pagos (con confirmación)'],
+    },
+    {
+      id: 'syncro_finance',
+      name: 'Syncro Finanzas & Contabilidad',
+      category: 'Syncro Empresa',
+      status: 'connected',
+      statusLabel: 'Conectado · Tiempo real',
+      detail: 'Libro diario, tesorería, deudas, activos/pasivos, presupuestos, comprobantes fiscales y tasa BCV.',
+      permissions: ['Consultar movimientos y saldos', 'Registrar ingresos, gastos y deudas', 'Analizar extractos y facturas PDF'],
+    },
+    {
+      id: 'gemini_web',
+      name: 'Google Gemini + Internet',
+      category: 'IA e Internet',
+      status: input.geminiStatus.valid ? 'connected' : input.geminiStatus.configured ? 'partial' : 'disconnected',
+      statusLabel: input.geminiStatus.valid
+        ? 'Conectado · Internet libre'
+        : input.geminiStatus.configured
+          ? 'Con error de API'
+          : 'Sin GEMINI_API_KEY',
+      account: input.geminiStatus.activeModel ?? input.activeModel,
+      detail: input.geminiStatus.valid
+        ? 'Acceso abierto a Google Search en vivo, lectura de URLs públicas, análisis de audio, imágenes y PDF.'
+        : input.geminiStatus.error || 'Configura GEMINI_API_KEY en el servidor.',
+      permissions: ['Google Search en tiempo real', 'Leer páginas web públicas', 'Procesar notas de voz, fotos y PDFs'],
+    },
+    {
+      id: 'telegram',
+      name: 'Telegram Bot',
+      category: 'Canales',
+      status: input.telegram.connected && input.telegramChatsCount > 0
+        ? 'connected'
+        : input.telegram.connected
+          ? 'partial'
+          : 'disconnected',
+      statusLabel: input.telegram.connected && input.telegramChatsCount > 0
+        ? 'Conectado'
+        : input.telegram.connected
+          ? 'Falta autorizar Chat ID'
+          : 'Sin conectar',
+      account: input.telegram.botUsername ? `@${input.telegram.botUsername}` : null,
+      detail: input.telegram.connected
+        ? `${input.telegramChatsCount} ${input.telegramChatsCount === 1 ? 'chat autorizado' : 'chats autorizados'} con botones interactivos.`
+        : 'Activa el webhook y autoriza tu Chat ID de Telegram.',
+      permissions: ['Chat sin bloqueos', 'Botones rápidos ✅ Guardar / ❌ Cancelar', 'Notas de voz y documentos'],
+    },
+    {
+      id: 'whatsapp',
+      name: 'WhatsApp (Evolution API)',
+      category: 'Canales',
+      status: input.whatsappConnected && input.whatsappPhonesCount > 0
+        ? 'connected'
+        : input.whatsappConnected
+          ? 'partial'
+          : 'disconnected',
+      statusLabel: input.whatsappConnected && input.whatsappPhonesCount > 0
+        ? 'Conectado'
+        : input.whatsappConnected
+          ? 'QR activo · Falta autorizar número'
+          : input.whatsappState === 'NOT_CONFIGURED'
+            ? 'No configurado'
+            : 'Desconectado',
+      detail: `${input.whatsappPhonesCount} ${input.whatsappPhonesCount === 1 ? 'número autorizado' : 'números autorizados'} en WhatsApp.`,
+      permissions: ['Mensajes, audios, fotos y PDF', 'Activación con código de 1 uso'],
+    },
+    {
+      id: 'google_calendar',
+      name: 'Google Calendar',
+      category: 'Google Workspace',
+      status: input.googleCalendar.connected ? 'connected' : 'disconnected',
+      statusLabel: input.googleCalendar.connected ? 'Conectado' : 'Sin conectar',
+      account: input.googleCalendar.email ?? null,
+      detail: input.googleCalendar.connected
+        ? 'Sincronizado con tu calendario principal de Google (hora Caracas).'
+        : 'Conecta tu cuenta de Google para agendar reuniones, citas y recordatorios.',
+      permissions: input.googleCalendar.connected
+        ? ['Ver agenda y eventos próximos', 'Crear, reprogramar y cancelar eventos']
+        : ['Permiso OAuth calendar.events (pendiente)'],
+    },
+    {
+      id: 'gmail',
+      name: 'Gmail (Correo Google)',
+      category: 'Google Workspace',
+      status: 'not_integrated',
+      statusLabel: 'No conectado · Falta OAuth Gmail',
+      account: input.googleCalendar.email ?? null,
+      detail: 'Actualmente Google OAuth solo tiene acceso a tu Calendario. Para que Nubi lea o redacte correos falta habilitar Gmail API y su permiso OAuth.',
+      permissions: ['Leer bandeja y buscar facturas (pendiente)', 'Crear borradores / enviar correos (pendiente)'],
+    },
+    {
+      id: 'fish_audio',
+      name: 'Voz natural (Fish Audio)',
+      category: 'Automatización',
+      status: input.fishAudioConfigured ? 'connected' : 'disconnected',
+      statusLabel: input.fishAudioConfigured ? 'Activo' : 'Sin FISH_AUDIO_API_KEY',
+      detail: input.fishAudioConfigured
+        ? 'Responde con notas de voz naturales cuando le hablas por audio.'
+        : 'Configura FISH_AUDIO_API_KEY para habilitar respuestas habladas.',
+      permissions: ['Síntesis de voz en español'],
+    },
+    {
+      id: 'daily_alerts',
+      name: 'Alertas y Resúmenes (Cron)',
+      category: 'Automatización',
+      status: hasProactiveChannel ? 'connected' : 'disconnected',
+      statusLabel: hasProactiveChannel ? 'Activo · Automático' : 'En espera de canal',
+      detail: 'Radar diario 8:00 AM (deudas, pagos, fiscal y agenda Google) y resumen dominical 7:00 PM.',
+      permissions: ['Notificación diaria 8:00 AM VET', 'Resumen semanal domingos 7:00 PM VET'],
+    },
+  ];
+}
 
 function phoneNumber(raw: unknown) {
   if (typeof raw !== 'string' || !/^\+?[\d\s()-]{8,24}$/.test(raw)) throw new BadRequestException('Usa el número con código de país');
@@ -64,18 +224,22 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       this.transport.status().catch(() => ({ connected: false, state: 'UNAVAILABLE' })),
       this.prisma.centralFinanceBotPhone.findMany({
         where: { userId: user.id },
-        select: { phone: true, workspace: true, activeUntil: true },
+        select: { phone: true, workspace: true, activeUntil: true, memory: true },
         orderBy: { createdAt: 'asc' },
       }),
       this.gcal.getStatus(user.id).catch(() => ({ configured: false, connected: false, email: null })),
       this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope }, select: { data: true } }),
       this.telegram.status().catch(() => ({ configured: false, connected: false, botUsername: null, webhookUrl: null })),
     ]);
-    const phones = allPhones.filter(p => !p.phone.startsWith('tg:'));
+    const phones = allPhones
+      .filter(p => !p.phone.startsWith('tg:'))
+      .map(({ phone, workspace, activeUntil }) => ({ phone, workspace, activeUntil }));
     const telegramChats = allPhones
       .filter(p => p.phone.startsWith('tg:'))
       .map(p => ({ chatId: p.phone.slice(3), workspace: p.workspace, activeUntil: p.activeUntil }));
+    const memories = Array.from(new Set(allPhones.flatMap(p => (Array.isArray(p.memory) ? p.memory : [])))).slice(-20);
     const rawPlan = personalPlan?.data as Record<string, any> | null;
+    const botPersona = resolveBotPersona(rawPlan);
     const aiUsage = rawPlan?.aiUsage ?? null;
     const geminiUsageRaw = rawPlan?.geminiUsage ?? null;
     const day = todayKey();
@@ -102,6 +266,17 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       this.ai.getGeminiStatus(activeModel),
       this.ai.isOpenRouterConfigured() ? this.ai.getKeyUsage().catch(() => null) : Promise.resolve(null),
     ]);
+    const connections = buildConnections({
+      geminiStatus,
+      activeModel,
+      telegram,
+      telegramChatsCount: telegramChats.length,
+      whatsappConnected: Boolean(status.connected),
+      whatsappState: String(status.state ?? ''),
+      whatsappPhonesCount: phones.length,
+      googleCalendar,
+      fishAudioConfigured: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
+    });
     return {
       ...status,
       phones,
@@ -113,12 +288,56 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       geminiStatus,
       geminiUsage,
       geminiPlan,
+      botPersona,
+      memories,
+      connections,
       model: activeModel,
       availableModels: financeModelOptions,
       aiConfigured: this.ai.isAnyAiConfigured(),
       geminiConfigured: this.ai.isGeminiConfigured(),
       openRouterConfigured: this.ai.isOpenRouterConfigured(),
     };
+  }
+
+  async setBotPersona(
+    user: any,
+    body: { name?: string; role?: string; company?: string; tone?: string; instructions?: string },
+  ) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    const botPersona: BotPersona = {
+      name: String(body?.name ?? '').trim().slice(0, 40) || defaultBotPersona.name,
+      role: String(body?.role ?? '').trim().slice(0, 60) || defaultBotPersona.role,
+      company: String(body?.company ?? '').trim().slice(0, 60) || defaultBotPersona.company,
+      tone: String(body?.tone ?? '').trim().slice(0, 120) || defaultBotPersona.tone,
+      instructions: String(body?.instructions ?? '').trim().slice(0, 1500),
+    };
+    const scope = `personal:${user.id}`;
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+    const data = (existing?.data ?? { income: 0, grocery: 0, dining: 0, reserve: 0, payday1: 15, payday2: 31, obligations: [], debts: [] }) as Record<string, any>;
+    const updated = { ...data, botPersona };
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope },
+      create: { scope, data: updated as Prisma.InputJsonObject },
+      update: { data: updated as Prisma.InputJsonObject },
+    });
+    return { botPersona };
+  }
+
+  async setMemories(user: any, rawNotes: unknown) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    if (!Array.isArray(rawNotes)) throw new BadRequestException('Lista de memorias inválida');
+    const cleaned = Array.from(
+      new Set(
+        rawNotes
+          .map(n => (typeof n === 'string' ? n.trim() : ''))
+          .filter(n => n.length > 0 && n.length <= 250 && !/\b\d{8,}\b|\b(contrase[nñ]a|password|clave|pin|otp)\b/i.test(n)),
+      ),
+    ).slice(-20);
+    await this.prisma.centralFinanceBotPhone.updateMany({
+      where: { userId: user.id },
+      data: { memory: cleaned, revision: { increment: 1 } },
+    });
+    return { memories: cleaned };
   }
 
   async setGeminiPlan(user: any, body: { tier?: string; expiresAt?: string | null; note?: string | null }) {
@@ -319,9 +538,17 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
     if (command === '/start') {
       await this.change(row, { activeUntil: minutes(30 * 24 * 60) });
+      const [planRow, gcalStatus] = await Promise.all([
+        this.prisma.centralFinancePlan.findUnique({ where: { scope: `personal:${row.userId}` }, select: { data: true } }),
+        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, email: null })),
+      ]);
+      const persona = resolveBotPersona(planRow?.data as Record<string, any> | null);
+      const calendarLine = gcalStatus.connected
+        ? `Google Calendar (${gcalStatus.email || 'conectado'})`
+        : 'Google Calendar (sin vincular)';
       await send(
-        `¡Hola! Soy *Nubi AI*.\n\n` +
-        `Estoy conectada en un solo lugar a internet (Google Search + lectura de URLs), operaciones de clientes/suscripciones de Syncro Central, tus finanzas (${row.workspace === 'personal' ? 'Mis finanzas' : 'Empresa Syncro'}), Google Calendar, notas de voz, imágenes y PDFs.\n\n` +
+        `¡Hola! Soy *${persona.name}* — *${persona.role}* de ${persona.company}.\n\n` +
+        `Estoy conectada en un solo lugar a internet (Google Search + lectura de URLs), operaciones de Syncro Central, Syncro Finanzas, ${calendarLine}, notas de voz, imágenes y PDFs.\n\n` +
         `Pregúntame o pídeme lo que necesites sin límites. Usa /limpiar cuando quieras iniciar un tema nuevo.`,
       );
       return { ok: true };
@@ -462,17 +689,37 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
       const snapshot = await this.snapshot(scope, date, row.userId, { bcv: true, fiscal: true });
       const history = Array.isArray(row.history) ? row.history as FinanceHistory : [];
-      const personalPlanRow = await this.prisma.centralFinancePlan.findUnique({ where: { scope: `personal:${row.userId}` }, select: { data: true } });
-      const selectedModel = typeof (personalPlanRow?.data as Record<string, any> | null)?.aiModel === 'string'
-        ? String((personalPlanRow?.data as Record<string, any>).aiModel)
+      const [personalPlanRow, gcalStatus] = await Promise.all([
+        this.prisma.centralFinancePlan.findUnique({ where: { scope: `personal:${row.userId}` }, select: { data: true } }),
+        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, email: null })),
+      ]);
+      const rawPlan = personalPlanRow?.data as Record<string, any> | null;
+      const selectedModel = typeof rawPlan?.aiModel === 'string'
+        ? String(rawPlan.aiModel)
         : undefined;
+      const persona = resolveBotPersona(rawPlan);
 
       const allowOps = true;
       const output = await this.ai.respondAgentic({
         history,
         text: submitted,
         media,
-        context: { ...snapshot, esNotaDeVoz: wasAudio, preferenciasDelUsuario: row.memory },
+        persona,
+        context: {
+          ...snapshot,
+          esNotaDeVoz: wasAudio,
+          preferenciasDelUsuario: row.memory,
+          identidadDelAgente: persona,
+          conexionesActivas: {
+            telegram: true,
+            internetGoogleSearch: this.ai.isGeminiConfigured(),
+            syncroCentralOperaciones: true,
+            syncroFinanzas: true,
+            googleCalendar: gcalStatus.connected ? (gcalStatus.email || true) : false,
+            gmail: false,
+            vozFishAudio: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
+          },
+        },
         modelOverride: selectedModel,
         allowOps,
         wasAudio,
@@ -879,10 +1126,12 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       const submitted = effectiveText || (attachment ? 'Lee el archivo. Pregunta qué hacer si no queda claro.' : '');
       if (!submitted) return { ok: true };
       const personalPlanRow = await this.prisma.centralFinancePlan.findUnique({ where: { scope: `personal:${row.userId}` }, select: { data: true } });
-      const selectedModel = typeof (personalPlanRow?.data as Record<string, any> | null)?.aiModel === 'string'
-        ? String((personalPlanRow?.data as Record<string, any>).aiModel)
+      const rawPlan = personalPlanRow?.data as Record<string, any> | null;
+      const selectedModel = typeof rawPlan?.aiModel === 'string'
+        ? String(rawPlan.aiModel)
         : undefined;
-      const output = await this.ai.respond(history, submitted, media, { ...snapshot, esNotaDeVoz: wasAudio, preferenciasDelUsuario: row.memory }, selectedModel);
+      const persona = resolveBotPersona(rawPlan);
+      const output = await this.ai.respond(history, submitted, media, { ...snapshot, esNotaDeVoz: wasAudio, preferenciasDelUsuario: row.memory, identidadDelAgente: persona }, selectedModel, persona);
       void this.recordAiUsage(row.userId, output.usage, false);
       let drafts: FinanceDraft[] = [];
       let question = output.reply;

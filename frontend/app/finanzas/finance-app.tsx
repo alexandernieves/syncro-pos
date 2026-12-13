@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, LogOut, Receipt, Wallet } from "lucide-react";
+import { Bot, ChevronDown, LogOut, Receipt, Wallet } from "lucide-react";
 import { NubiFace } from "@/components/portal/nubi-face";
 import { syncThemeColor } from "@/components/portal/nubi-splash";
 import { Button } from "@/components/ui/button";
@@ -82,6 +82,7 @@ export default function FinanceApp({ section }: { section?: FinanceSection }) {
                 <Link href={"/finanzas/" + item.sections[0].slug}>{item.title}</Link>
               </DropdownMenuItem>)}
               <DropdownMenuSeparator />
+              <DropdownMenuItem asChild><Link href="/finanzas/nubi-whatsapp"><Bot /> Nubi · Jefe de operaciones</Link></DropdownMenuItem>
               <DropdownMenuItem asChild><Link href={section.workspace === "company" ? "/finanzas/fiscal-empresa" : "/finanzas/fiscal-personal"}><Receipt /> Registro fiscal</Link></DropdownMenuItem>
               <DropdownMenuItem onSelect={logout}><LogOut /> Cerrar sesión</DropdownMenuItem>
             </DropdownMenuContent>
@@ -89,10 +90,13 @@ export default function FinanceApp({ section }: { section?: FinanceSection }) {
         </div>
         <div className="relative mt-4 flex min-h-20 items-center pr-24">
           <div>
-            <h1 className="text-[30px] font-bold leading-tight text-white">{personalHome ? firstName ? `Hola, ${firstName}` : "Mis finanzas" : section.title}</h1>
+            <h1 className="text-[30px] font-bold leading-tight text-white">
+              {personalHome ? firstName ? `Hola, ${firstName}` : "Mis finanzas" : section.tab === "Nubi" ? "Nubi" : section.title}
+            </h1>
             {personalHome && <p className="mt-1 text-sm font-medium text-white/90">Tu dinero, en tu bolsillo</p>}
+            {section.tab === "Nubi" && <p className="mt-1 text-sm font-medium text-white/90">Jefe de operaciones · Syncro</p>}
           </div>
-          <NubiFace className="!absolute -right-1 top-0 size-[84px]" mood={personalHome ? "happy" : "neutral"} />
+          <NubiFace className="!absolute -right-1 top-0 size-[84px]" mood={personalHome || section.tab === "Nubi" ? "happy" : "neutral"} />
         </div>
       </header>
       <FinanceWorkspace section={section} mobile />

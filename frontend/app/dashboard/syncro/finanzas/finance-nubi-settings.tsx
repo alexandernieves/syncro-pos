@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, CalendarDays, Copy, Cpu, ExternalLink, LogOut, MessageCircle, Pencil, QrCode, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Bot, Brain, CalendarDays, CheckCircle2, Clock, Copy, Cpu, ExternalLink, Link2, LogOut, MessageCircle, Pencil, Plus, QrCode, Send, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import { NubiFace } from "@/components/portal/nubi-face";
 import { adminApi } from "@/lib/syncro-admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -68,6 +69,24 @@ type GeminiPlan = {
   expiresAt: string | null;
   note: string | null;
 };
+type BotPersona = {
+  name: string;
+  role: string;
+  company: string;
+  tone: string;
+  instructions: string;
+};
+type NubiConnectionStatus = "connected" | "partial" | "disconnected" | "not_integrated";
+type NubiConnection = {
+  id: string;
+  name: string;
+  category: string;
+  status: NubiConnectionStatus;
+  statusLabel: string;
+  account?: string | null;
+  detail: string;
+  permissions: string[];
+};
 type TelegramChat = { chatId: string; workspace: "personal" | "company"; activeUntil: string | null };
 type Settings = {
   connected: boolean;
@@ -86,6 +105,9 @@ type Settings = {
   geminiStatus?: GeminiStatus | null;
   geminiUsage?: GeminiUsage | null;
   geminiPlan?: GeminiPlan | null;
+  botPersona?: BotPersona | null;
+  memories?: string[];
+  connections?: NubiConnection[];
 };
 const usdMicro = (value: number) => `$${(value || 0).toFixed(4)}`;
 const intFmt = (value: number) => (value || 0).toLocaleString("es-VE");
@@ -124,6 +146,13 @@ export default function FinanceNubiSettings() {
   const [planTier, setPlanTier] = useState<GeminiPlan["tier"]>("free");
   const [planExpiresAt, setPlanExpiresAt] = useState("");
   const [planNote, setPlanNote] = useState("");
+  const [editingPersona, setEditingPersona] = useState(false);
+  const [personaName, setPersonaName] = useState("Nubi");
+  const [personaRole, setPersonaRole] = useState("Jefe de operaciones");
+  const [personaCompany, setPersonaCompany] = useState("Syncro");
+  const [personaTone, setPersonaTone] = useState("Directo, estratégico y resolutivo");
+  const [personaInstructions, setPersonaInstructions] = useState("");
+  const [newMemory, setNewMemory] = useState("");
 
   const load = useCallback(async () => {
     const result = await adminApi<Settings>(path);
@@ -133,6 +162,13 @@ export default function FinanceNubiSettings() {
       setPlanTier(result.geminiPlan.tier);
       setPlanExpiresAt(result.geminiPlan.expiresAt ?? "");
       setPlanNote(result.geminiPlan.note ?? "");
+    }
+    if (result.botPersona) {
+      setPersonaName(result.botPersona.name);
+      setPersonaRole(result.botPersona.role);
+      setPersonaCompany(result.botPersona.company);
+      setPersonaTone(result.botPersona.tone);
+      setPersonaInstructions(result.botPersona.instructions);
     }
   }, []);
 
@@ -205,6 +241,47 @@ export default function FinanceNubiSettings() {
     });
   }
 
+  function savePersona(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void act(async () => {
+      await adminApi(path + "/persona", {
+        method: "PUT",
+        body: JSON.stringify({
+          name: personaName.trim() || "Nubi",
+          role: personaRole.trim() || "Jefe de operaciones",
+          company: personaCompany.trim() || "Syncro",
+          tone: personaTone.trim() || "Directo, estratégico y resolutivo",
+          instructions: personaInstructions.trim(),
+        }),
+      });
+      setEditingPersona(false);
+    });
+  }
+
+  function addMemory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const note = newMemory.trim();
+    if (!note) return;
+    const current = settings?.memories ?? [];
+    void act(async () => {
+      await adminApi(path + "/memories", {
+        method: "PUT",
+        body: JSON.stringify({ notes: [...current.filter(item => item !== note), note].slice(-20) }),
+      });
+      setNewMemory("");
+    });
+  }
+
+  function removeMemory(note: string) {
+    const current = settings?.memories ?? [];
+    void act(async () => {
+      await adminApi(path + "/memories", {
+        method: "PUT",
+        body: JSON.stringify({ notes: current.filter(item => item !== note) }),
+      });
+    });
+  }
+
   const connected = !!settings?.connected;
   const qrImage = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(qr) ? qr : "";
   const rawImage = /^iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(qr) ? "data:image/png;base64," + qr : "";
@@ -216,6 +293,170 @@ export default function FinanceNubiSettings() {
       <Skeleton className="h-32 rounded-2xl" /><Skeleton className="h-28 rounded-2xl" />
     </div>}
     {settings && <>
+      <section className="space-y-4 rounded-2xl border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <NubiFace className="size-12 shrink-0" mood="happy" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold">{settings.botPersona?.name ?? "Nubi"}</h2>
+                <span className="rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-semibold text-primary">
+                  {settings.botPersona?.role ?? "Jefe de operaciones"}
+                </span>
+                <span className="text-xs text-muted-foreground">· {settings.botPersona?.company ?? "Syncro"}</span>
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Estilo: {settings.botPersona?.tone ?? "Directo, estratégico y resolutivo"}
+              </p>
+            </div>
+          </div>
+          <Button type="button" size="sm" variant="outline" onClick={() => setEditingPersona(prev => !prev)}>
+            <Pencil className="size-3.5" /> {editingPersona ? "Cerrar edición" : "Personalizar agente"}
+          </Button>
+        </div>
+
+        {settings.botPersona?.instructions && !editingPersona && (
+          <div className="rounded-xl border bg-muted/30 p-3 text-xs">
+            <p className="font-medium text-foreground">Instrucciones personalizadas activas</p>
+            <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{settings.botPersona.instructions}</p>
+          </div>
+        )}
+
+        {editingPersona && (
+          <form onSubmit={savePersona} className="space-y-3 rounded-xl border bg-muted/20 p-3.5">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">Nombre del agente</label>
+                <Input value={personaName} onChange={e => setPersonaName(e.target.value)} placeholder="Nubi" maxLength={40} required />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">Cargo en la empresa</label>
+                <Input value={personaRole} onChange={e => setPersonaRole(e.target.value)} placeholder="Jefe de operaciones" maxLength={60} required />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">Empresa</label>
+                <Input value={personaCompany} onChange={e => setPersonaCompany(e.target.value)} placeholder="Syncro" maxLength={60} required />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Tono y forma de responder</label>
+              <Input value={personaTone} onChange={e => setPersonaTone(e.target.value)} placeholder="Directo, estratégico y resolutivo" maxLength={120} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Instrucciones personalizadas (como Custom GPT)</label>
+              <textarea
+                value={personaInstructions}
+                onChange={e => setPersonaInstructions(e.target.value)}
+                maxLength={1500}
+                rows={4}
+                placeholder="Ej: Prioriza el cobro de suscripciones vencidas, respóndeme con KPIs accionables, recuérdame revisar clientes inactivos cada lunes..."
+                className="w-full rounded-xl border bg-background px-3 py-2 text-sm shadow-xs outline-none ring-offset-background placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <p className="mt-1 text-[11px] text-muted-foreground">{personaInstructions.length}/1500 caracteres · Se aplica en Telegram y WhatsApp.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" size="sm" disabled={busy}>Guardar identidad</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditingPersona(false)}>Cancelar</Button>
+            </div>
+          </form>
+        )}
+
+        <div className="space-y-2 border-t pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium">
+              <Brain className="size-3.5 text-primary" />
+              <span>Memoria persistente ({settings.memories?.length ?? 0}/20)</span>
+            </div>
+            <span className="text-[11px] text-muted-foreground">También puedes decir «recordar ...» en el chat</span>
+          </div>
+          {(settings.memories?.length ?? 0) > 0 && (
+            <ul className="space-y-1.5">
+              {settings.memories!.map(note => (
+                <li key={note} className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 px-2.5 py-1.5 text-xs">
+                  <span className="min-w-0 break-words">{note}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => removeMemory(note)}
+                    aria-label="Eliminar memoria"
+                    className="shrink-0 text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form onSubmit={addMemory} className="flex gap-2">
+            <Input
+              value={newMemory}
+              onChange={e => setNewMemory(e.target.value)}
+              placeholder="Agregar regla o dato fijo para Nubi..."
+              maxLength={250}
+              className="h-8 text-xs"
+            />
+            <Button type="submit" size="sm" variant="outline" disabled={busy || !newMemory.trim()}>
+              <Plus className="size-3.5" /> Guardar
+            </Button>
+          </form>
+        </div>
+      </section>
+
+      {settings.connections && settings.connections.length > 0 && (
+        <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Link2 className="size-5 text-primary" />
+              <div>
+                <h2 className="font-semibold">Accesos y Conexiones de {settings.botPersona?.name ?? "Nubi"}</h2>
+                <p className="text-xs text-muted-foreground">
+                  {settings.connections.filter(c => c.status === "connected").length} de {settings.connections.length} integraciones activas ahora mismo
+                </p>
+              </div>
+            </div>
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void act(load)}>Actualizar</Button>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {settings.connections.map(conn => {
+              const isOk = conn.status === "connected";
+              const isPartial = conn.status === "partial";
+              const badgeCls = isOk
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                : isPartial
+                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  : "bg-muted text-muted-foreground";
+              return (
+                <div key={conn.id} className="flex flex-col justify-between gap-2 rounded-xl border bg-muted/20 p-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{conn.category}</p>
+                        <p className="truncate text-sm font-semibold">{conn.name}</p>
+                      </div>
+                      <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${badgeCls}`}>
+                        {isOk ? <CheckCircle2 className="size-3" /> : isPartial ? <Clock className="size-3" /> : <XCircle className="size-3" />}
+                        {conn.statusLabel}
+                      </span>
+                    </div>
+                    {conn.account && (
+                      <p className="truncate text-xs font-medium text-primary">{conn.account}</p>
+                    )}
+                    <p className="text-xs text-muted-foreground">{conn.detail}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {conn.permissions.map(perm => (
+                      <span key={perm} className="rounded-md border bg-background/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {perm}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">

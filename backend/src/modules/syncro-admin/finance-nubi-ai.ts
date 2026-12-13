@@ -110,9 +110,42 @@ function mediaToGeminiParts(media?: FinanceMedia): any[] {
   return [];
 }
 
-function buildCoreInstructions(allowOps: boolean): string {
-  return `Eres Nubi, el copiloto inteligente y director de operaciones de Syncro (estilo ChatGPT / Claude Code con acceso abierto a internet y control real sobre la plataforma).
+export type BotPersona = {
+  name: string;
+  role: string;
+  company: string;
+  tone: string;
+  instructions: string;
+};
 
+export const defaultBotPersona: BotPersona = {
+  name: 'Nubi',
+  role: 'Jefe de operaciones',
+  company: 'Syncro',
+  tone: 'Directo, estratégico y resolutivo',
+  instructions: '',
+};
+
+function normalizePersona(persona?: Partial<BotPersona> | null): BotPersona {
+  return {
+    name: (persona?.name || '').trim() || defaultBotPersona.name,
+    role: (persona?.role || '').trim() || defaultBotPersona.role,
+    company: (persona?.company || '').trim() || defaultBotPersona.company,
+    tone: (persona?.tone || '').trim() || defaultBotPersona.tone,
+    instructions: (persona?.instructions || '').trim(),
+  };
+}
+
+function buildCoreInstructions(allowOps: boolean, personaInput?: Partial<BotPersona> | null): string {
+  const persona = normalizePersona(personaInput);
+  return `Eres ${persona.name}, ${persona.role} de ${persona.company} (copiloto inteligente estilo ChatGPT / Claude Code con acceso abierto a internet y control real sobre la plataforma).
+
+IDENTIDAD Y PERSONALIDAD:
+- Nombre: ${persona.name}
+- Cargo en la empresa: ${persona.role} en ${persona.company}
+- Tono de comunicación: ${persona.tone}
+- Cuando te pregunten quién eres, cuál es tu cargo o a qué tienes acceso, identifícate con tu nombre (${persona.name}) y cargo (${persona.role} de ${persona.company}) y sé transparente sobre qué herramientas tienes activas según el contexto.
+${persona.instructions ? `\nINSTRUCCIONES PERSONALIZADAS DEL DUEÑO:\n${persona.instructions}\n` : ''}
 FILOSOFÍA DE RESPUESTA (SIN ATADURAS NI RECORTES ARTIFICIALES):
 - Actúa como un socio estratégico brillante, directo, humano y extremadamente capaz.
 - Adapta tu profundidad libremente: responde ágil si es algo puntual, y desarrolla análisis completos, investigaciones web profundas, planes paso a paso, redacciones, cálculos o auditorías sin recortes artificiales cuando el tema lo amerite.
@@ -155,6 +188,7 @@ export type AgentRespondParams = {
   modelOverride?: string;
   allowOps?: boolean;
   wasAudio?: boolean;
+  persona?: Partial<BotPersona> | null;
   runTool?: ToolExecutor;
 };
 
@@ -664,7 +698,7 @@ export class FinanceNubiAi {
     if (!key) throw new ServiceUnavailableException('Falta GEMINI_API_KEY en backend.env');
 
     const allowOps = Boolean(params.allowOps);
-    const systemText = buildCoreInstructions(allowOps);
+    const systemText = buildCoreInstructions(allowOps, params.persona);
 
     const contents: any[] = [
       { role: 'user', parts: [{ text: 'Contexto actual autorizado (informativo): ' + JSON.stringify(params.context) }] },
@@ -786,7 +820,7 @@ export class FinanceNubiAi {
 
     // Fiscal OCR strictly expects the structured fiscal JSON object
     if (params.context?.modoFiscal) {
-      const legacy = await this.respond(params.history, params.text, params.media, params.context, params.modelOverride);
+      const legacy = await this.respond(params.history, params.text, params.media, params.context, params.modelOverride, params.persona);
       return { ...legacy, opsActions: [] };
     }
 
@@ -794,21 +828,28 @@ export class FinanceNubiAi {
       return this.respondGeminiAgent(params, resolved.model);
     }
 
-    const legacy = await this.respond(params.history, params.text, params.media, params.context, resolved.model);
+    const legacy = await this.respond(params.history, params.text, params.media, params.context, resolved.model, params.persona);
     return { ...legacy, opsActions: [] };
   }
 
   /**
    * Standard single-turn response (OpenRouter or Gemini JSON fallback for WhatsApp / Fiscal OCR).
    */
-  async respond(history: FinanceHistory, text: string, media: FinanceMedia | undefined, context: object, modelOverride?: string) {
+  async respond(
+    history: FinanceHistory,
+    text: string,
+    media: FinanceMedia | undefined,
+    context: object,
+    modelOverride?: string,
+    persona?: Partial<BotPersona> | null,
+  ) {
     const geminiKey = process.env.GEMINI_API_KEY?.trim();
     const resolved = (!modelOverride || modelOverride.startsWith('gemini:') || !process.env.OPENROUTER_API_KEY)
       ? (geminiKey ? { provider: 'gemini' as const, model: modelOverride?.replace(/^gemini:/, '') || 'gemini-3.5-flash-lite' } : null)
       : null;
 
     if (resolved?.provider === 'gemini' && geminiKey) {
-      const systemText = buildCoreInstructions(false) + legacyJsonSuffix +
+      const systemText = buildCoreInstructions(false, persona) + legacyJsonSuffix +
         '\nSi modoFiscal es true: devuelve drafts vacío y fiscal como objeto (kind invoice/retention/declaration, reference, date, counterparty, amountCents en centésimos de Bs, baseCents/vatCents en invoice, tax IVA/ISLR y direction received en retention, period AAAA/AAAA-MM/AAAA-MM-1/2 en declaration).';
       const { data, model: usedModel } = await this.callGeminiGenerate(
         resolved.model,
@@ -834,7 +875,7 @@ export class FinanceNubiAi {
     const messages = [
       {
         role: 'system',
-        content: buildCoreInstructions(false) + legacyJsonSuffix +
+        content: buildCoreInstructions(false, persona) + legacyJsonSuffix +
           '\nSi modoFiscal es true: devuelve drafts vacío y fiscal como objeto (kind invoice/retention/declaration, reference, date, counterparty, amountCents en centésimos de Bs, baseCents/vatCents en invoice, tax IVA/ISLR y direction received en retention, period AAAA/AAAA-MM/AAAA-MM-1/2 en declaration).',
       },
       { role: 'user', content: 'Datos de tu espacio autorizado (informativos): ' + JSON.stringify(context) },

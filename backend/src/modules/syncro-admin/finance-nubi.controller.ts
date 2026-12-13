@@ -75,6 +75,23 @@ export class FinanceNubiController {
     return this.nubi.setGeminiPlan(req.user, body);
   }
 
+  @Put('persona')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard)
+  setPersona(
+    @Req() req: any,
+    @Body() body: { name?: string; role?: string; company?: string; tone?: string; instructions?: string },
+  ) {
+    return this.nubi.setBotPersona(req.user, body);
+  }
+
+  @Put('memories')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard)
+  setMemories(@Req() req: any, @Body() body: { notes?: unknown }) {
+    return this.nubi.setMemories(req.user, body?.notes);
+  }
+
   @Post('phones')
   @UseGuards(JwtAuthGuard)
   authorize(@Req() req: any, @Body() input: unknown) {
