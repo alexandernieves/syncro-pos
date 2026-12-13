@@ -12,6 +12,7 @@ import { financeNubiSecret, FinanceNubiTransport } from './finance-nubi-transpor
 import { FinanceNubiTelegramTransport, type TelegramInlineButton } from './finance-nubi-telegram';
 import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
 import { caracasIsoFromParts, describeOpsAction, FinanceNubiOpsService, shiftReminderDateTime, validateOpsActions, type NubiReminder, type PendingTelegramMedia, type SyncroOpsAction } from './finance-nubi-ops';
+import { PushService } from '../chat/push.service';
 
 const minutes = (value: number) => new Date(Date.now() + value * 60_000);
 const noDraft = { pending: Prisma.DbNull, fiscalDocument: null };
@@ -86,6 +87,8 @@ function buildConnections(input: {
   fishAudioConfigured: boolean;
   remindersCount?: number;
   knowledgeCount?: number;
+  webPushConfigured?: boolean;
+  webPushDevicesCount?: number;
 }): NubiConnection[] {
   const hasProactiveChannel =
     (input.telegram.connected && input.telegramChatsCount > 0) ||
@@ -237,6 +240,23 @@ function buildConnections(input: {
       permissions: ['Render PNG y gráficos KPI', 'Generar PDFs enviables por Telegram', ...(input.fishAudioConfigured ? ['Voz natural Fish Audio'] : [])],
     },
     {
+      id: 'web_push',
+      name: 'Web Push PWA (/finanzas)',
+      category: 'Automatización',
+      status: input.webPushConfigured && (input.webPushDevicesCount ?? 0) > 0
+        ? 'connected'
+        : input.webPushConfigured
+          ? 'partial'
+          : 'disconnected',
+      statusLabel: input.webPushConfigured && (input.webPushDevicesCount ?? 0) > 0
+        ? `Activo · ${input.webPushDevicesCount} disp.`
+        : input.webPushConfigured
+          ? 'Pendiente activar en este equipo'
+          : 'Sin claves VAPID en backend',
+      detail: 'Notificaciones nativas en iPhone, Android y Mac directo desde la PWA /finanzas incluso cerrada.',
+      permissions: ['Recordatorios urgentes en pantalla bloqueada', 'Alertas críticas de Syncro Central'],
+    },
+    {
       id: 'daily_alerts',
       name: 'Alertas en vivo + Recordatorios',
       category: 'Automatización',
@@ -269,6 +289,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     private readonly ops: FinanceNubiOpsService,
     private readonly bcv: BcvService,
     private readonly gcal: FinanceGoogleCalendarService,
+    private readonly push: PushService,
   ) {}
 
   onModuleInit() {
@@ -331,9 +352,10 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       : (this.ai.isGeminiConfigured()
           ? (process.env.SYNCRO_FINANCE_GEMINI_MODEL || defaultFinanceModel)
           : (process.env.SYNCRO_FINANCE_OPENROUTER_MODEL || 'google/gemini-2.5-flash'));
-    const [geminiStatus, openRouterKey] = await Promise.all([
+    const [geminiStatus, openRouterKey, webPushDevicesCount] = await Promise.all([
       this.ai.getGeminiStatus(activeModel),
       this.ai.isOpenRouterConfigured() ? this.ai.getKeyUsage().catch(() => null) : Promise.resolve(null),
+      this.push.deviceCount(user.id).catch(() => 0),
     ]);
     const connections = buildConnections({
       geminiStatus,
@@ -347,6 +369,8 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       fishAudioConfigured: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
       remindersCount: activeRemindersCount,
       knowledgeCount: knowledgeBase.length,
+      webPushConfigured: this.push.configured,
+      webPushDevicesCount,
     });
     return {
       ...status,
@@ -363,6 +387,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       memories,
       knowledgeBase,
       reminders,
+      webPush: { configured: this.push.configured, devicesCount: webPushDevicesCount },
       connections,
       model: activeModel,
       availableModels: financeModelOptions,
@@ -484,6 +509,19 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       update: { data: { ...data, nubiReminders: list } as Prisma.InputJsonObject },
     });
     return { reminder: list[idx] };
+  }
+
+  async testWebPush(user: any) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    const registered = await this.push.deviceCount(user.id);
+    const devices = await this.push.sendToUser(user.id, {
+      title: '🔔 Nubi · Jefe de operaciones',
+      body: 'Notificaciones Push activas en tu PWA /finanzas para recordatorios y alertas de Syncro Central.',
+      icon: '/finance-nubi-192.png',
+      url: '/finanzas/nubi-whatsapp',
+      tag: 'nubi-push-test',
+    });
+    return { configured: this.push.configured, devices, registered };
   }
 
   async deleteReminderApi(user: any, id: string) {
@@ -1529,7 +1567,8 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   async checkRemindersAndEscalate() {
     const hasTelegram = this.telegram.isConfigured();
     const hasWhatsApp = Boolean(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY);
-    if (!hasTelegram && !hasWhatsApp) return;
+    const hasPush = this.push.configured;
+    if (!hasTelegram && !hasWhatsApp && !hasPush) return;
 
     const plans = await this.prisma.centralFinancePlan.findMany({
       where: { scope: { startsWith: 'personal:' } },
@@ -1583,6 +1622,16 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
               } catch { /* resilient per phone */ }
             }
           }
+          if (hasPush) {
+            const pushCount = await this.push.sendToUser(userId, {
+              title: `⏰ ${persona.name} · Recordatorio`,
+              body: `${rem.title} (${rem.dueLabel})`,
+              icon: '/finance-nubi-192.png',
+              url: '/finanzas/nubi-whatsapp',
+              tag: `nubi-rem-${rem.id}`,
+            }).catch(() => 0);
+            if (pushCount > 0) delivered = true;
+          }
           if (delivered) {
             reminders[i] = { ...rem, status: 'notified', notifiedAt: nowIso };
             changed = true;
@@ -1619,6 +1668,16 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
                 } catch { /* resilient */ }
               }
             }
+            if (hasPush) {
+              const pushCount = await this.push.sendToUser(userId, {
+                title: `🚨 Recordatorio sin confirmar · ${persona.name}`,
+                body: rem.title,
+                icon: '/finance-nubi-192.png',
+                url: '/finanzas/nubi-whatsapp',
+                tag: `nubi-rem-urgent-${rem.id}`,
+              }).catch(() => 0);
+              if (pushCount > 0) delivered = true;
+            }
             if (delivered) {
               reminders[i] = { ...rem, status: 'escalated', escalatedAt: nowIso };
               changed = true;
@@ -1638,7 +1697,9 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
   @Cron('*/30 * * * * *', { timeZone: 'America/Caracas' })
   async checkRealtimeSyncroAlerts() {
-    if (this.realtimeBusy || !this.telegram.isConfigured()) return;
+    const hasTelegram = this.telegram.isConfigured();
+    const hasPush = this.push.configured;
+    if (this.realtimeBusy || (!hasTelegram && !hasPush)) return;
     this.realtimeBusy = true;
     try {
       const cursorScope = 'system:nubi-realtime-cursor';
@@ -1660,12 +1721,22 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       const since = new Date(prevIso);
       if (Number.isNaN(since.getTime())) return;
 
-      const tgRows = await this.prisma.centralFinanceBotPhone.findMany({
-        where: { phone: { startsWith: 'tg:' } },
-        select: { phone: true },
-        distinct: ['phone'],
-      });
-      if (!tgRows.length) {
+      const [tgRows, pushAdmins] = await Promise.all([
+        hasTelegram
+          ? this.prisma.centralFinanceBotPhone.findMany({
+              where: { phone: { startsWith: 'tg:' } },
+              select: { phone: true },
+              distinct: ['phone'],
+            })
+          : Promise.resolve([] as { phone: string }[]),
+        hasPush
+          ? this.prisma.user.findMany({
+              where: { role: 'syncropos', pushSubscriptions: { some: {} } },
+              select: { id: true },
+            })
+          : Promise.resolve([] as { id: string }[]),
+      ]);
+      if (!tgRows.length && !pushAdmins.length) {
         await this.prisma.centralFinancePlan.update({
           where: { scope: cursorScope },
           data: { data: { lastCheckedAt: now.toISOString() } as Prisma.InputJsonObject },
@@ -1743,6 +1814,21 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       for (const row of tgRows) {
         await this.telegram.send(row.phone.slice(3), body).catch(() => {});
       }
+      if (pushAdmins.length) {
+        const plainSummary = alerts
+          .map(line => line.replace(/[*_`]/g, '').replace(/\n+/g, ' — '))
+          .join(' | ')
+          .slice(0, 220);
+        for (const admin of pushAdmins) {
+          void this.push.sendToUser(admin.id, {
+            title: '⚡ Alerta · Syncro Central',
+            body: plainSummary,
+            icon: '/finance-nubi-192.png',
+            url: '/finanzas/nubi-whatsapp',
+            tag: 'nubi-realtime-ops',
+          });
+        }
+      }
     } catch {
       // Never crash cron on transient query errors
     } finally {
@@ -1809,6 +1895,20 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
             if (this.telegram.isConfigured()) await this.telegram.send(row.phone.slice(3), msg);
           } else {
             await this.transport.send(row.phone, msg);
+          }
+          if (this.push.configured) {
+            const summaryLine = [...opsLines, ...financeAlerts]
+              .slice(0, 3)
+              .map(l => l.replace(/[*_`•]/g, '').trim())
+              .join(' · ')
+              .slice(0, 200);
+            void this.push.sendToUser(row.userId, {
+              title: `☀️ Parte diario de ${persona.name}`,
+              body: summaryLine || 'Tienes novedades en Syncro Central y Finanzas.',
+              icon: '/finance-nubi-192.png',
+              url: '/finanzas/nubi-whatsapp',
+              tag: 'nubi-morning-brief',
+            });
           }
         }
       } catch {

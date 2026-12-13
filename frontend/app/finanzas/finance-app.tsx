@@ -8,6 +8,7 @@ import { syncThemeColor } from "@/components/portal/nubi-splash";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { financeGroups, type FinanceSection } from "@/lib/central-finance-navigation";
+import { ensurePushSubscription, tellServiceWorkerApi } from "@/hooks/usePushNotifications";
 import FinanceWorkspace from "../dashboard/syncro/finanzas/finance-workspace";
 import FinanceInstallation from "./finance-installation";
 import FinanceLogin, { financeSessionStore, type FinanceUser } from "./finance-login";
@@ -31,6 +32,10 @@ export default function FinanceApp({ section }: { section?: FinanceSection }) {
     syncThemeColor();
     if (user !== undefined) {
       window.dispatchEvent(new Event("syncro_finance_boot_ready"));
+    }
+    if (user) {
+      tellServiceWorkerApi();
+      void ensurePushSubscription({ ask: false });
     }
   }, [user, section]);
 

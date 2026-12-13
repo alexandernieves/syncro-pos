@@ -136,6 +136,12 @@ export class FinanceNubiController {
     return this.nubi.deleteReminderApi(req.user, id);
   }
 
+  @Post('push/test')
+  @UseGuards(JwtAuthGuard)
+  testPush(@Req() req: any) {
+    return this.nubi.testWebPush(req.user);
+  }
+
   @Post('phones')
   @UseGuards(JwtAuthGuard)
   authorize(@Req() req: any, @Body() input: unknown) {

@@ -24,7 +24,7 @@ function urlBase64ToUint8Array(base64String: string) {
 function token() {
   try {
     const pwa = window.matchMedia("(display-mode: standalone)").matches;
-    return (pwa ? sessionStorage : localStorage).getItem("token") || localStorage.getItem("token");
+    return (pwa ? sessionStorage : localStorage).getItem("token") || localStorage.getItem("token") || sessionStorage.getItem("token");
   } catch {
     return null;
   }
@@ -57,6 +57,22 @@ export async function currentSubscription() {
   if (!pushSupported()) return null;
   const reg = await navigator.serviceWorker.getRegistration();
   return (await reg?.pushManager.getSubscription()) ?? null;
+}
+
+export async function unsubscribeCurrentPush(): Promise<boolean> {
+  const sub = await currentSubscription();
+  if (!sub) return false;
+  const endpoint = sub.endpoint;
+  await sub.unsubscribe().catch(() => undefined);
+  const auth = token();
+  if (auth && endpoint) {
+    await fetch(`${API_URL}/push/unsubscribe`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${auth}` },
+      body: JSON.stringify({ endpoint }),
+    }).catch(() => undefined);
+  }
+  return true;
 }
 
 /**

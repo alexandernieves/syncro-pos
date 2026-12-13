@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, BellRing, BookOpen, Bot, Brain, CalendarDays, Check, CheckCircle2, Clock, Copy, Cpu, ExternalLink, Link2, LogOut, Mail, MessageCircle, Pencil, Plus, QrCode, RefreshCw, Send, ShieldCheck, Trash2, Upload, Volume2, VolumeX, XCircle } from "lucide-react";
+import { AlertTriangle, Bell, BellRing, BookOpen, Bot, Brain, CalendarDays, Check, CheckCircle2, Clock, Copy, Cpu, ExternalLink, Link2, LogOut, Mail, MessageCircle, Pencil, Plus, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, Trash2, Upload, Volume2, VolumeX, XCircle } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { NubiFace } from "@/components/portal/nubi-face";
+import { currentSubscription, ensurePushSubscription, lastPushError, pushSupported, unsubscribeCurrentPush } from "@/hooks/usePushNotifications";
 import { adminApi } from "@/lib/syncro-admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -125,6 +126,7 @@ type Settings = {
   memories?: string[];
   knowledgeBase?: NubiKnowledgeDoc[];
   reminders?: NubiReminder[];
+  webPush?: { configured: boolean; devicesCount: number };
   connections?: NubiConnection[];
 };
 const usdMicro = (value: number) => `$${(value || 0).toFixed(4)}`;
@@ -180,6 +182,8 @@ export default function FinanceNubiSettings() {
   const [docTitle, setDocTitle] = useState("");
   const [docContent, setDocContent] = useState("");
   const [expandedDoc, setExpandedDoc] = useState<string | null>(null);
+  const [devicePushActive, setDevicePushActive] = useState(false);
+  const [devicePushNotice, setDevicePushNotice] = useState("");
 
   const load = useCallback(async () => {
     const result = await adminApi<Settings>(path);
@@ -197,6 +201,8 @@ export default function FinanceNubiSettings() {
       setPersonaTone(result.botPersona.tone);
       setPersonaInstructions(result.botPersona.instructions);
     }
+    const sub = await currentSubscription().catch(() => null);
+    setDevicePushActive(Boolean(sub));
   }, []);
 
   useEffect(() => {
@@ -385,6 +391,48 @@ export default function FinanceNubiSettings() {
 
   function deleteKnowledgeDoc(id: string) {
     void act(() => adminApi(`${path}/knowledge/${encodeURIComponent(id)}`, { method: "DELETE" }));
+  }
+
+  function enableDevicePush() {
+    setDevicePushNotice("");
+    void act(async () => {
+      const state = await ensurePushSubscription({ ask: true });
+      if (state === "on") {
+        setDevicePushNotice("Listo: este dispositivo quedó suscrito a las notificaciones Push de Nubi.");
+      } else if (state === "denied") {
+        setDevicePushNotice("Permiso bloqueado en este navegador. Habilita Notificaciones en los ajustes del sitio o de tu teléfono.");
+      } else if (state === "off-server") {
+        setDevicePushNotice("Falta configurar las claves VAPID (VAPID_EMAIL, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY) en backend.env.");
+      } else if (state === "unsupported") {
+        setDevicePushNotice("Este navegador no soporta Web Push aquí. En iPhone, instala la PWA con Compartir → Añadir a pantalla de inicio y ábrela desde ahí.");
+      } else if (state === "push-service") {
+        setDevicePushNotice("El navegador no pudo conectarse al servicio push (revisa VPN, DNS bloqueador o red)." + (lastPushError ? ` (${lastPushError})` : ""));
+      } else {
+        setDevicePushNotice("No se pudo activar ahora. Intenta recargar la PWA e intentar nuevamente.");
+      }
+    });
+  }
+
+  function testDevicePush() {
+    setDevicePushNotice("");
+    void act(async () => {
+      const res = await adminApi<{ configured: boolean; devices: number; registered: number }>(path + "/push/test", { method: "POST" });
+      if (!res.configured) {
+        setDevicePushNotice("El backend no tiene claves VAPID configuradas aún.");
+      } else if (res.devices > 0) {
+        setDevicePushNotice(`Enviada notificación de prueba a ${res.devices} dispositivo(s).`);
+      } else {
+        setDevicePushNotice("No se entregó a ningún dispositivo. Pulsa primero \"Activar en este dispositivo\".");
+      }
+    });
+  }
+
+  function disableDevicePush() {
+    setDevicePushNotice("");
+    void act(async () => {
+      const removed = await unsubscribeCurrentPush();
+      setDevicePushNotice(removed ? "Notificaciones Push desactivadas en este dispositivo." : "Este dispositivo no tenía suscripción activa.");
+    });
   }
 
   const connected = !!settings?.connected;
@@ -1062,6 +1110,47 @@ export default function FinanceNubiSettings() {
             })}
           </ul>
         )}
+      </section>
+
+      <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Smartphone className="size-5 text-primary" />
+            <div>
+              <h2 className="font-semibold">Notificaciones Web Push (PWA / Pantalla bloqueada)</h2>
+              <p className="text-xs text-muted-foreground">
+                Recibe recordatorios urgentes, el radar de las 8:00 AM y alertas críticas de Syncro directo en tu iPhone, Android o Mac aunque la app esté cerrada.
+              </p>
+            </div>
+          </div>
+          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${devicePushActive ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+            {devicePushActive ? "Activo en este equipo" : `${settings.webPush?.devicesCount ?? 0} disp. registrados`}
+          </span>
+        </div>
+        {!settings.webPush?.configured && (
+          <p className="text-xs text-amber-600 dark:text-amber-400">
+            Faltan <code className="rounded bg-muted px-1">VAPID_EMAIL</code>, <code className="rounded bg-muted px-1">VAPID_PUBLIC_KEY</code> y <code className="rounded bg-muted px-1">VAPID_PRIVATE_KEY</code> en <code className="rounded bg-muted px-1">backend.env</code>.
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" disabled={busy || !pushSupported()} onClick={enableDevicePush}>
+            <Bell className="size-3.5" /> {devicePushActive ? "Re-sincronizar este dispositivo" : "Activar Push en este dispositivo"}
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy || !settings.webPush?.configured} onClick={testDevicePush}>
+            Enviar alerta de prueba
+          </Button>
+          {devicePushActive && (
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={disableDevicePush}>
+              Desactivar aquí
+            </Button>
+          )}
+        </div>
+        {devicePushNotice && (
+          <p className="rounded-xl border bg-muted/30 px-3 py-2 text-xs text-foreground" role="status">{devicePushNotice}</p>
+        )}
+        <p className="text-[11px] text-muted-foreground">
+          En iPhone/iPad (iOS 16.4+): abre la PWA <strong>Syncro Finanzas</strong> desde tu pantalla de inicio y pulsa «Activar Push en este dispositivo».
+        </p>
       </section>
 
       <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
