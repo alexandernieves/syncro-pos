@@ -145,11 +145,11 @@ function normalizePersona(persona?: Partial<BotPersona> | null): BotPersona {
 
 function buildKnowledgeBlock(docs?: KnowledgeDocSummary[] | null): string {
   if (!Array.isArray(docs) || !docs.length) return '';
-  let budget = 16_000;
+  let budget = 40_000;
   const sections: string[] = [];
   for (const doc of docs) {
     if (!doc?.title || !doc?.content) continue;
-    const slice = doc.content.trim().slice(0, Math.min(6_000, budget));
+    const slice = doc.content.trim().slice(0, Math.min(24_000, budget));
     if (!slice) continue;
     sections.push(`### ${doc.title.trim()}\n${slice}`);
     budget -= slice.length;

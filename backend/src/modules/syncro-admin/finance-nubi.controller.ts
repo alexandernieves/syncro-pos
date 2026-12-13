@@ -142,6 +142,12 @@ export class FinanceNubiController {
     return this.nubi.testWebPush(req.user);
   }
 
+  @Post('reset-brain')
+  @UseGuards(JwtAuthGuard)
+  resetBrain(@Req() req: any, @Body() body?: { clearReminders?: boolean }) {
+    return this.nubi.resetBrain(req.user, body);
+  }
+
   @Post('phones')
   @UseGuards(JwtAuthGuard)
   authorize(@Req() req: any, @Body() input: unknown) {

@@ -184,6 +184,9 @@ export default function FinanceNubiSettings() {
   const [expandedDoc, setExpandedDoc] = useState<string | null>(null);
   const [devicePushActive, setDevicePushActive] = useState(false);
   const [devicePushNotice, setDevicePushNotice] = useState("");
+  const [confirmResetBrain, setConfirmResetBrain] = useState(false);
+  const [clearRemindersOnReset, setClearRemindersOnReset] = useState(false);
+  const [brainNotice, setBrainNotice] = useState("");
 
   const load = useCallback(async () => {
     const result = await adminApi<Settings>(path);
@@ -384,9 +387,33 @@ export default function FinanceNubiSettings() {
       return;
     }
     void file.text().then(text => {
-      if (!docTitle.trim()) setDocTitle(baseTitle);
-      setDocContent(text.slice(0, 8000));
+      const cleanText = text.trim().slice(0, 24_000);
+      if (!cleanText) {
+        setError("Ese archivo está vacío.");
+        return;
+      }
+      void act(async () => {
+        await adminApi(path + "/knowledge", {
+          method: "POST",
+          body: JSON.stringify({ title: docTitle.trim() || baseTitle, content: cleanText }),
+        });
+        setDocTitle("");
+        setDocContent("");
+      });
     }).catch(() => setError("No pude leer ese archivo. Usa .txt, .md, .csv o .pdf."));
+  }
+
+  function resetNubiBrain() {
+    setBrainNotice("");
+    void act(async () => {
+      await adminApi(path + "/reset-brain", {
+        method: "POST",
+        body: JSON.stringify({ clearReminders: clearRemindersOnReset }),
+      });
+      setConfirmResetBrain(false);
+      setPersonaInstructions("");
+      setBrainNotice("Cerebro reiniciado: historial, memoria persistente, instrucciones y documentos anteriores borrados. Ya puedes cargar tu nuevo .txt.");
+    });
   }
 
   function deleteKnowledgeDoc(id: string) {
@@ -552,6 +579,42 @@ export default function FinanceNubiSettings() {
               <Plus className="size-3.5" /> Guardar
             </Button>
           </form>
+          <div className="border-t pt-2.5">
+            {!confirmResetBrain ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-muted-foreground">
+                  ¿Quieres empezar de cero con información nueva? Borra memoria, historial y base de conocimiento.
+                </p>
+                <Button type="button" size="sm" variant="outline" className="text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={() => setConfirmResetBrain(true)}>
+                  <Trash2 className="size-3.5" /> Reiniciar cerebro
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs">
+                <p className="font-semibold text-destructive">
+                  Esto borrará el historial de chat, memoria guardada, instrucciones personalizadas y documentos de Base de Conocimiento (no borra tus asientos contables ni desconecta Telegram/Google).
+                </p>
+                <label className="flex items-center gap-2 text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={clearRemindersOnReset}
+                    onChange={e => setClearRemindersOnReset(e.target.checked)}
+                    className="size-3.5 accent-destructive"
+                  />
+                  Borrar también mis recordatorios pendientes
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={resetNubiBrain}>
+                    Sí, dejar cerebro en cero
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmResetBrain(false)}>
+                    Cancelar
+                  </Button>
+                </div>
+              </div>
+            )}
+            {brainNotice && <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-400" role="status">{brainNotice}</p>}
+          </div>
         </div>
       </section>
 
@@ -1068,14 +1131,14 @@ export default function FinanceNubiSettings() {
           <textarea
             value={docContent}
             onChange={e => setDocContent(e.target.value)}
-            maxLength={8000}
+            maxLength={24000}
             rows={3}
             placeholder="Pega aquí la información oficial, políticas, links o instrucciones que Nubi debe consultar siempre..."
             className="w-full rounded-xl border bg-background px-3 py-2 text-xs shadow-xs outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
             required
           />
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-muted-foreground">{docContent.length}/8000 caracteres</span>
+            <span className="text-[11px] text-muted-foreground">{docContent.length}/24000 caracteres · Al subir un .txt/.pdf se guarda directo</span>
             <Button type="submit" size="sm" disabled={busy || !docTitle.trim() || !docContent.trim()}>
               <Plus className="size-3.5" /> Guardar documento
             </Button>

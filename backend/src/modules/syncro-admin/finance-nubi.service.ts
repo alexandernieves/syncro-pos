@@ -412,7 +412,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       if (body.fileBase64.length > 6_000_000) throw new BadRequestException('El archivo es demasiado pesado (máximo ~4 MB).');
       content = await this.ai.extractDocumentText(body.fileBase64, body.mimeType);
     }
-    content = content.slice(0, 8_000);
+    content = content.slice(0, 24_000);
     if (!content) throw new BadRequestException('El documento no tiene contenido.');
 
     const scope = `personal:${user.id}`;
@@ -445,6 +445,36 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       update: { data: { ...data, knowledgeBase: next } as Prisma.InputJsonObject },
     });
     return { knowledgeBase: next };
+  }
+
+  async resetBrain(user: any, body?: { clearReminders?: boolean }) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    await this.prisma.centralFinanceBotPhone.updateMany({
+      where: { userId: user.id },
+      data: {
+        history: Prisma.DbNull,
+        memory: [],
+        pending: Prisma.DbNull,
+        fiscalDocument: null,
+        revision: { increment: 1 },
+      },
+    });
+    const scope = `personal:${user.id}`;
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+    const data = (existing?.data ?? { income: 0, grocery: 0, dining: 0, reserve: 0, payday1: 15, payday2: 31, obligations: [], debts: [] }) as Record<string, any>;
+    const currentPersona = resolveBotPersona(data);
+    const updatedData: Record<string, any> = {
+      ...data,
+      knowledgeBase: [],
+      botPersona: { ...currentPersona, instructions: '' },
+      ...(body?.clearReminders ? { nubiReminders: [] } : {}),
+    };
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope },
+      create: { scope, data: updatedData as Prisma.InputJsonObject },
+      update: { data: updatedData as Prisma.InputJsonObject },
+    });
+    return { ok: true };
   }
 
   async createReminderApi(
