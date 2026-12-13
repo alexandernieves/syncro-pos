@@ -298,6 +298,9 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       this.cleanupTimer.unref();
       this.cleanup();
     }
+    if (this.telegram.isConfigured()) {
+      void this.telegram.syncCommands().catch(() => {});
+    }
   }
 
   onModuleDestroy() {
@@ -814,6 +817,83 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       return { ok: true };
     }
 
+    if (cb?.data && typeof cb.data === 'string' && cb.data.startsWith('quick_reply:')) {
+      const businessId = cb.data.slice('quick_reply:'.length).trim();
+      if (businessId) {
+        const biz = await this.prisma.business.findUnique({ where: { id: businessId }, select: { id: true, name: true } });
+        const businessName = biz?.name || 'Cliente';
+        await this.change(row, {
+          activeUntil: minutes(30 * 24 * 60),
+          pending: { id: eventId, awaitingSupportReply: { businessId, businessName } } as Prisma.InputJsonObject,
+        });
+        await send(`✍️ Escribe tu respuesta para *${businessName}*.\n_(El próximo mensaje que envíes se preparará para enviarlo directo al chat de soporte)._`);
+      }
+      return { ok: true };
+    }
+
+    if (cb?.data && typeof cb.data === 'string' && cb.data.startsWith('shop_info:')) {
+      const orderId = cb.data.slice('shop_info:'.length).trim();
+      const order = await this.prisma.shopOrder.findUnique({
+        where: { id: orderId },
+        include: { business: { select: { id: true, name: true } }, items: true },
+      });
+      if (!order) {
+        await send('No encontré ese pedido en Syncro Shop.');
+        return { ok: true };
+      }
+      const itemsText = order.items.map(i => `• ${i.quantity}x ${i.productName} ($${Number(i.subtotal).toFixed(2)})`).join('\n');
+      const btns: TelegramInlineButton[][] = [];
+      if (order.status === 'PENDIENTE') {
+        btns.push([
+          { text: '✅ Aprobar (Transfer)', callback_data: `shop_act:APPROVE:${order.id}` },
+          { text: '❌ Rechazar', callback_data: `shop_act:REJECT:${order.id}` },
+        ]);
+      } else if (order.status === 'APROBADO' || order.status === 'EN_CAMINO') {
+        const rowBtns: TelegramInlineButton[] = [];
+        if (order.status === 'APROBADO' && order.deliveryMethod === 'DELIVERY') {
+          rowBtns.push({ text: '🚚 En camino', callback_data: `shop_act:EN_CAMINO:${order.id}` });
+        }
+        rowBtns.push({ text: '📦 Marcar entregado', callback_data: `shop_act:ENTREGADO:${order.id}` });
+        btns.push(rowBtns);
+      }
+      await send(
+        `🛒 *Pedido #${order.code} · ${order.business.name}*\n` +
+        `Estado: *${order.status}* · Total: *$${Number(order.total).toFixed(2)}*\n` +
+        `Cliente: ${order.customerName} (${order.customerPhone})\n` +
+        `Entrega: ${order.deliveryMethod}${order.address ? ` · ${order.address}` : ''}${order.paymentMethod ? `\nPago: ${order.paymentMethod}` : ''}` +
+        (itemsText ? `\n\n${itemsText}` : ''),
+        btns.length ? btns : false,
+      );
+      return { ok: true };
+    }
+
+    if (cb?.data && typeof cb.data === 'string' && cb.data.startsWith('shop_act:')) {
+      const [, rawAction, orderId] = cb.data.split(':');
+      const order = orderId ? await this.prisma.shopOrder.findUnique({
+        where: { id: orderId },
+        include: { business: { select: { id: true, name: true } } },
+      }) : null;
+      if (!order || !rawAction) {
+        await send('No encontré ese pedido.');
+        return { ok: true };
+      }
+      const opsAction: SyncroOpsAction = {
+        kind: 'update_shop_order',
+        orderId: order.id,
+        orderCode: order.code,
+        businessId: order.businessId,
+        businessName: order.business.name,
+        action: rawAction as any,
+        ...(rawAction === 'APPROVE' ? { paymentMethod: order.paymentMethod || 'TRANSFER' } : {}),
+      };
+      await this.change(row, {
+        activeUntil: minutes(30 * 24 * 60),
+        pending: { id: eventId, opsActions: [opsAction] } as Prisma.InputJsonObject,
+      });
+      await send(`${describeOpsAction(opsAction)}\n\nToca *Guardar* para aplicar este cambio.`, true);
+      return { ok: true };
+    }
+
     if (command === '/start') {
       await this.change(row, { activeUntil: minutes(30 * 24 * 60) });
       const [planRow, gcalStatus] = await Promise.all([
@@ -857,11 +937,33 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       return { ok: true };
     }
 
-    const pendingObj = row.pending as { id?: string; rows?: unknown; opsActions?: unknown; fiscal?: Prisma.InputJsonObject } | null;
-    const hasPending = Boolean(pendingObj?.id);
+    const pendingObj = row.pending as {
+      id?: string;
+      rows?: unknown;
+      opsActions?: unknown;
+      fiscal?: Prisma.InputJsonObject;
+      awaitingSupportReply?: { businessId: string; businessName: string };
+    } | null;
+    const hasPending = Boolean(pendingObj?.id && !pendingObj?.awaitingSupportReply);
     const hasAttachment = Boolean(!cb && (msg.voice || msg.audio || msg.photo?.length || msg.document));
     const isNaturalConfirm = !hasAttachment && hasPending && /^(confirmar|confirmo|confirmado|s[ií]|dale|ok|okay|listo|perfecto|claro|an[oó]talo|gu[aá]rdalo|de una|va|hagale|h[aá]gale|adelante)[\s!.,]*$/i.test(text);
-    const isNaturalCancel = !hasAttachment && hasPending && /^(cancelar|cancela|no|descartar|descarta|d[eé]jalo|olv[ií]dalo)[\s!.,]*$/i.test(text);
+    const isNaturalCancel = !hasAttachment && Boolean(pendingObj?.id) && /^(cancelar|cancela|no|descartar|descarta|d[eé]jalo|olv[ií]dalo)[\s!.,]*$/i.test(text);
+
+    if (!hasAttachment && !cb && pendingObj?.awaitingSupportReply && text && !text.startsWith('/') && !isNaturalCancel) {
+      const target = pendingObj.awaitingSupportReply;
+      const opsAction: SyncroOpsAction = {
+        kind: 'reply_support_chat',
+        businessId: target.businessId,
+        businessName: target.businessName,
+        message: text.slice(0, 2000),
+      };
+      await this.change(row, {
+        activeUntil: minutes(30 * 24 * 60),
+        pending: { id: eventId, opsActions: [opsAction] } as Prisma.InputJsonObject,
+      });
+      await send(`${describeOpsAction(opsAction)}\n\nToca *Guardar* o dime *dale* para enviárselo al cliente.`, true);
+      return { ok: true };
+    }
 
     if (isNaturalConfirm && pendingObj?.id) {
       let result: Awaited<ReturnType<typeof storeDrafts>> | null = null;
@@ -881,7 +983,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
             : [];
           const isCal = (d: FinanceDraft): d is CalendarEventDraft | UpdateCalendarEventDraft | DeleteCalendarEventDraft =>
             d.kind === 'calendarEvent' || d.kind === 'updateCalendarEvent' || d.kind === 'deleteCalendarEvent';
-          const isGmail = (d: FinanceDraft): d is GmailDraft => d.kind === 'gmailDraft';
+          const isGmail = (d: FinanceDraft): d is GmailDraft => d.kind === 'gmailDraft' || d.kind === 'gmailSend';
           calendarDrafts = validated.filter(isCal);
           gmailDrafts = validated.filter(isGmail);
           const financeOnly = validated.filter(d => !isCal(d) && !isGmail(d));
@@ -921,15 +1023,21 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
           }
         }
       }
-      let gmailDone = 0;
+      let gmailDraftDone = 0;
+      let gmailSentDone = 0;
       let gmailError = '';
       if (result && gmailDrafts.length) {
         for (const g of gmailDrafts) {
           try {
-            await this.gcal.createEmailDraft(row.userId, { to: g.to, subject: g.description, body: g.body });
-            gmailDone++;
+            if (g.kind === 'gmailSend') {
+              await this.gcal.sendEmail(row.userId, { to: g.to, subject: g.description, body: g.body });
+              gmailSentDone++;
+            } else {
+              await this.gcal.createEmailDraft(row.userId, { to: g.to, subject: g.description, body: g.body });
+              gmailDraftDone++;
+            }
           } catch (err) {
-            gmailError = err instanceof Error ? err.message : 'Error creando borrador en Gmail.';
+            gmailError = err instanceof Error ? err.message : 'Error procesando correo en Gmail.';
           }
         }
       }
@@ -937,7 +1045,8 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         const parts: string[] = [];
         if (result.saved > 0) parts.push(`${result.saved === 1 ? '1 registro guardado' : `${result.saved} registros guardados`} en Syncro Finanzas`);
         if (calendarDone > 0) parts.push(`${calendarDone === 1 ? '1 cambio aplicado' : `${calendarDone} cambios aplicados`} en Google Calendar`);
-        if (gmailDone > 0) parts.push(`${gmailDone === 1 ? '1 borrador creado' : `${gmailDone} borradores creados`} en Gmail`);
+        if (gmailDraftDone > 0) parts.push(`${gmailDraftDone === 1 ? '1 borrador creado' : `${gmailDraftDone} borradores creados`} en Gmail`);
+        if (gmailSentDone > 0) parts.push(`${gmailSentDone === 1 ? '1 correo enviado' : `${gmailSentDone} correos enviados`} por Gmail`);
         if (opsDone.length > 0) parts.push(opsDone.join(' · '));
         if (calendarError) parts.push(`⚠️ ${calendarError}`);
         if (gmailError) parts.push(`⚠️ ${gmailError}`);
@@ -981,6 +1090,19 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         });
       }
 
+      const slashPrompts: Record<string, string> = {
+        '/parte': 'Dame el parte ejecutivo completo de hoy: estado global de Syncro Central (negocios, MRR, vencimientos, inactivos), pedidos recientes de Syncro Shop, soporte sin leer y mi resumen financiero personal.',
+        '/vencidos': 'Consulta en vivo los negocios con suscripción vencida o por vencer en los próximos 7 días, ordénalos por urgencia y dime a quién cobrar o suspender primero.',
+        '/soporte': 'Revisa la bandeja de soporte sin leer y las solicitudes de módulos pendientes, resúmelos y dime qué responder primero.',
+        '/shop': 'Consulta los pedidos recientes, ingresos y productos destacados de Syncro Shop hoy y dime si hay pedidos pendientes por aprobar o entregar.',
+        '/gmail': 'Busca en mi Gmail los correos sin leer o más recientes e infórmame cuáles requieren atención o corresponden a pagos/facturas.',
+        '/agenda': 'Dime qué eventos próximos tengo en mi Google Calendar y mis compromisos financieros cercanos.',
+        '/recordatorios': 'Lista mis recordatorios activos y pendientes en Nubi con sus horas exactas.',
+      };
+      if (slashPrompts[command]) {
+        effectiveText = slashPrompts[command];
+      }
+
       const submitted = effectiveText || (media ? 'Lee este archivo y dime qué debo registrar.' : '');
       if (!submitted) return { ok: true };
 
@@ -999,36 +1121,54 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
       const allowOps = true;
       const mediaQueue: PendingTelegramMedia[] = [];
-      const output = await this.ai.respondAgentic({
-        history,
-        text: submitted,
-        media,
-        persona,
-        knowledgeDocs,
-        context: {
-          ...snapshot,
-          esNotaDeVoz: wasAudio,
-          preferenciasDelUsuario: row.memory,
-          identidadDelAgente: persona,
-          conexionesActivas: {
-            telegram: true,
-            internetGoogleSearch: this.ai.isGeminiConfigured(),
-            syncroCentralOperaciones: true,
-            syncroShop: true,
-            syncroFinanzas: true,
-            googleCalendar: gcalStatus.connected ? (gcalStatus.email || true) : false,
-            gmail: gcalStatus.gmailConnected ? (gcalStatus.email || true) : false,
-            googleSheets: gcalStatus.sheetsConnected ? (gcalStatus.email || true) : false,
-            renderImagenesPng: true,
-            generadorPdfs: true,
-            vozFishAudio: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
+      const progressMsgId = await this.telegram.sendStatusMessage(chatId, '🧠 Analizando...');
+      let lastProgressAt = Date.now();
+      let lastProgressLabel = '🧠 Analizando...';
+      const onProgress = async (statusText: string) => {
+        if (!progressMsgId || statusText === lastProgressLabel) return;
+        const nowTs = Date.now();
+        if (nowTs - lastProgressAt < 550) return;
+        lastProgressAt = nowTs;
+        lastProgressLabel = statusText;
+        await this.telegram.editMessage(chatId, progressMsgId, statusText);
+      };
+
+      let output: Awaited<ReturnType<FinanceNubiAi['respondAgentic']>>;
+      try {
+        output = await this.ai.respondAgentic({
+          history,
+          text: submitted,
+          media,
+          persona,
+          knowledgeDocs,
+          onProgress,
+          context: {
+            ...snapshot,
+            esNotaDeVoz: wasAudio,
+            preferenciasDelUsuario: row.memory,
+            identidadDelAgente: persona,
+            conexionesActivas: {
+              telegram: true,
+              internetGoogleSearch: this.ai.isGeminiConfigured(),
+              syncroCentralOperaciones: true,
+              syncroShop: true,
+              syncroFinanzas: true,
+              googleCalendar: gcalStatus.connected ? (gcalStatus.email || true) : false,
+              gmail: gcalStatus.gmailConnected ? (gcalStatus.email || true) : false,
+              googleSheets: gcalStatus.sheetsConnected ? (gcalStatus.email || true) : false,
+              renderImagenesPng: true,
+              generadorPdfs: true,
+              vozFishAudio: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
+            },
           },
-        },
-        modelOverride: selectedModel,
-        allowOps,
-        wasAudio,
-        runTool: (name, args) => this.ops.runTool(name, args, { scope, userId: row.userId, allowOps, mediaQueue }),
-      });
+          modelOverride: selectedModel,
+          allowOps,
+          wasAudio,
+          runTool: (name, args) => this.ops.runTool(name, args, { scope, userId: row.userId, allowOps, mediaQueue }),
+        });
+      } finally {
+        if (progressMsgId) void this.telegram.deleteMessage(chatId, progressMsgId);
+      }
       void this.recordAiUsage(row.userId, output.usage, false);
 
       let drafts: FinanceDraft[] = [];
@@ -1762,7 +1902,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
             text: true,
             type: true,
             sender: { select: { name: true, email: true } },
-            conversation: { select: { business: { select: { name: true } } } },
+            conversation: { select: { businessId: true, business: { select: { name: true } } } },
           },
         }),
         this.prisma.moduleRequest.findMany({
@@ -1782,6 +1922,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
           orderBy: { createdAt: 'asc' },
           take: 10,
           select: {
+            id: true,
             code: true,
             customerName: true,
             total: true,
@@ -1798,10 +1939,17 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       });
 
       const alerts: string[] = [];
+      const quickButtons: TelegramInlineButton[][] = [];
+      const seenReplyBiz = new Set<string>();
       for (const m of newSupport) {
         const biz = m.conversation?.business?.name || 'Cliente';
+        const bizId = m.conversation?.businessId;
         const preview = m.text ? m.text.slice(0, 140) : `[${m.type || 'Archivo'}]`;
         alerts.push(`💬 *Soporte nuevo · ${biz}*\n${m.sender?.name || m.sender?.email || 'Usuario'}: "${preview}"`);
+        if (bizId && !seenReplyBiz.has(bizId) && quickButtons.length < 3) {
+          seenReplyBiz.add(bizId);
+          quickButtons.push([{ text: `↩️ Responder a ${biz.slice(0, 20)}`, callback_data: `quick_reply:${bizId}` }]);
+        }
       }
       for (const r of newRequests) {
         alerts.push(`🧩 *Solicitud de módulo · ${r.business?.name || 'Negocio'}*\n${r.title}${r.moduleCode ? ` (${r.moduleCode})` : ''}`);
@@ -1813,12 +1961,15 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         alerts.push(
           `🛒 *Nuevo pedido Syncro Shop · ${o.business?.name || 'Tienda'}*\nPedido #${o.code} · ${o.customerName} · *$${Number(o.total || 0).toFixed(2)}* (${o.deliveryMethod}${o.paymentMethod ? ` · ${o.paymentMethod}` : ''})`,
         );
+        if (quickButtons.length < 4) {
+          quickButtons.push([{ text: `👁️ Ver pedido #${o.code}`, callback_data: `shop_info:${o.id}` }]);
+        }
       }
 
       if (!alerts.length) return;
       const body = `⚡ *Alerta en tiempo real · Syncro Central*\n\n${alerts.join('\n\n')}`;
       for (const row of tgRows) {
-        await this.telegram.send(row.phone.slice(3), body).catch(() => {});
+        await this.telegram.send(row.phone.slice(3), body, quickButtons.length ? quickButtons : false).catch(() => {});
       }
       if (pushAdmins.length) {
         const plainSummary = alerts
@@ -1839,6 +1990,48 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       // Never crash cron on transient query errors
     } finally {
       this.realtimeBusy = false;
+    }
+  }
+
+  @Cron('0 13,18 * * *', { timeZone: 'America/Caracas' })
+  async checkBusinessAnomalies() {
+    const hasTelegram = this.telegram.isConfigured();
+    const hasPush = this.push.configured;
+    if (!hasTelegram && !hasPush) return;
+    const anomalies = await this.ops.getAnomaliesReport().catch(() => []);
+    if (!anomalies.length) return;
+
+    const [tgRows, pushAdmins] = await Promise.all([
+      hasTelegram
+        ? this.prisma.centralFinanceBotPhone.findMany({
+            where: { phone: { startsWith: 'tg:' } },
+            select: { phone: true },
+            distinct: ['phone'],
+          })
+        : Promise.resolve([] as { phone: string }[]),
+      hasPush
+        ? this.prisma.user.findMany({
+            where: { role: 'syncropos', pushSubscriptions: { some: {} } },
+            select: { id: true },
+          })
+        : Promise.resolve([] as { id: string }[]),
+    ]);
+
+    const body = `🕵️ *Detector de anomalías · Nubi (Jefe de operaciones)*\n\n${anomalies.join('\n')}\n\nSi quieres que investigue alguno a fondo o tome acción, dime cuál.`;
+    for (const row of tgRows) {
+      await this.telegram.send(row.phone.slice(3), body).catch(() => {});
+    }
+    if (pushAdmins.length) {
+      const plain = anomalies.map(a => a.replace(/[*_`•]/g, '').trim()).join(' · ').slice(0, 220);
+      for (const admin of pushAdmins) {
+        void this.push.sendToUser(admin.id, {
+          title: '🕵️ Nubi detectó anomalías en Syncro',
+          body: plain,
+          icon: '/finance-nubi-192.png',
+          url: '/finanzas/nubi-whatsapp',
+          tag: 'nubi-anomalies',
+        });
+      }
     }
   }
 

@@ -13,9 +13,10 @@ import { SyncroAdminController } from './syncro-admin.controller';
 import { PrismaModule } from '../prisma/prisma.module';
 import { BusinessModulesModule } from '../business-modules/business-modules.module';
 import { ChatModule } from '../chat/chat.module';
+import { StorefrontModule } from '../storefront/storefront.module';
 
 @Module({
-  imports: [PrismaModule, BusinessModulesModule, SettingsModule, ChatModule],
+  imports: [PrismaModule, BusinessModulesModule, SettingsModule, ChatModule, StorefrontModule],
   controllers: [SyncroAdminController, CentralFinanceController, FinanceNubiController],
   providers: [SyncroAdminService, FinanceNubiService, FinanceNubiAi, FinanceNubiOpsService, FinanceNubiTransport, FinanceNubiTelegramTransport, FinanceGoogleCalendarService],
   exports: [SyncroAdminService],

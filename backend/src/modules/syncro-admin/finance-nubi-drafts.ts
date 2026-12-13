@@ -106,6 +106,10 @@ export type GmailDraft = Common & {
   kind: 'gmailDraft';
   to: string;
   body: string;
+} | Common & {
+  kind: 'gmailSend';
+  to: string;
+  body: string;
 };
 export type FinanceDraft =
   | LedgerDraft
@@ -218,10 +222,10 @@ export function validateDrafts(proposed: unknown, today: string): FinanceDraft[]
       if (!eventId) throw new Error('Indica qué evento del calendario quieres cancelar.');
       return { kind, eventId, date, description };
     }
-    if (kind === 'gmailDraft') {
+    if (kind === 'gmailDraft' || kind === 'gmailSend') {
       const to = typeof row.to === 'string' && row.to.includes('@') ? row.to.trim().slice(0, 200) : '';
       const body = typeof row.body === 'string' && row.body.trim() ? row.body.trim().slice(0, 4000) : '';
-      if (!to || !body) throw new Error('Indica el destinatario (correo) y el texto del borrador para Gmail.');
+      if (!to || !body) throw new Error('Indica el destinatario (correo) y el texto del correo para Gmail.');
       return { kind, date, description, to, body };
     }
     if (kind === 'deleteObligation') {
@@ -359,8 +363,8 @@ export function describeDraft(row: FinanceDraft) {
   if (row.kind === 'deleteCalendarEvent') {
     return `Cancelar en Google Calendar · ${row.description} (${row.date})`;
   }
-  if (row.kind === 'gmailDraft') {
-    return `Borrador Gmail para ${row.to} · Asunto: ${row.description}`;
+  if (row.kind === 'gmailDraft' || row.kind === 'gmailSend') {
+    return `${row.kind === 'gmailSend' ? 'Enviar correo Gmail a' : 'Borrador Gmail para'} ${row.to} · Asunto: ${row.description}`;
   }
   if (row.kind === 'deleteObligation') {
     const amt = row.matchCents != null ? ` · $${(row.matchCents / 100).toFixed(2)}` : '';

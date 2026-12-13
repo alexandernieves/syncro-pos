@@ -69,7 +69,24 @@ export class FinanceNubiTelegramTransport {
       allowed_updates: ['message', 'callback_query'],
       drop_pending_updates: false,
     });
+    await this.syncCommands().catch(() => {});
     return this.status();
+  }
+
+  async syncCommands() {
+    if (!this.isConfigured()) return;
+    await this.api('setMyCommands', {
+      commands: [
+        { command: 'parte', description: 'Parte ejecutivo completo de Syncro hoy' },
+        { command: 'vencidos', description: 'Clientes con suscripción vencida o por vencer' },
+        { command: 'soporte', description: 'Mensajes de soporte sin leer y solicitudes' },
+        { command: 'shop', description: 'Pedidos recientes e ingresos de Syncro Shop' },
+        { command: 'gmail', description: 'Resumen de correos sin leer en Gmail' },
+        { command: 'agenda', description: 'Próximos eventos en Google Calendar' },
+        { command: 'recordatorios', description: 'Ver recordatorios activos' },
+        { command: 'limpiar', description: 'Iniciar tema nuevo' },
+      ],
+    }, 8_000);
   }
 
   async disconnect() {
@@ -136,6 +153,36 @@ export class FinanceNubiTelegramTransport {
         });
       }
     }
+  }
+
+  async sendStatusMessage(chatId: string, text: string): Promise<number | null> {
+    if (!this.isConfigured()) return null;
+    try {
+      const res = await this.api('sendMessage', {
+        chat_id: chatId,
+        text: this.toHtml(text.slice(0, 3800)),
+        parse_mode: 'HTML',
+        disable_notification: true,
+      }, 6_000);
+      return typeof res?.message_id === 'number' ? res.message_id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async editMessage(chatId: string, messageId: number, text: string): Promise<void> {
+    if (!this.isConfigured()) return;
+    await this.api('editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text: this.toHtml(text.slice(0, 3800)),
+      parse_mode: 'HTML',
+    }, 6_000).catch(() => {});
+  }
+
+  async deleteMessage(chatId: string, messageId: number): Promise<void> {
+    if (!this.isConfigured()) return;
+    await this.api('deleteMessage', { chat_id: chatId, message_id: messageId }, 5_000).catch(() => {});
   }
 
   async sendAudio(

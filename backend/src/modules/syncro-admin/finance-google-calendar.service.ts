@@ -48,6 +48,7 @@ const SCOPE = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/gmail.send',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/userinfo.email',
@@ -670,8 +671,7 @@ export class FinanceGoogleCalendarService {
     return { updatedRows: Number(json?.updates?.updatedRows ?? rows.length) };
   }
 
-  async createEmailDraft(userId: string, input: { to: string; subject: string; body: string }): Promise<{ id: string }> {
-    const token = await this.requireGmailToken(userId);
+  private encodeMimeEmail(input: { to: string; subject: string; body: string }): string {
     const to = String(input.to || '').replace(/[\r\n]+/g, ' ').trim();
     const subject = String(input.subject || '').replace(/[\r\n]+/g, ' ').trim();
     const body = String(input.body || '').trim();
@@ -688,7 +688,12 @@ export class FinanceGoogleCalendarService {
       '',
       body,
     ].join('\r\n');
-    const raw = Buffer.from(mime, 'utf8').toString('base64url');
+    return Buffer.from(mime, 'utf8').toString('base64url');
+  }
+
+  async createEmailDraft(userId: string, input: { to: string; subject: string; body: string }): Promise<{ id: string }> {
+    const token = await this.requireGmailToken(userId);
+    const raw = this.encodeMimeEmail(input);
     const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -700,6 +705,22 @@ export class FinanceGoogleCalendarService {
     }
     const json = await res.json().catch(() => null);
     return { id: String(json?.id || 'draft') };
+  }
+
+  async sendEmail(userId: string, input: { to: string; subject: string; body: string }): Promise<{ id: string }> {
+    const token = await this.requireGmailToken(userId);
+    const raw = this.encodeMimeEmail(input);
+    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) {
+      throw new Error(this.parseGmailError(res.status, await res.text().catch(() => '')));
+    }
+    const json = await res.json().catch(() => null);
+    return { id: String(json?.id || 'sent') };
   }
 }
 

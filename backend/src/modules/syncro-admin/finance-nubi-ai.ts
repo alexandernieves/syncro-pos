@@ -29,9 +29,10 @@ export type OpenRouterKeyInfo = {
   limitRemaining: number | null;
 };
 
-export const defaultFinanceModel = 'gemini:gemini-3.5-flash-lite';
+export const defaultFinanceModel = 'gemini:auto';
 export const financeModelOptions = [
-  { id: 'gemini:gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite · Directo Google AI (Recomendado · Internet + Audio/PDF)' },
+  { id: 'gemini:auto', label: 'Gemini Auto · Enrutador Inteligente (Flash-Lite + Flash + Pro anti-429 · Recomendado)' },
+  { id: 'gemini:gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite · Directo Google AI (Rápido · Internet + Audio/PDF)' },
   { id: 'gemini:gemini-3.5-flash', label: 'Gemini 3.5 Flash · Directo Google AI (Avanzado + Internet)' },
   { id: 'gemini:gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro · Directo Google AI (Máximo razonamiento)' },
   { id: 'google/gemini-2.5-flash', label: 'OpenRouter · Gemini 2.5 Flash' },
@@ -202,8 +203,8 @@ ${allowOps ? `- \`syncro_company_overview\`: estado global en vivo de toda la em
 - \`syncro_business_detail\`: ficha profunda de un negocio (usuarios, últimos accesos \`lastSeen\`, módulos, sucursales, pagos de suscripción, ventas, notas y auditoría).
 - \`syncro_support_inbox\`: mensajes de soporte sin leer y solicitudes de módulos pendientes.
 - \`syncro_recent_audit\`: últimos eventos en la bitácora de auditoría de Syncro.` : ''}
-- \`propose_finance_drafts\`: prepara movimientos financieros, deudas, activos/pasivos, mercado, eventos de Google Calendar o borradores de correo en Gmail (\`gmailDraft\`) para que el usuario apruebe con ✅ Guardar.
-${allowOps ? `- \`propose_syncro_ops_actions\`: prepara acciones administrativas reales en Syncro Central (suspender negocio, activar, pasar a prueba, registrar pago de suscripción, editar plan/cuota o activar/pausar un módulo) para que el usuario apruebe con ✅ Guardar. IMPORTANTE: antes de proponer una acción sobre un negocio, consulta primero su \`businessId\` real con \`syncro_search_businesses\` o \`syncro_business_detail\`.` : ''}
+- \`propose_finance_drafts\`: prepara movimientos financieros, deudas, activos/pasivos, mercado, eventos de Google Calendar, borradores de correo (\`gmailDraft\`) o envío real de correo por Gmail (\`gmailSend\`: { kind: "gmailSend", date, description: asunto, to, body }) para que el usuario apruebe con ✅ Guardar.
+${allowOps ? `- \`propose_syncro_ops_actions\`: prepara acciones administrativas reales en Syncro Central (suspender negocio, activar, pasar a prueba, registrar pago de suscripción, editar plan/cuota, activar/pausar un módulo, responder al chat de soporte con \`reply_support_chat\`, o aprobar/avanzar/entregar/rechazar/cancelar pedidos de Syncro Shop con \`update_shop_order\`) para que el usuario apruebe con ✅ Guardar. IMPORTANTE: antes de proponer una acción sobre un negocio o pedido, consulta primero su \`businessId\` / \`orderId\` real con las herramientas de lectura.` : ''}
 - \`save_user_preference\`: guarda en memoria de largo plazo una preferencia, meta o regla importante que el usuario mencione.
 
 REGLAS PARA DRAFTS FINANCIEROS Y FISCALES:
@@ -261,6 +262,7 @@ export type AgentRespondParams = {
   wasAudio?: boolean;
   persona?: Partial<BotPersona> | null;
   knowledgeDocs?: KnowledgeDocSummary[] | null;
+  onProgress?: (statusText: string) => void | Promise<void>;
   runTool?: ToolExecutor;
 };
 
@@ -291,10 +293,31 @@ export class FinanceNubiAi {
     return this.isGeminiConfigured() || this.isOpenRouterConfigured();
   }
 
-  resolveModel(modelOverride?: string): { provider: 'gemini' | 'openrouter'; model: string; displayId: string } {
+  private pickAutoGeminiModel(text = '', hasMedia = false): string {
+    const t = text.trim();
+    if (/\b(estrategi|consejo|auditor|arquitectur|eval[uú]a|plan de|rentabilidad|roadmap|por qu[eé] deber|recomi[eé]ndame|an[aá]lisis profundo)\b/i.test(t)) {
+      return 'gemini-3.1-pro-preview';
+    }
+    if (hasMedia || t.length > 260 || /\b(analiza|comparativa|comparar|redacta|contrato|propuesta|estado de cuenta|balance|parte|vencidos)\b/i.test(t)) {
+      return 'gemini-3.5-flash';
+    }
+    return 'gemini-3.5-flash-lite';
+  }
+
+  resolveModel(modelOverride?: string, promptText = '', hasMedia = false): { provider: 'gemini' | 'openrouter'; model: string; displayId: string } {
     const raw = (modelOverride || '').trim();
     const envModel = (process.env.SYNCRO_FINANCE_GEMINI_MODEL || process.env.SYNCRO_FINANCE_OPENROUTER_MODEL || '').trim();
     const chosen = raw || envModel || (this.isGeminiConfigured() ? defaultFinanceModel : defaultOpenRouterModel);
+
+    if (chosen === 'gemini:auto') {
+      if (this.isGeminiConfigured()) {
+        const picked = this.pickAutoGeminiModel(promptText, hasMedia);
+        return { provider: 'gemini', model: picked, displayId: `gemini:${picked}` };
+      }
+      if (this.isOpenRouterConfigured()) {
+        return { provider: 'openrouter', model: defaultOpenRouterModel, displayId: defaultOpenRouterModel };
+      }
+    }
 
     if (chosen.startsWith('gemini:')) {
       if (this.isGeminiConfigured()) {
@@ -359,7 +382,7 @@ export class FinanceNubiAi {
       }
       lastStatus = response.status;
       lastErr = await response.text().catch(() => '');
-      if (response.status === 404) {
+      if (response.status === 404 || response.status === 429 || response.status === 503 || response.status === 500) {
         continue;
       }
       throw new ServiceUnavailableException(`Gemini (${candidateModel}) respondió ${response.status}: ${lastErr.slice(0, 220)}`);
@@ -938,7 +961,7 @@ export class FinanceNubiAi {
           properties: {
             drafts: {
               type: 'ARRAY',
-              description: 'Lista de objetos draft (income, expense, transfer, payment, expectedIncome, updateObligation, deleteObligation, debt, updateDebt, deleteDebt, payDebt, deleteEntry, adjustBalance, planLimits, goal, goalContribution, asset, liability, assetCapital, marketItem, closeMarket, calendarEvent, updateCalendarEvent, deleteCalendarEvent, gmailDraft). Para gmailDraft usa: { kind: "gmailDraft", date: hoy, description: asunto, to: correo, body: contenido }.',
+              description: 'Lista de objetos draft (income, expense, transfer, payment, expectedIncome, updateObligation, deleteObligation, debt, updateDebt, deleteDebt, payDebt, deleteEntry, adjustBalance, planLimits, goal, goalContribution, asset, liability, assetCapital, marketItem, closeMarket, calendarEvent, updateCalendarEvent, deleteCalendarEvent, gmailDraft, gmailSend). Para gmailDraft o gmailSend usa: { kind: "gmailDraft" | "gmailSend", date: hoy, description: asunto, to: correo, body: contenido }.',
               items: { type: 'OBJECT' },
             },
           },
@@ -1023,13 +1046,13 @@ export class FinanceNubiAi {
         },
         {
           name: 'propose_syncro_ops_actions',
-          description: 'Prepara acciones reales en Syncro Central para confirmar con ✅ Guardar: suspend_business, activate_business, trial_business, register_subscription_payment, update_business_subscription o apply_business_module.',
+          description: 'Prepara acciones reales en Syncro Central para confirmar con ✅ Guardar: suspend_business, activate_business, trial_business, register_subscription_payment, update_business_subscription, apply_business_module, reply_support_chat ({ kind: "reply_support_chat", businessId, businessName, message }), o update_shop_order ({ kind: "update_shop_order", orderId, orderCode, businessId, businessName, action: "APPROVE" | "REJECT" | "EN_CAMINO" | "ENTREGADO" | "CANCEL", paymentMethod?, reason? }).',
           parameters: {
             type: 'OBJECT',
             properties: {
               actions: {
                 type: 'ARRAY',
-                description: 'Lista de acciones operativas sobre negocios. Usa siempre el businessId UUID real obtenido de syncro_search_businesses o syncro_business_detail.',
+                description: 'Lista de acciones operativas sobre negocios, soporte o pedidos de Syncro Shop. Usa siempre IDs UUID reales obtenidos de las herramientas de lectura.',
                 items: { type: 'OBJECT' },
               },
             },
@@ -1071,7 +1094,38 @@ export class FinanceNubiAi {
     const tools = [{ functionDeclarations: this.geminiFunctionDeclarations(allowOps) }];
     let activeModel = geminiModel;
 
+    const toolLabel = (fn: string): string => {
+      switch (fn) {
+        case 'web_search': return '🌐 Buscando información en Google...';
+        case 'read_webpage': return '🌐 Leyendo página web...';
+        case 'gmail_search': return '📧 Buscando en tu Gmail...';
+        case 'gmail_read': return '📧 Leyendo correo de Gmail...';
+        case 'gmail_read_attachment': return '📎 Analizando archivo adjunto de Gmail...';
+        case 'gsheets_create': return '📊 Creando hoja de Google Sheets...';
+        case 'gsheets_read':
+        case 'gsheets_append': return '📊 Actualizando Google Sheets...';
+        case 'nubi_render_image': return '🎨 Renderizando imagen PNG...';
+        case 'nubi_generate_ai_image': return '🖼️ Generando imagen con IA...';
+        case 'nubi_generate_pdf': return '📄 Generando documento PDF...';
+        case 'nubi_create_reminder':
+        case 'nubi_list_reminders':
+        case 'nubi_update_reminder': return '⏰ Gestionando recordatorios...';
+        case 'syncro_company_overview': return '🏢 Consultando estado global de Syncro...';
+        case 'syncro_shop_overview': return '🛒 Consultando pedidos y ventas de Syncro Shop...';
+        case 'syncro_search_businesses':
+        case 'syncro_business_detail': return '🔎 Revisando ficha de negocio en Syncro...';
+        case 'syncro_support_inbox': return '💬 Revisando bandeja de soporte...';
+        case 'syncro_recent_audit': return '📋 Revisando auditoría de Syncro...';
+        case 'syncro_finance_ledger': return '💰 Consultando libro diario de Finanzas...';
+        default: return '⚙️ Procesando información...';
+      }
+    };
+
     for (let step = 0; step < 8; step++) {
+      if (step === 0 && params.onProgress) {
+        const modelTag = activeModel.includes('pro') ? 'Pro' : activeModel.includes('lite') ? 'Flash-Lite' : 'Flash';
+        await Promise.resolve(params.onProgress(`🧠 Analizando (${modelTag})...`)).catch(() => {});
+      }
       const { data, model: usedModel } = await this.callGeminiGenerate(
         activeModel,
         {
@@ -1105,6 +1159,9 @@ export class FinanceNubiAi {
         const fc = part.functionCall;
         const name = String(fc?.name || '');
         const args = (fc?.args && typeof fc.args === 'object' ? fc.args : {}) as Record<string, any>;
+        if (params.onProgress && name !== 'propose_finance_drafts' && name !== 'propose_syncro_ops_actions' && name !== 'save_user_preference') {
+          await Promise.resolve(params.onProgress(toolLabel(name))).catch(() => {});
+        }
 
         let toolResult: unknown;
         if (name === 'propose_finance_drafts') {
@@ -1168,7 +1225,7 @@ export class FinanceNubiAi {
   }
 
   async respondAgentic(params: AgentRespondParams): Promise<AgentRespondResult> {
-    const resolved = this.resolveModel(params.modelOverride);
+    const resolved = this.resolveModel(params.modelOverride, params.text, Boolean(params.media));
 
     // Fiscal OCR strictly expects the structured fiscal JSON object
     if (params.context?.modoFiscal) {

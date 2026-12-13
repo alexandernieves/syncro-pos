@@ -8,6 +8,8 @@ import { ModuleRequestsService } from '../business-modules/module-requests.servi
 import { FinanceNubiAi, type AiCallUsage } from './finance-nubi-ai';
 import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
 import { renderCardImagePng, renderExecutivePdf, renderSvgImagePng } from './finance-nubi-media';
+import { ChatGateway } from '../chat/chat.gateway';
+import { StorefrontService } from '../storefront/storefront.service';
 
 export type PendingTelegramMedia = {
   kind: 'photo' | 'document';
@@ -106,9 +108,26 @@ export type SyncroOpsAction =
       action: ModuleAction;
       days?: number;
       message?: string;
+    }
+  | {
+      kind: 'reply_support_chat';
+      businessId: string;
+      businessName: string;
+      message: string;
+    }
+  | {
+      kind: 'update_shop_order';
+      orderId: string;
+      orderCode: string;
+      businessId: string;
+      businessName: string;
+      action: 'APPROVE' | 'REJECT' | 'EN_CAMINO' | 'ENTREGADO' | 'CANCEL';
+      paymentMethod?: string;
+      reason?: string;
     };
 
 const VALID_MODULE_ACTIONS = new Set<ModuleAction>(['ACTIVATE', 'TRIAL', 'EXTEND_TRIAL', 'PAUSE', 'REMOVE']);
+const VALID_SHOP_ACTIONS = new Set(['APPROVE', 'REJECT', 'EN_CAMINO', 'ENTREGADO', 'CANCEL']);
 
 function assertPublicHttpUrl(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) throw new BadRequestException('URL inválida');
@@ -212,6 +231,31 @@ export function validateOpsActions(raw: unknown): SyncroOpsAction[] {
         });
         break;
       }
+      case 'reply_support_chat': {
+        const message = typeof a.message === 'string' ? a.message.trim().slice(0, 2000) : '';
+        if (!message) throw new BadRequestException('Escribe el mensaje que quieres responder en Soporte.');
+        out.push({ kind: 'reply_support_chat', businessId, businessName, message });
+        break;
+      }
+      case 'update_shop_order': {
+        const orderId = typeof a.orderId === 'string' ? a.orderId.trim() : '';
+        const orderCode = typeof a.orderCode === 'string' && a.orderCode.trim() ? a.orderCode.trim().slice(0, 40) : orderId.slice(0, 8);
+        const action = String(a.action ?? '').toUpperCase() as 'APPROVE' | 'REJECT' | 'EN_CAMINO' | 'ENTREGADO' | 'CANCEL';
+        if (!orderId || !VALID_SHOP_ACTIONS.has(action)) {
+          throw new BadRequestException('Pedido o acción de Syncro Shop inválida.');
+        }
+        out.push({
+          kind: 'update_shop_order',
+          orderId,
+          orderCode,
+          businessId,
+          businessName,
+          action,
+          ...(typeof a.paymentMethod === 'string' && a.paymentMethod.trim() ? { paymentMethod: a.paymentMethod.trim().toUpperCase() } : {}),
+          ...(typeof a.reason === 'string' && a.reason.trim() ? { reason: a.reason.trim().slice(0, 300) } : {}),
+        });
+        break;
+      }
       default:
         throw new BadRequestException(`Acción operativa no reconocida: ${String(a.kind)}`);
     }
@@ -233,6 +277,10 @@ export function describeOpsAction(a: SyncroOpsAction): string {
       return `📝 Actualizar suscripción de *${a.businessName}*${a.subscription ? ` · Plan ${a.subscription}` : ''}${a.monthlyFee != null ? ` · $${a.monthlyFee}/mes` : ''}`;
     case 'apply_business_module':
       return `🧩 Módulo *${a.moduleCode}* en *${a.businessName}*: ${a.action}${a.days ? ` (${a.days} días)` : ''}`;
+    case 'reply_support_chat':
+      return `💬 Responder en Soporte a *${a.businessName}*: "${a.message.slice(0, 120)}${a.message.length > 120 ? '…' : ''}"`;
+    case 'update_shop_order':
+      return `🛒 Pedido Shop *#${a.orderCode}* (${a.businessName}): ${a.action}${a.paymentMethod ? ` · ${a.paymentMethod}` : ''}${a.reason ? ` (${a.reason})` : ''}`;
   }
 }
 
@@ -245,7 +293,89 @@ export class FinanceNubiOpsService {
     private readonly requests: ModuleRequestsService,
     private readonly ai: FinanceNubiAi,
     private readonly gcal: FinanceGoogleCalendarService,
+    private readonly chatGateway: ChatGateway,
+    private readonly storefront: StorefrontService,
   ) {}
+
+  async getAnomaliesReport(): Promise<string[]> {
+    const now = Date.now();
+    const twoHoursAgo = new Date(now - 2 * 3_600_000);
+    const dayAgo = new Date(now - 24 * 3_600_000);
+    const twoDaysAgo = new Date(now - 48 * 3_600_000);
+    const d7 = new Date(now - 7 * 86_400_000);
+    const d28 = new Date(now - 28 * 86_400_000);
+
+    const [staleSupport, paidStillSuspended, recentSales] = await Promise.all([
+      this.prisma.message.findMany({
+        where: {
+          isRead: false,
+          createdAt: { lt: twoHoursAgo, gt: dayAgo },
+          sender: { role: { not: 'syncropos' } },
+        },
+        take: 6,
+        orderBy: { createdAt: 'asc' },
+        select: {
+          text: true,
+          conversation: { select: { business: { select: { name: true } } } },
+        },
+      }).catch(() => []),
+      this.prisma.subscriptionPayment.findMany({
+        where: {
+          createdAt: { gte: twoDaysAgo },
+          business: { status: 'SUSPENDED' },
+        },
+        take: 5,
+        select: {
+          amount: true,
+          business: { select: { name: true } },
+        },
+      }).catch(() => []),
+      this.prisma.sale.findMany({
+        where: { createdAt: { gte: d28 }, branch: { business: { status: 'ACTIVE' } } },
+        select: {
+          total: true,
+          createdAt: true,
+          branch: { select: { businessId: true, business: { select: { name: true } } } },
+        },
+      }).catch(() => []),
+    ]);
+
+    const lines: string[] = [];
+    if (staleSupport.length) {
+      const names = Array.from(new Set(staleSupport.map(s => s.conversation?.business?.name || 'Cliente'))).slice(0, 4);
+      lines.push(`• *Soporte sin atender (>2h):* ${staleSupport.length} mensaje(s) de ${names.join(', ')}`);
+    }
+    if (paidStillSuspended.length) {
+      const names = paidStillSuspended.map(p => `${p.business.name} ($${Number(p.amount).toFixed(2)})`).join(', ');
+      lines.push(`• *Pagó hace <48h pero sigue SUSPENDIDO:* ${names}`);
+    }
+
+    const statsByBiz = new Map<string, { name: string; last7: number; prev21: number }>();
+    for (const s of recentSales) {
+      const bizId = s.branch?.businessId;
+      if (!bizId) continue;
+      let rec = statsByBiz.get(bizId);
+      if (!rec) {
+        rec = { name: s.branch.business?.name || 'Negocio', last7: 0, prev21: 0 };
+        statsByBiz.set(bizId, rec);
+      }
+      if (s.createdAt >= d7) rec.last7 += Number(s.total || 0);
+      else rec.prev21 += Number(s.total || 0);
+    }
+    const drops: string[] = [];
+    for (const rec of statsByBiz.values()) {
+      const weeklyBaseline = rec.prev21 / 3;
+      if (weeklyBaseline >= 100 && rec.last7 < weeklyBaseline * 0.35) {
+        const pctDrop = Math.round((1 - rec.last7 / weeklyBaseline) * 100);
+        drops.push(`${rec.name} (-${pctDrop}%)`);
+      }
+    }
+    if (drops.length) {
+      lines.push(`• *Caída fuerte de ventas (7d vs promedio):* ${drops.slice(0, 4).join(', ')}`);
+    }
+
+    return lines;
+  }
 
   async getMorningOpsBriefing(): Promise<string[]> {
     const [allBusinesses, unreadCount, pendingReqs] = await Promise.all([
@@ -326,6 +456,24 @@ export class FinanceNubiOpsService {
           adminId,
         );
         return `Módulo ${a.moduleCode} (${a.action}) aplicado en ${a.businessName}`;
+      case 'reply_support_chat':
+        await this.chatGateway.notifyBusiness(a.businessId, adminId, a.message);
+        return `Respuesta enviada al chat de soporte de ${a.businessName}`;
+      case 'update_shop_order':
+        if (a.action === 'APPROVE') {
+          await this.storefront.approveOrder(a.businessId, a.orderId, adminId, a.paymentMethod || 'TRANSFER');
+          return `Pedido Shop #${a.orderCode} aprobado (venta registrada)`;
+        }
+        if (a.action === 'REJECT') {
+          await this.storefront.rejectOrder(a.businessId, a.orderId, adminId, a.reason || 'Pedido rechazado desde administración');
+          return `Pedido Shop #${a.orderCode} rechazado`;
+        }
+        if (a.action === 'CANCEL') {
+          await this.storefront.cancelOrder(a.businessId, a.orderId, adminId, a.reason || 'Cancelado desde Syncro Central');
+          return `Pedido Shop #${a.orderCode} cancelado`;
+        }
+        await this.storefront.advanceOrder(a.businessId, a.orderId, adminId, a.action);
+        return `Pedido Shop #${a.orderCode} actualizado a ${a.action}`;
     }
   }
 
