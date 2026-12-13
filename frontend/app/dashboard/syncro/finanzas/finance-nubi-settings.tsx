@@ -115,7 +115,7 @@ type Settings = {
   aiConfigured: boolean;
   geminiConfigured?: boolean;
   openRouterConfigured?: boolean;
-  googleCalendar?: { configured: boolean; connected: boolean; gmailConnected?: boolean; email: string | null };
+  googleCalendar?: { configured: boolean; connected: boolean; gmailConnected?: boolean; sheetsConnected?: boolean; email: string | null };
   aiUsage?: AiUsage | null;
   openRouterKey?: OpenRouterKeyInfo | null;
   geminiStatus?: GeminiStatus | null;
@@ -1065,9 +1065,9 @@ export default function FinanceNubiSettings() {
       </section>
 
       <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
-        <div className="flex items-center gap-2"><CalendarDays className="size-5 text-primary" /><h2 className="font-semibold">Google Workspace (Calendar + Gmail)</h2></div>
+        <div className="flex items-center gap-2"><CalendarDays className="size-5 text-primary" /><h2 className="font-semibold">Google Workspace (Calendar + Gmail + Sheets)</h2></div>
         <p className="text-sm text-muted-foreground">
-          Conecta tu cuenta de Google para que Nubi agende reuniones en Google Calendar, busque correos/facturas en tu Gmail y prepare borradores por Telegram o WhatsApp.
+          Conecta tu cuenta de Google para que Nubi agende reuniones, busque correos/adjuntos PDF en Gmail y exporte reportes a Google Sheets.
         </p>
         {settings.googleCalendar?.connected ? (
           <div className="space-y-2.5 rounded-xl border bg-muted/30 p-3">
@@ -1081,12 +1081,15 @@ export default function FinanceNubiSettings() {
                     <CalendarDays className="size-3" /> Calendar activo
                   </span>
                   <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ${settings.googleCalendar.gmailConnected ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
-                    <Mail className="size-3" /> {settings.googleCalendar.gmailConnected ? "Gmail activo" : "Gmail pendiente de permiso"}
+                    <Mail className="size-3" /> {settings.googleCalendar.gmailConnected ? "Gmail activo" : "Gmail pendiente"}
+                  </span>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ${settings.googleCalendar.sheetsConnected ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
+                    <CheckCircle2 className="size-3" /> {settings.googleCalendar.sheetsConnected ? "Sheets activo" : "Sheets pendiente"}
                   </span>
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                {!settings.googleCalendar.gmailConnected && (
+                {(!settings.googleCalendar.gmailConnected || !settings.googleCalendar.sheetsConnected) && (
                   <Button
                     type="button"
                     size="sm"
@@ -1096,7 +1099,7 @@ export default function FinanceNubiSettings() {
                       window.location.href = res.url;
                     })}
                   >
-                    <RefreshCw className="size-3.5" /> Reconectar Google (Calendar + Gmail)
+                    <RefreshCw className="size-3.5" /> Reconectar Google (Calendar + Gmail + Sheets)
                   </Button>
                 )}
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void act(() => adminApi(path + "/google", { method: "DELETE" }))}>
@@ -1104,9 +1107,9 @@ export default function FinanceNubiSettings() {
                 </Button>
               </div>
             </div>
-            {!settings.googleCalendar.gmailConnected && (
+            {(!settings.googleCalendar.gmailConnected || !settings.googleCalendar.sheetsConnected) && (
               <p className="text-[11px] text-muted-foreground">
-                Tip: asegúrate de tener habilitada la <strong>Gmail API</strong> en tu proyecto de Google Cloud Console antes de reconectar.
+                Tip: activa <strong>Gmail API</strong>, <strong>Google Sheets API</strong> y <strong>Google Drive API</strong> en tu proyecto de Google Cloud Console antes de reconectar.
               </p>
             )}
           </div>
@@ -1126,7 +1129,7 @@ export default function FinanceNubiSettings() {
                 window.location.href = res.url;
               })}
             >
-              <CalendarDays className="size-4" /> Conectar Google (Calendar + Gmail)
+              <CalendarDays className="size-4" /> Conectar Google (Calendar + Gmail + Sheets)
             </Button>
           </div>
         )}

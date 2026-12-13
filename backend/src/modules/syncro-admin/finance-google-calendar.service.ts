@@ -22,9 +22,17 @@ export type EmailSummary = {
   unread: boolean;
 };
 
+export type EmailAttachmentInfo = {
+  attachmentId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+};
+
 export type EmailDetail = EmailSummary & {
   to: string;
   body: string;
+  attachments: EmailAttachmentInfo[];
 };
 
 export type CalendarEventInput = {
@@ -40,6 +48,8 @@ const SCOPE = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/userinfo.email',
 ].join(' ');
 
@@ -159,7 +169,11 @@ export class FinanceGoogleCalendarService {
       create: { scope, data: updated as Prisma.InputJsonObject },
       update: { data: updated as Prisma.InputJsonObject },
     });
-    return { email, gmailConnected: grantedScopes.some(s => s.includes('gmail')) };
+    return {
+      email,
+      gmailConnected: grantedScopes.some(s => s.includes('gmail')),
+      sheetsConnected: grantedScopes.some(s => s.includes('spreadsheets') || s.includes('drive')),
+    };
   }
 
   async getStatus(userId: string) {
@@ -169,10 +183,12 @@ export class FinanceGoogleCalendarService {
     const scopes = Array.isArray(gcal?.scopes) ? gcal.scopes : [];
     const connected = Boolean(gcal?.refreshToken);
     const gmailConnected = connected && scopes.some(s => s.includes('gmail'));
+    const sheetsConnected = connected && scopes.some(s => s.includes('spreadsheets') || s.includes('drive'));
     return {
       configured: this.isConfigured(),
       connected,
       gmailConnected,
+      sheetsConnected,
       email: gcal?.email ?? null,
     };
   }
@@ -474,6 +490,23 @@ export class FinanceGoogleCalendarService {
     return details.filter((d): d is EmailSummary => d !== null);
   }
 
+  private extractEmailAttachments(payload: any, out: EmailAttachmentInfo[] = []): EmailAttachmentInfo[] {
+    if (!payload) return out;
+    if (payload.body?.attachmentId && payload.filename) {
+      out.push({
+        attachmentId: String(payload.body.attachmentId),
+        filename: String(payload.filename),
+        mimeType: String(payload.mimeType || 'application/octet-stream'),
+        size: Number(payload.body.size || 0),
+      });
+    }
+    const parts = Array.isArray(payload.parts) ? payload.parts : [];
+    for (const part of parts) {
+      this.extractEmailAttachments(part, out);
+    }
+    return out;
+  }
+
   async readEmail(userId: string, messageId: string): Promise<EmailDetail> {
     const token = await this.requireGmailToken(userId);
     const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=full`, {
@@ -488,6 +521,7 @@ export class FinanceGoogleCalendarService {
     const h = (name: string) => headers.find(x => x.name?.toLowerCase() === name.toLowerCase())?.value ?? '';
     const labels: string[] = Array.isArray(json?.labelIds) ? json.labelIds : [];
     const body = (this.extractEmailBody(json?.payload) || String(json?.snippet || '')).slice(0, 6000);
+    const attachments = this.extractEmailAttachments(json?.payload).slice(0, 10);
     return {
       id: String(json?.id || messageId),
       threadId: json?.threadId ? String(json.threadId) : undefined,
@@ -498,7 +532,142 @@ export class FinanceGoogleCalendarService {
       snippet: String(json?.snippet || ''),
       unread: labels.includes('UNREAD'),
       body,
+      attachments,
     };
+  }
+
+  async getEmailAttachment(userId: string, messageId: string, attachmentId: string): Promise<{ base64: string; size: number }> {
+    const token = await this.requireGmailToken(userId);
+    const res = await fetch(
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(18_000) },
+    );
+    if (!res.ok) {
+      throw new Error(this.parseGmailError(res.status, await res.text().catch(() => '')));
+    }
+    const json = await res.json().catch(() => null);
+    const raw = typeof json?.data === 'string' ? json.data : '';
+    if (!raw) throw new Error('El adjunto está vacío o no se pudo descargar.');
+    const base64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+    return { base64, size: Number(json?.size || base64.length) };
+  }
+
+  private async requireSheetsToken(userId: string): Promise<string> {
+    const status = await this.getStatus(userId);
+    if (!status.connected) {
+      throw new Error('Tu cuenta Google aún no está conectada. Conéctala en Syncro / PWA → Nubi AI.');
+    }
+    if (!status.sheetsConnected) {
+      throw new Error('Falta autorizar Google Sheets y Drive. Pulsa "Reconectar Google" en Syncro / PWA → Nubi AI.');
+    }
+    const token = await this.getAccessToken(userId);
+    if (!token) throw new Error('La sesión de Google venció. Reconecta tu cuenta en Nubi AI.');
+    return token;
+  }
+
+  private parseSheetsError(status: number, bodyText: string): string {
+    if (status === 403 && /disabled|has not been used/i.test(bodyText)) {
+      return 'Falta activar "Google Sheets API" (y "Google Drive API") en Google Cloud Console → Biblioteca.';
+    }
+    if (status === 401 || status === 403) {
+      return 'Permiso de Google Sheets insuficiente o vencido. Reconecta Google en Nubi AI.';
+    }
+    return `Google Sheets respondió ${status}: ${bodyText.slice(0, 180)}`;
+  }
+
+  async createSpreadsheet(
+    userId: string,
+    input: { title: string; sheetTitle?: string; headers: string[]; rows: (string | number | boolean)[][] },
+  ): Promise<{ spreadsheetId: string; url: string; rowCount: number }> {
+    const token = await this.requireSheetsToken(userId);
+    const title = String(input.title || 'Reporte Syncro').trim().slice(0, 120);
+    const sheetTitle = String(input.sheetTitle || 'Datos').trim().slice(0, 50) || 'Datos';
+
+    const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        properties: { title },
+        sheets: [{ properties: { title: sheetTitle, gridProperties: { frozenRowCount: 1 } } }],
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!createRes.ok) {
+      throw new Error(this.parseSheetsError(createRes.status, await createRes.text().catch(() => '')));
+    }
+    const created = await createRes.json();
+    const spreadsheetId = String(created.spreadsheetId);
+    const url = String(created.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}`);
+    const sheetId = Number(created.sheets?.[0]?.properties?.sheetId ?? 0);
+
+    const values = [input.headers, ...(Array.isArray(input.rows) ? input.rows : [])];
+    if (values.length) {
+      const range = encodeURIComponent(`'${sheetTitle.replace(/'/g, "''")}'!A1`);
+      const putRes = await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}?valueInputOption=USER_ENTERED`,
+        {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ values }),
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      if (!putRes.ok) {
+        throw new Error(this.parseSheetsError(putRes.status, await putRes.text().catch(() => '')));
+      }
+      // Bold header row cleanly
+      await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requests: [{
+            repeatCell: {
+              range: { sheetId, startRowIndex: 0, endRowIndex: 1 },
+              cell: { userEnteredFormat: { textFormat: { bold: true } } },
+              fields: 'userEnteredFormat.textFormat.bold',
+            },
+          }],
+        }),
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => {});
+    }
+
+    return { spreadsheetId, url, rowCount: Array.isArray(input.rows) ? input.rows.length : 0 };
+  }
+
+  async readSpreadsheet(userId: string, spreadsheetId: string, range = 'A1:Z100'): Promise<{ range: string; values: unknown[][] }> {
+    const token = await this.requireSheetsToken(userId);
+    const cleanId = String(spreadsheetId || '').trim();
+    if (!cleanId) throw new Error('Falta el spreadsheetId de Google Sheets.');
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}/values/${encodeURIComponent(range)}`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12_000) },
+    );
+    if (!res.ok) {
+      throw new Error(this.parseSheetsError(res.status, await res.text().catch(() => '')));
+    }
+    const json = await res.json();
+    return { range: String(json?.range || range), values: Array.isArray(json?.values) ? json.values : [] };
+  }
+
+  async appendSpreadsheetRows(userId: string, spreadsheetId: string, rows: (string | number | boolean)[][], range = 'A1') {
+    const token = await this.requireSheetsToken(userId);
+    const cleanId = String(spreadsheetId || '').trim();
+    if (!cleanId || !Array.isArray(rows) || !rows.length) throw new Error('Falta spreadsheetId o filas a agregar.');
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: rows }),
+        signal: AbortSignal.timeout(12_000),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(this.parseSheetsError(res.status, await res.text().catch(() => '')));
+    }
+    const json = await res.json().catch(() => null);
+    return { updatedRows: Number(json?.updates?.updatedRows ?? rows.length) };
   }
 
   async createEmailDraft(userId: string, input: { to: string; subject: string; body: string }): Promise<{ id: string }> {

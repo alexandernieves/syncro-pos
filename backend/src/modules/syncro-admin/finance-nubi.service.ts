@@ -11,7 +11,7 @@ import { describeDraft, storeDrafts, validateDrafts, type CalendarEventDraft, ty
 import { financeNubiSecret, FinanceNubiTransport } from './finance-nubi-transport';
 import { FinanceNubiTelegramTransport, type TelegramInlineButton } from './finance-nubi-telegram';
 import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
-import { caracasIsoFromParts, describeOpsAction, FinanceNubiOpsService, shiftReminderDateTime, validateOpsActions, type NubiReminder, type SyncroOpsAction } from './finance-nubi-ops';
+import { caracasIsoFromParts, describeOpsAction, FinanceNubiOpsService, shiftReminderDateTime, validateOpsActions, type NubiReminder, type PendingTelegramMedia, type SyncroOpsAction } from './finance-nubi-ops';
 
 const minutes = (value: number) => new Date(Date.now() + value * 60_000);
 const noDraft = { pending: Prisma.DbNull, fiscalDocument: null };
@@ -82,7 +82,7 @@ function buildConnections(input: {
   whatsappConnected: boolean;
   whatsappState: string;
   whatsappPhonesCount: number;
-  googleCalendar: { configured: boolean; connected: boolean; gmailConnected?: boolean; email: string | null };
+  googleCalendar: { configured: boolean; connected: boolean; gmailConnected?: boolean; sheetsConnected?: boolean; email: string | null };
   fishAudioConfigured: boolean;
   remindersCount?: number;
   knowledgeCount?: number;
@@ -94,12 +94,12 @@ function buildConnections(input: {
   return [
     {
       id: 'syncro_ops',
-      name: 'Syncro Central · Operaciones',
+      name: 'Syncro Central + Shop',
       category: 'Syncro Empresa',
       status: 'connected',
-      statusLabel: 'Conectado · Control total',
-      detail: 'Lectura y gestión operativa en tiempo real de clientes, suscripciones, módulos, soporte y auditoría.',
-      permissions: ['Ver MRR, vencimientos y negocios', 'Inspeccionar usuarios y soporte', 'Suspender, activar y registrar pagos (con confirmación)'],
+      statusLabel: 'Conectado · Tiempo real',
+      detail: 'Negocios, suscripciones, módulos, soporte, pedidos/productos de Syncro Shop, generación de PDFs y renderizado PNG.',
+      permissions: ['Alertas en vivo (30s)', 'Control de Syncro Shop y tiendas', 'Generar PDFs y gráficos PNG'],
     },
     {
       id: 'syncro_finance',
@@ -195,33 +195,55 @@ function buildConnections(input: {
           : 'Sin conectar',
       account: input.googleCalendar.email ?? null,
       detail: input.googleCalendar.gmailConnected
-        ? 'Acceso de lectura, búsqueda y borradores en tu bandeja de Gmail.'
+        ? 'Lectura, búsqueda, análisis de adjuntos PDF/imagen y borradores en tu Gmail.'
         : input.googleCalendar.connected
-          ? 'Ya tienes Calendar conectado; pulsa "Reconectar Google (Calendar + Gmail)" abajo para autorizar también Gmail.'
-          : 'Conecta tu cuenta Google para que Nubi busque correos, facturas y prepare borradores.',
+          ? 'Ya tienes Calendar conectado; pulsa "Reconectar Google" abajo para autorizar Gmail y Sheets.'
+          : 'Conecta tu cuenta Google para que Nubi lea correos, adjuntos PDF y prepare borradores.',
       permissions: input.googleCalendar.gmailConnected
-        ? ['Buscar y leer correos en vivo', 'Crear borradores con confirmación']
-        : ['Lectura de bandeja (gmail.readonly)', 'Borradores (gmail.compose)'],
+        ? ['Buscar correos y leer adjuntos PDF', 'Crear borradores con confirmación']
+        : ['Lectura de bandeja + adjuntos', 'Borradores (gmail.compose)'],
+    },
+    {
+      id: 'google_sheets',
+      name: 'Google Sheets & Drive',
+      category: 'Google Workspace',
+      status: input.googleCalendar.sheetsConnected
+        ? 'connected'
+        : input.googleCalendar.connected
+          ? 'partial'
+          : 'disconnected',
+      statusLabel: input.googleCalendar.sheetsConnected
+        ? 'Conectado'
+        : input.googleCalendar.connected
+          ? 'Falta reconectar permiso'
+          : 'Sin conectar',
+      account: input.googleCalendar.email ?? null,
+      detail: input.googleCalendar.sheetsConnected
+        ? 'Crea y actualiza hojas de cálculo con reportes, deudores o gastos directo en tu Google Drive.'
+        : input.googleCalendar.connected
+          ? 'Pulsa "Reconectar Google" abajo para autorizar exportación y lectura de Google Sheets.'
+          : 'Exporta listas de clientes vencidos o gastos directamente a Google Sheets.',
+      permissions: input.googleCalendar.sheetsConnected
+        ? ['Crear hojas de cálculo con link directo', 'Leer y agregar filas a Sheets']
+        : ['Permisos Google Sheets + Drive.file'],
     },
     {
       id: 'fish_audio',
-      name: 'Voz natural (Fish Audio)',
+      name: 'Voz natural + Imágenes + PDF',
       category: 'Automatización',
-      status: input.fishAudioConfigured ? 'connected' : 'disconnected',
-      statusLabel: input.fishAudioConfigured ? 'Activo' : 'Sin FISH_AUDIO_API_KEY',
-      detail: input.fishAudioConfigured
-        ? 'Responde con notas de voz e insiste por audio en Telegram si no confirmas un recordatorio.'
-        : 'Configura FISH_AUDIO_API_KEY para habilitar respuestas e insistencias habladas.',
-      permissions: ['Notas de voz en español', 'Insistencia hablada en recordatorios'],
+      status: input.fishAudioConfigured ? 'connected' : 'partial',
+      statusLabel: input.fishAudioConfigured ? 'Todo activo' : 'PDF/Imagen activos · Sin Fish Audio',
+      detail: 'Notas de voz (Fish Audio), renderizado PNG de reportes/gráficos con Sharp y generador de PDFs ejecutivos y avisos de cobro.',
+      permissions: ['Render PNG y gráficos KPI', 'Generar PDFs enviables por Telegram', ...(input.fishAudioConfigured ? ['Voz natural Fish Audio'] : [])],
     },
     {
       id: 'daily_alerts',
-      name: 'Radar diario + Recordatorios',
+      name: 'Alertas en vivo + Recordatorios',
       category: 'Automatización',
       status: hasProactiveChannel ? 'connected' : 'disconnected',
-      statusLabel: hasProactiveChannel ? 'Activo · Automático' : 'En espera de canal',
-      detail: `Radar diario 8:00 AM (Syncro Central, finanzas y agenda), resumen semanal y ${input.remindersCount ?? 0} recordatorio(s) activo(s).`,
-      permissions: ['Parte diario 8:00 AM VET', 'Recordatorios con botones e insistencia', `${input.knowledgeCount ?? 0} doc(s) en Base de Conocimiento`],
+      statusLabel: hasProactiveChannel ? 'Activo · Tiempo real' : 'En espera de canal',
+      detail: `Alertas en tiempo real (soporte, módulos, trials y pedidos Shop), radar 8:00 AM y ${input.remindersCount ?? 0} recordatorio(s) activo(s).`,
+      permissions: ['Monitor Syncro cada 30s', 'Recordatorios con voz', `${input.knowledgeCount ?? 0} doc(s) en Base de Conocimiento`],
     },
   ];
 }
@@ -237,6 +259,7 @@ function phoneNumber(raw: unknown) {
 export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(FinanceNubiService.name);
   private cleanupTimer?: ReturnType<typeof setInterval>;
+  private realtimeBusy = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -270,7 +293,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         select: { phone: true, workspace: true, activeUntil: true, memory: true },
         orderBy: { createdAt: 'asc' },
       }),
-      this.gcal.getStatus(user.id).catch(() => ({ configured: false, connected: false, gmailConnected: false, email: null })),
+      this.gcal.getStatus(user.id).catch(() => ({ configured: false, connected: false, gmailConnected: false, sheetsConnected: false, email: null })),
       this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope }, select: { data: true } }),
       this.telegram.status().catch(() => ({ configured: false, connected: false, botUsername: null, webhookUrl: null })),
     ]);
@@ -757,16 +780,17 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       await this.change(row, { activeUntil: minutes(30 * 24 * 60) });
       const [planRow, gcalStatus] = await Promise.all([
         this.prisma.centralFinancePlan.findUnique({ where: { scope: `personal:${row.userId}` }, select: { data: true } }),
-        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, gmailConnected: false, email: null })),
+        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, gmailConnected: false, sheetsConnected: false, email: null })),
       ]);
       const persona = resolveBotPersona(planRow?.data as Record<string, any> | null);
       const calendarLine = gcalStatus.connected
         ? `Google Calendar (${gcalStatus.email || 'conectado'})`
         : 'Google Calendar (sin vincular)';
-      const gmailLine = gcalStatus.gmailConnected ? 'Gmail conectado' : 'Gmail (pendiente reconectar Google)';
+      const gmailLine = gcalStatus.gmailConnected ? 'Gmail + adjuntos PDF' : 'Gmail (pendiente reconectar Google)';
+      const sheetsLine = gcalStatus.sheetsConnected ? 'Google Sheets' : 'Google Sheets (pendiente reconectar)';
       await send(
         `¡Hola! Soy *${persona.name}* — *${persona.role}* de ${persona.company}.\n\n` +
-        `Estoy conectada en un solo lugar a internet (Google Search + lectura de URLs), operaciones de Syncro Central, Syncro Finanzas, ${calendarLine}, ${gmailLine}, recordatorios con voz, notas de voz, imágenes y PDFs.\n\n` +
+        `Estoy conectada en un solo lugar a internet (Google Search + URLs), operaciones de Syncro Central, pedidos de Syncro Shop, Syncro Finanzas, ${calendarLine}, ${gmailLine}, ${sheetsLine}, generación de PDFs/imágenes PNG, alertas en vivo y recordatorios con voz.\n\n` +
         `Pregúntame o pídeme lo que necesites sin límites. Usa /limpiar cuando quieras iniciar un tema nuevo.`,
       );
       return { ok: true };
@@ -926,7 +950,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       const history = Array.isArray(row.history) ? row.history as FinanceHistory : [];
       const [personalPlanRow, gcalStatus] = await Promise.all([
         this.prisma.centralFinancePlan.findUnique({ where: { scope: `personal:${row.userId}` }, select: { data: true } }),
-        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, gmailConnected: false, email: null })),
+        this.gcal.getStatus(row.userId).catch(() => ({ configured: false, connected: false, gmailConnected: false, sheetsConnected: false, email: null })),
       ]);
       const rawPlan = personalPlanRow?.data as Record<string, any> | null;
       const selectedModel = typeof rawPlan?.aiModel === 'string'
@@ -936,6 +960,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       const knowledgeDocs = resolveKnowledgeBase(rawPlan);
 
       const allowOps = true;
+      const mediaQueue: PendingTelegramMedia[] = [];
       const output = await this.ai.respondAgentic({
         history,
         text: submitted,
@@ -951,16 +976,20 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
             telegram: true,
             internetGoogleSearch: this.ai.isGeminiConfigured(),
             syncroCentralOperaciones: true,
+            syncroShop: true,
             syncroFinanzas: true,
             googleCalendar: gcalStatus.connected ? (gcalStatus.email || true) : false,
             gmail: gcalStatus.gmailConnected ? (gcalStatus.email || true) : false,
+            googleSheets: gcalStatus.sheetsConnected ? (gcalStatus.email || true) : false,
+            renderImagenesPng: true,
+            generadorPdfs: true,
             vozFishAudio: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
           },
         },
         modelOverride: selectedModel,
         allowOps,
         wasAudio,
-        runTool: (name, args) => this.ops.runTool(name, args, { scope, userId: row.userId, allowOps }),
+        runTool: (name, args) => this.ops.runTool(name, args, { scope, userId: row.userId, allowOps, mediaQueue }),
       });
       void this.recordAiUsage(row.userId, output.usage, false);
 
@@ -1027,8 +1056,24 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
           (sentVoice ? review.trimStart() : review) +
           '\n\nToca *Guardar* o dime *dale* para ejecutarlo.';
         await send(textBody.trim(), true);
-      } else if (!sentVoice) {
+      } else if (!sentVoice && (question || !mediaQueue.length)) {
         await send(question || 'Aquí tienes el resultado.');
+      }
+
+      if (mediaQueue.length) {
+        for (const item of mediaQueue) {
+          try {
+            if (item.kind === 'photo') {
+              void this.telegram.action(chatId, 'upload_photo');
+              await this.telegram.sendPhoto(chatId, item.buffer, item.caption, item.filename);
+            } else {
+              void this.telegram.action(chatId, 'upload_document');
+              await this.telegram.sendDocument(chatId, item.buffer, item.filename, item.mimeType, item.caption);
+            }
+          } catch {
+            // Do not crash reply if single media upload fails
+          }
+        }
       }
     } catch (error) {
       const safeReason = error instanceof Error ? error.message.slice(0, 180) : 'unknown';
@@ -1588,6 +1633,120 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
           data: { data: { ...data, nubiReminders: reminders } as Prisma.InputJsonObject },
         }).catch(() => {});
       }
+    }
+  }
+
+  @Cron('*/30 * * * * *', { timeZone: 'America/Caracas' })
+  async checkRealtimeSyncroAlerts() {
+    if (this.realtimeBusy || !this.telegram.isConfigured()) return;
+    this.realtimeBusy = true;
+    try {
+      const cursorScope = 'system:nubi-realtime-cursor';
+      const now = new Date();
+      const cursorRow = await this.prisma.centralFinancePlan.findUnique({ where: { scope: cursorScope } });
+      const prevIso = typeof (cursorRow?.data as Record<string, any> | null)?.lastCheckedAt === 'string'
+        ? String((cursorRow?.data as Record<string, any>).lastCheckedAt)
+        : '';
+
+      if (!prevIso) {
+        await this.prisma.centralFinancePlan.upsert({
+          where: { scope: cursorScope },
+          create: { scope: cursorScope, data: { lastCheckedAt: now.toISOString() } as Prisma.InputJsonObject },
+          update: { data: { lastCheckedAt: now.toISOString() } as Prisma.InputJsonObject },
+        });
+        return;
+      }
+
+      const since = new Date(prevIso);
+      if (Number.isNaN(since.getTime())) return;
+
+      const tgRows = await this.prisma.centralFinanceBotPhone.findMany({
+        where: { phone: { startsWith: 'tg:' } },
+        select: { phone: true },
+        distinct: ['phone'],
+      });
+      if (!tgRows.length) {
+        await this.prisma.centralFinancePlan.update({
+          where: { scope: cursorScope },
+          data: { data: { lastCheckedAt: now.toISOString() } as Prisma.InputJsonObject },
+        });
+        return;
+      }
+
+      const [newSupport, newRequests, newTrials, newShopOrders] = await Promise.all([
+        this.prisma.message.findMany({
+          where: {
+            createdAt: { gt: since, lte: now },
+            sender: { role: { not: 'syncropos' } },
+          },
+          orderBy: { createdAt: 'asc' },
+          take: 10,
+          select: {
+            text: true,
+            type: true,
+            sender: { select: { name: true, email: true } },
+            conversation: { select: { business: { select: { name: true } } } },
+          },
+        }),
+        this.prisma.moduleRequest.findMany({
+          where: { createdAt: { gt: since, lte: now } },
+          orderBy: { createdAt: 'asc' },
+          take: 10,
+          select: { title: true, kind: true, moduleCode: true, business: { select: { name: true } } },
+        }),
+        this.prisma.business.findMany({
+          where: { createdAt: { gt: since, lte: now }, status: 'TRIAL' },
+          orderBy: { createdAt: 'asc' },
+          take: 10,
+          select: { name: true, email: true, phone: true, subscription: true },
+        }),
+        this.prisma.shopOrder.findMany({
+          where: { createdAt: { gt: since, lte: now } },
+          orderBy: { createdAt: 'asc' },
+          take: 10,
+          select: {
+            code: true,
+            customerName: true,
+            total: true,
+            deliveryMethod: true,
+            paymentMethod: true,
+            business: { select: { name: true } },
+          },
+        }),
+      ]);
+
+      await this.prisma.centralFinancePlan.update({
+        where: { scope: cursorScope },
+        data: { data: { lastCheckedAt: now.toISOString() } as Prisma.InputJsonObject },
+      });
+
+      const alerts: string[] = [];
+      for (const m of newSupport) {
+        const biz = m.conversation?.business?.name || 'Cliente';
+        const preview = m.text ? m.text.slice(0, 140) : `[${m.type || 'Archivo'}]`;
+        alerts.push(`💬 *Soporte nuevo · ${biz}*\n${m.sender?.name || m.sender?.email || 'Usuario'}: "${preview}"`);
+      }
+      for (const r of newRequests) {
+        alerts.push(`🧩 *Solicitud de módulo · ${r.business?.name || 'Negocio'}*\n${r.title}${r.moduleCode ? ` (${r.moduleCode})` : ''}`);
+      }
+      for (const b of newTrials) {
+        alerts.push(`🚀 *Nuevo negocio en prueba (Trial)*\n*${b.name}* · ${b.email || 'sin correo'}${b.phone ? ` · ${b.phone}` : ''} (${b.subscription})`);
+      }
+      for (const o of newShopOrders) {
+        alerts.push(
+          `🛒 *Nuevo pedido Syncro Shop · ${o.business?.name || 'Tienda'}*\nPedido #${o.code} · ${o.customerName} · *$${Number(o.total || 0).toFixed(2)}* (${o.deliveryMethod}${o.paymentMethod ? ` · ${o.paymentMethod}` : ''})`,
+        );
+      }
+
+      if (!alerts.length) return;
+      const body = `⚡ *Alerta en tiempo real · Syncro Central*\n\n${alerts.join('\n\n')}`;
+      for (const row of tgRows) {
+        await this.telegram.send(row.phone.slice(3), body).catch(() => {});
+      }
+    } catch {
+      // Never crash cron on transient query errors
+    } finally {
+      this.realtimeBusy = false;
     }
   }
 

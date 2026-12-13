@@ -78,7 +78,7 @@ export class FinanceNubiTelegramTransport {
     return this.status();
   }
 
-  async action(chatId: string, kind: 'typing' | 'record_voice') {
+  async action(chatId: string, kind: 'typing' | 'record_voice' | 'upload_photo' | 'upload_document') {
     if (!this.isConfigured()) return;
     await this.api('sendChatAction', { chat_id: chatId, action: kind }, 5_000).catch(() => {});
   }
@@ -174,6 +174,38 @@ export class FinanceNubiTelegramTransport {
       });
       if (!res2.ok) throw new ServiceUnavailableException('Telegram no pudo enviar el audio');
     }
+  }
+
+  async sendPhoto(chatId: string, buffer: Buffer, caption?: string, filename = 'imagen.png') {
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('photo', new Blob([new Uint8Array(buffer)], { type: 'image/png' }), filename);
+    if (caption) {
+      form.append('caption', this.toHtml(caption.slice(0, 950)));
+      form.append('parse_mode', 'HTML');
+    }
+    const res = await fetch(`https://api.telegram.org/bot${this.token()}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!res.ok) throw new ServiceUnavailableException('Telegram no pudo enviar la imagen');
+  }
+
+  async sendDocument(chatId: string, buffer: Buffer, filename: string, mimeType = 'application/pdf', caption?: string) {
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('document', new Blob([new Uint8Array(buffer)], { type: mimeType }), filename);
+    if (caption) {
+      form.append('caption', this.toHtml(caption.slice(0, 950)));
+      form.append('parse_mode', 'HTML');
+    }
+    const res = await fetch(`https://api.telegram.org/bot${this.token()}/sendDocument`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!res.ok) throw new ServiceUnavailableException('Telegram no pudo enviar el documento');
   }
 
   async downloadMedia(fileId: string, hint: { kind: 'photo' | 'voice' | 'document'; fileName?: string; mimeType?: string }): Promise<FinanceMedia> {

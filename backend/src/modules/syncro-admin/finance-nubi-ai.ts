@@ -183,10 +183,15 @@ FILOSOFÍA DE RESPUESTA (SIN ATADURAS NI RECORTES ARTIFICIALES):
 HERRAMIENTAS EN VIVO (ÚSALAS SIEMPRE QUE HAGAN FALTA):
 - \`web_search\`: busca en Google en tiempo real (noticias, precios, tasas, competencia, leyes, proveedores, tecnología, cualquier tema). Cita los enlaces relevantes que encuentres.
 - \`read_webpage\`: lee y extrae el contenido de una URL pública que te envíe el usuario o encuentres en una búsqueda.
-- \`gmail_search\` y \`gmail_read\`: busca y lee correos reales en el Gmail vinculado del usuario (si aún no está conectado, indícale amablemente que pulse "Reconectar Google (Calendar + Gmail)" en la PWA).
+- \`gmail_search\`, \`gmail_read\` y \`gmail_read_attachment\`: busca, lee correos y analiza PDFs/imágenes adjuntas en Gmail (facturas, comprobantes) para luego preparar borradores con \`propose_finance_drafts\` o ✅ Guardar.
+- \`gsheets_create\`, \`gsheets_read\` y \`gsheets_append\`: crea hojas de cálculo en Google Sheets con encabezados y filas reales, lee rangos o agrega filas (devuelve enlace directo).
+- \`nubi_render_image\`: renderiza imágenes PNG de alta nitidez (tarjetas ejecutivas, gráficos de barras KPI, comparativas o diagramas SVG) y las envía directo por Telegram. Úsalo para gráficos, reportes visuales o flyers con texto exacto.
+- \`nubi_generate_ai_image\`: genera una imagen visual/ilustración con IA (Gemini Image) y la envía por Telegram.
+- \`nubi_generate_pdf\`: genera un archivo PDF ejecutivo o aviso de cobro formal con logo/color Syncro y tablas, y lo envía adjunto por Telegram listo para reenviar al cliente.
 - \`nubi_create_reminder\`, \`nubi_list_reminders\` y \`nubi_update_reminder\`: agenda recordatorios con fecha/hora exacta (hora Caracas VET). Si el usuario no responde el aviso en Telegram, Nubi insiste enviando una nota de voz automática.
 - \`syncro_finance_ledger\`: consulta movimientos históricos guardados en Syncro Finanzas.
 ${allowOps ? `- \`syncro_company_overview\`: estado global en vivo de toda la empresa Syncro (negocios activos/prueba/suspendidos, MRR, cobros del mes, vencidos, ventas 30d, soporte sin leer, solicitudes pendientes).
+- \`syncro_shop_overview\`: pedidos de Syncro Shop, ingresos de tiendas, entregas pendientes y catálogo de productos publicados/destacados.
 - \`syncro_search_businesses\`: busca cualquier negocio o usuario por nombre, correo (ej. dueño o cajero), RIF o filtra por estado/vencimiento (\`overdue\`, \`expiring_soon\`, \`inactive_14d\`).
 - \`syncro_business_detail\`: ficha profunda de un negocio (usuarios, últimos accesos \`lastSeen\`, módulos, sucursales, pagos de suscripción, ventas, notas y auditoría).
 - \`syncro_support_inbox\`: mensajes de soporte sin leer y solicitudes de módulos pendientes.
@@ -621,6 +626,73 @@ export class FinanceNubiAi {
     return extracted.slice(0, 8000);
   }
 
+  async analyzeAttachment(base64Data: string, mimeType: string, instruction?: string): Promise<{ analysis: string; usage: AiCallUsage }> {
+    if (!this.isGeminiConfigured()) {
+      throw new ServiceUnavailableException('Configura GEMINI_API_KEY para analizar adjuntos PDF o imágenes.');
+    }
+    const prompt = instruction?.trim()
+      || 'Analiza este documento adjunto de correo (factura, recibo, comprobante bancario o estado de cuenta). Extrae en español limpio: emisor, destinatario, fecha YYYY-MM-DD, referencia, moneda, monto total, concepto/ítems e impuestos si aplican.';
+    const { data, model } = await this.callGeminiGenerate(
+      'gemini-3.5-flash-lite',
+      {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }],
+          },
+        ],
+        generationConfig: { maxOutputTokens: 4096, temperature: 0.1 },
+      },
+      55_000,
+    );
+    const analysis = (data?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p?.text || '').join('').trim();
+    return {
+      analysis: analysis || 'No pude extraer datos claros de ese archivo.',
+      usage: extractGeminiUsage(data?.usageMetadata, model),
+    };
+  }
+
+  async generateAiImage(prompt: string): Promise<{ buffer: Buffer; mimeType: string; textNote?: string; usage: AiCallUsage }> {
+    const key = process.env.GEMINI_API_KEY?.trim();
+    if (!key) throw new ServiceUnavailableException('Configura GEMINI_API_KEY en backend.env');
+    const models = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation', 'gemini-3.1-flash-image-preview'];
+    let lastError = 'El modelo de generación de imágenes no está disponible en tu nivel actual de API Key.';
+
+    for (const model of models) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+        }),
+        signal: AbortSignal.timeout(60_000),
+      }).catch(() => null);
+      if (!res) continue;
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        lastError = `Gemini Image (${model}) respondió ${res.status}: ${body.slice(0, 180)}`;
+        if (res.status === 404 || res.status === 400) continue;
+        break;
+      }
+      const json = await res.json().catch(() => null);
+      const parts: any[] = json?.candidates?.[0]?.content?.parts ?? [];
+      const imgPart = parts.find(p => p?.inlineData?.data);
+      const textNote = parts.map(p => (typeof p?.text === 'string' ? p.text : '')).filter(Boolean).join('\n').trim();
+      if (imgPart?.inlineData?.data) {
+        return {
+          buffer: Buffer.from(String(imgPart.inlineData.data), 'base64'),
+          mimeType: String(imgPart.inlineData.mimeType || 'image/png'),
+          textNote: textNote || undefined,
+          usage: extractGeminiUsage(json?.usageMetadata, model),
+        };
+      }
+    }
+
+    throw new Error(`${lastError} (Tip: usa nubi_render_image para renderizar gráficos o tarjetas PNG locales).`);
+  }
+
   private geminiFunctionDeclarations(allowOps: boolean) {
     const decls: any[] = [
       {
@@ -654,11 +726,131 @@ export class FinanceNubiAi {
       },
       {
         name: 'gmail_read',
-        description: 'Lee el cuerpo completo de un correo específico de Gmail usando su messageId obtenido de gmail_search.',
+        description: 'Lee el cuerpo completo de un correo específico de Gmail y lista sus archivos adjuntos (attachments) usando messageId.',
         parameters: {
           type: 'OBJECT',
           properties: { messageId: { type: 'STRING', description: 'ID del correo en Gmail.' } },
           required: ['messageId'],
+        },
+      },
+      {
+        name: 'gmail_read_attachment',
+        description: 'Descarga y analiza con Gemini un PDF o imagen adjunta de un correo de Gmail (ej. factura o comprobante) usando messageId y attachmentId.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            messageId: { type: 'STRING', description: 'ID del correo en Gmail.' },
+            attachmentId: { type: 'STRING', description: 'ID del adjunto devuelto por gmail_read.' },
+            mimeType: { type: 'STRING', description: 'Tipo MIME (ej. application/pdf o image/jpeg).' },
+            instruction: { type: 'STRING', description: 'Instrucción opcional de qué extraer.' },
+          },
+          required: ['messageId', 'attachmentId'],
+        },
+      },
+      {
+        name: 'gsheets_create',
+        description: 'Crea una hoja de cálculo real en Google Sheets con título, encabezados y filas, y devuelve su enlace directo.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            title: { type: 'STRING', description: 'Nombre del archivo en Google Sheets.' },
+            sheetTitle: { type: 'STRING', description: 'Nombre de la pestaña (opcional).' },
+            headers: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Lista de columnas.' },
+            rows: {
+              type: 'ARRAY',
+              items: { type: 'ARRAY', items: { type: 'STRING' } },
+              description: 'Filas de datos.',
+            },
+          },
+          required: ['title', 'headers', 'rows'],
+        },
+      },
+      {
+        name: 'gsheets_read',
+        description: 'Lee celdas de una hoja de cálculo existente de Google Sheets usando su spreadsheetId y rango opcional (ej. A1:Z50).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            spreadsheetId: { type: 'STRING' },
+            range: { type: 'STRING', description: 'Rango A1:Z50 por defecto.' },
+          },
+          required: ['spreadsheetId'],
+        },
+      },
+      {
+        name: 'gsheets_append',
+        description: 'Agrega nuevas filas al final de una hoja de Google Sheets existente.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            spreadsheetId: { type: 'STRING' },
+            rows: { type: 'ARRAY', items: { type: 'ARRAY', items: { type: 'STRING' } } },
+            range: { type: 'STRING' },
+          },
+          required: ['spreadsheetId', 'rows'],
+        },
+      },
+      {
+        name: 'nubi_render_image',
+        description: 'Renderiza una imagen PNG nítida (tarjeta de KPIs, gráfico de barras, resumen visual o diagrama SVG) y la envía por Telegram.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            title: { type: 'STRING', description: 'Título principal visible en la imagen.' },
+            subtitle: { type: 'STRING', description: 'Subtítulo breve.' },
+            theme: { type: 'STRING', description: 'dark, orange o emerald.' },
+            metrics: {
+              type: 'ARRAY',
+              description: 'Hasta 6 tarjetas numéricas: [{label, value, accent?}].',
+              items: { type: 'OBJECT' },
+            },
+            bars: {
+              type: 'ARRAY',
+              description: 'Hasta 8 barras comparativas: [{label, value, displayValue?}].',
+              items: { type: 'OBJECT' },
+            },
+            highlights: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Hasta 6 viñetas clave.' },
+            footer: { type: 'STRING' },
+            svg: { type: 'STRING', description: 'Opcional: código <svg> completo si deseas un diagrama personalizado en lugar de tarjetas.' },
+            caption: { type: 'STRING', description: 'Pie de foto corto para Telegram.' },
+          },
+          required: ['title'],
+        },
+      },
+      {
+        name: 'nubi_generate_ai_image',
+        description: 'Genera una imagen ilustrativa o creativa con IA (Gemini Image) y la envía como foto por Telegram.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            prompt: { type: 'STRING', description: 'Descripción visual detallada en inglés o español.' },
+            caption: { type: 'STRING', description: 'Texto corto debajo de la foto en Telegram.' },
+          },
+          required: ['prompt'],
+        },
+      },
+      {
+        name: 'nubi_generate_pdf',
+        description: 'Genera un archivo PDF formal (aviso de cobro, estado de cuenta o reporte ejecutivo) con diseño Syncro y lo envía por Telegram listo para reenviar.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            filename: { type: 'STRING', description: 'Nombre del archivo terminado en .pdf (ej. aviso-cobro-ph-quimicos.pdf).' },
+            docType: { type: 'STRING', description: 'collection_notice, executive_report o statement.' },
+            title: { type: 'STRING' },
+            subtitle: { type: 'STRING' },
+            recipientName: { type: 'STRING' },
+            recipientInfo: { type: 'STRING' },
+            date: { type: 'STRING' },
+            summaryMetrics: { type: 'ARRAY', description: 'Hasta 4 KPIs [{label, value}].', items: { type: 'OBJECT' } },
+            columns: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Encabezados de tabla.' },
+            rows: { type: 'ARRAY', items: { type: 'ARRAY', items: { type: 'STRING' } }, description: 'Filas de tabla.' },
+            totalLabel: { type: 'STRING' },
+            totalValue: { type: 'STRING' },
+            notes: { type: 'STRING', description: 'Instrucciones de pago o notas al pie.' },
+            caption: { type: 'STRING', description: 'Mensaje corto al enviar el PDF por Telegram.' },
+          },
+          required: ['filename', 'title'],
         },
       },
       {
@@ -738,6 +930,19 @@ export class FinanceNubiAi {
           name: 'syncro_company_overview',
           description: 'Obtiene métricas globales de Syncro Central en tiempo real: cantidad de negocios, MRR, cobros del mes, vencidos, por vencer, ventas 30 días, soporte sin leer y solicitudes.',
           parameters: { type: 'OBJECT', properties: {} },
+        },
+        {
+          name: 'syncro_shop_overview',
+          description: 'Consulta pedidos recientes de Syncro Shop, ingresos por tienda, estados de entrega/pago y productos publicados/destacados.',
+          parameters: {
+            type: 'OBJECT',
+            properties: {
+              businessId: { type: 'STRING', description: 'Filtrar opcionalmente por ID de tienda/negocio.' },
+              status: { type: 'STRING', description: 'Filtrar por estado del pedido (ej. PENDIENTE, CONFIRMADO, ENTREGADO).' },
+              days: { type: 'INTEGER', description: 'Ventana en días (default 30).' },
+              limit: { type: 'INTEGER', description: 'Máximo pedidos recientes (default 15).' },
+            },
+          },
         },
         {
           name: 'syncro_search_businesses',

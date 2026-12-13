@@ -7,6 +7,15 @@ import { BusinessModulesService, type ModuleAction } from '../business-modules/b
 import { ModuleRequestsService } from '../business-modules/module-requests.service';
 import { FinanceNubiAi, type AiCallUsage } from './finance-nubi-ai';
 import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
+import { renderCardImagePng, renderExecutivePdf, renderSvgImagePng } from './finance-nubi-media';
+
+export type PendingTelegramMedia = {
+  kind: 'photo' | 'document';
+  buffer: Buffer;
+  filename: string;
+  mimeType: string;
+  caption?: string;
+};
 
 export type NubiReminder = {
   id: string;
@@ -323,7 +332,7 @@ export class FinanceNubiOpsService {
   async runTool(
     name: string,
     args: Record<string, any>,
-    ctx: { scope: string; userId: string; allowOps: boolean },
+    ctx: { scope: string; userId: string; allowOps: boolean; mediaQueue?: PendingTelegramMedia[] },
   ): Promise<{ result: unknown; usage?: AiCallUsage }> {
     if (name === 'web_search') {
       const query = typeof args?.query === 'string' ? args.query.trim() : '';
@@ -350,6 +359,109 @@ export class FinanceNubiOpsService {
       if (!messageId) return { result: { error: 'Falta el messageId del correo.' } };
       const detail = await this.gcal.readEmail(ctx.userId, messageId);
       return { result: detail };
+    }
+
+    if (name === 'gmail_read_attachment') {
+      const messageId = typeof args?.messageId === 'string' ? args.messageId.trim() : '';
+      const attachmentId = typeof args?.attachmentId === 'string' ? args.attachmentId.trim() : '';
+      if (!messageId || !attachmentId) return { result: { error: 'Faltan messageId y attachmentId.' } };
+      const mimeType = typeof args?.mimeType === 'string' && args.mimeType.trim() ? args.mimeType.trim() : 'application/pdf';
+      const instruction = typeof args?.instruction === 'string' ? args.instruction : undefined;
+      const att = await this.gcal.getEmailAttachment(ctx.userId, messageId, attachmentId);
+      if (att.base64.length > 7_000_000) {
+        return { result: { error: 'El adjunto supera ~5 MB; no se pudo procesar.' } };
+      }
+      const analyzed = await this.ai.analyzeAttachment(att.base64, mimeType, instruction);
+      return { result: { messageId, attachmentId, mimeType, analysis: analyzed.analysis }, usage: analyzed.usage };
+    }
+
+    if (name === 'gsheets_create') {
+      const title = typeof args?.title === 'string' ? args.title.trim() : 'Reporte Syncro';
+      const sheetTitle = typeof args?.sheetTitle === 'string' ? args.sheetTitle.trim() : 'Datos';
+      const headers = Array.isArray(args?.headers) ? args.headers.map((h: any) => String(h ?? '')) : [];
+      const rows = Array.isArray(args?.rows)
+        ? args.rows.map((r: any) => (Array.isArray(r) ? r.map((c: any) => (typeof c === 'number' || typeof c === 'boolean' ? c : String(c ?? ''))) : [String(r ?? '')]))
+        : [];
+      const created = await this.gcal.createSpreadsheet(ctx.userId, { title, sheetTitle, headers, rows });
+      return { result: created };
+    }
+
+    if (name === 'gsheets_read') {
+      const spreadsheetId = typeof args?.spreadsheetId === 'string' ? args.spreadsheetId.trim() : '';
+      const range = typeof args?.range === 'string' && args.range.trim() ? args.range.trim() : 'A1:Z50';
+      const data = await this.gcal.readSpreadsheet(ctx.userId, spreadsheetId, range);
+      return { result: data };
+    }
+
+    if (name === 'gsheets_append') {
+      const spreadsheetId = typeof args?.spreadsheetId === 'string' ? args.spreadsheetId.trim() : '';
+      const range = typeof args?.range === 'string' && args.range.trim() ? args.range.trim() : 'A1';
+      const rows = Array.isArray(args?.rows)
+        ? args.rows.map((r: any) => (Array.isArray(r) ? r.map((c: any) => (typeof c === 'number' || typeof c === 'boolean' ? c : String(c ?? ''))) : [String(r ?? '')]))
+        : [];
+      const res = await this.gcal.appendSpreadsheetRows(ctx.userId, spreadsheetId, rows, range);
+      return { result: res };
+    }
+
+    if (name === 'nubi_render_image') {
+      const caption = typeof args?.caption === 'string' ? args.caption.trim().slice(0, 900) : undefined;
+      const svgRaw = typeof args?.svg === 'string' && args.svg.trim().includes('<svg') ? args.svg.trim() : '';
+      const pngBuffer = svgRaw
+        ? await renderSvgImagePng(svgRaw)
+        : await renderCardImagePng({
+            title: String(args?.title || 'Resumen Syncro'),
+            subtitle: typeof args?.subtitle === 'string' ? args.subtitle : undefined,
+            theme: args?.theme === 'orange' || args?.theme === 'emerald' ? args.theme : 'dark',
+            metrics: Array.isArray(args?.metrics) ? args.metrics : undefined,
+            bars: Array.isArray(args?.bars) ? args.bars : undefined,
+            highlights: Array.isArray(args?.highlights) ? args.highlights : undefined,
+            footer: typeof args?.footer === 'string' ? args.footer : undefined,
+          });
+      if (ctx.mediaQueue && ctx.mediaQueue.length < 4) {
+        ctx.mediaQueue.push({ kind: 'photo', buffer: pngBuffer, filename: 'nubi-visual.png', mimeType: 'image/png', caption });
+      }
+      return { result: { rendered: true, queuedForDelivery: Boolean(ctx.mediaQueue), bytes: pngBuffer.length } };
+    }
+
+    if (name === 'nubi_generate_ai_image') {
+      const prompt = typeof args?.prompt === 'string' ? args.prompt.trim() : '';
+      if (!prompt) return { result: { error: 'Falta el prompt visual para generar la imagen.' } };
+      const caption = typeof args?.caption === 'string' ? args.caption.trim().slice(0, 900) : undefined;
+      const generated = await this.ai.generateAiImage(prompt);
+      if (ctx.mediaQueue && ctx.mediaQueue.length < 4) {
+        ctx.mediaQueue.push({
+          kind: 'photo',
+          buffer: generated.buffer,
+          filename: 'nubi-imagen.png',
+          mimeType: generated.mimeType,
+          caption: caption || generated.textNote,
+        });
+      }
+      return { result: { generated: true, queuedForDelivery: Boolean(ctx.mediaQueue), textNote: generated.textNote }, usage: generated.usage };
+    }
+
+    if (name === 'nubi_generate_pdf') {
+      const rawName = typeof args?.filename === 'string' && args.filename.trim() ? args.filename.trim() : 'documento-syncro.pdf';
+      const safeName = `${rawName.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/\.pdf$/i, '')}.pdf`;
+      const caption = typeof args?.caption === 'string' ? args.caption.trim().slice(0, 900) : undefined;
+      const pdfBuf = renderExecutivePdf({
+        docType: args?.docType === 'collection_notice' || args?.docType === 'statement' ? args.docType : 'executive_report',
+        title: String(args?.title || 'Documento Syncro'),
+        subtitle: typeof args?.subtitle === 'string' ? args.subtitle : undefined,
+        recipientName: typeof args?.recipientName === 'string' ? args.recipientName : undefined,
+        recipientInfo: typeof args?.recipientInfo === 'string' ? args.recipientInfo : undefined,
+        date: typeof args?.date === 'string' ? args.date : caracasToday(),
+        summaryMetrics: Array.isArray(args?.summaryMetrics) ? args.summaryMetrics : undefined,
+        columns: Array.isArray(args?.columns) ? args.columns.map((c: any) => String(c ?? '')) : undefined,
+        rows: Array.isArray(args?.rows) ? args.rows.map((r: any) => (Array.isArray(r) ? r.map((c: any) => String(c ?? '')) : [String(r ?? '')])) : undefined,
+        totalLabel: typeof args?.totalLabel === 'string' ? args.totalLabel : undefined,
+        totalValue: typeof args?.totalValue === 'string' ? args.totalValue : undefined,
+        notes: typeof args?.notes === 'string' ? args.notes : undefined,
+      });
+      if (ctx.mediaQueue && ctx.mediaQueue.length < 4) {
+        ctx.mediaQueue.push({ kind: 'document', buffer: pdfBuf, filename: safeName, mimeType: 'application/pdf', caption });
+      }
+      return { result: { generated: true, filename: safeName, queuedForDelivery: Boolean(ctx.mediaQueue), bytes: pdfBuf.length } };
     }
 
     if (name === 'nubi_create_reminder') {
@@ -493,6 +605,80 @@ export class FinanceNubiOpsService {
           stats,
           subscriptionsSummary: subs.summary,
           openModuleRequestsCount: Array.isArray(openRequests) ? openRequests.length : 0,
+        },
+      };
+    }
+
+    if (name === 'syncro_shop_overview') {
+      const businessId = typeof args?.businessId === 'string' && args.businessId.trim() ? args.businessId.trim() : undefined;
+      const status = typeof args?.status === 'string' && args.status.trim() ? args.status.trim().toUpperCase() : undefined;
+      const days = Math.max(1, Math.min(90, Math.round(Number(args?.days) || 30)));
+      const limit = Math.max(1, Math.min(40, Math.round(Number(args?.limit) || 15)));
+      const since = new Date(Date.now() - days * 86_400_000);
+
+      const [orders, publishedCount, featuredCount, recentProducts] = await Promise.all([
+        this.prisma.shopOrder.findMany({
+          where: {
+            createdAt: { gte: since },
+            ...(businessId ? { businessId } : {}),
+            ...(status ? { status } : {}),
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+          select: {
+            id: true,
+            code: true,
+            status: true,
+            customerName: true,
+            customerPhone: true,
+            total: true,
+            deliveryMethod: true,
+            paymentMethod: true,
+            createdAt: true,
+            business: { select: { id: true, name: true } },
+            items: { select: { productName: true, quantity: true, subtotal: true } },
+          },
+        }),
+        this.prisma.product.count({
+          where: { isPublishedOnSyncroShop: true, ...(businessId ? { businessId } : {}) },
+        }),
+        this.prisma.product.count({
+          where: { isPublishedOnSyncroShop: true, isFeaturedOnSyncroShop: true, ...(businessId ? { businessId } : {}) },
+        }),
+        this.prisma.product.findMany({
+          where: { isPublishedOnSyncroShop: true, ...(businessId ? { businessId } : {}) },
+          orderBy: { updatedAt: 'desc' },
+          take: 15,
+          select: {
+            id: true,
+            name: true,
+            isFeaturedOnSyncroShop: true,
+            business: { select: { id: true, name: true } },
+            variants: { select: { price: true, promoPrice: true }, take: 1 },
+          },
+        }),
+      ]);
+
+      const byStatus: Record<string, { count: number; totalUsd: number }> = {};
+      let revenueUsd = 0;
+      for (const o of orders) {
+        revenueUsd += Number(o.total || 0);
+        const st = o.status || 'PENDIENTE';
+        if (!byStatus[st]) byStatus[st] = { count: 0, totalUsd: 0 };
+        byStatus[st].count += 1;
+        byStatus[st].totalUsd = Number((byStatus[st].totalUsd + Number(o.total || 0)).toFixed(2));
+      }
+
+      return {
+        result: {
+          windowDays: days,
+          totalOrders: orders.length,
+          totalRevenueUsd: Number(revenueUsd.toFixed(2)),
+          ordersByStatus: byStatus,
+          publishedProductsCount: publishedCount,
+          featuredProductsCount: featuredCount,
+          recentOrders: orders.slice(0, limit),
+          recentPublishedProducts: recentProducts,
         },
       };
     }

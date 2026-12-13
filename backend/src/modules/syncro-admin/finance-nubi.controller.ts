@@ -25,8 +25,9 @@ export class FinanceNubiController {
   @Get('google/callback')
   async googleCallback(@Query('code') code: string, @Query('state') state: string, @Res() res: Response) {
     try {
-      const { email, gmailConnected } = await this.gcal.handleCallback(code, state);
-      const servicesLabel = gmailConnected ? 'Google Calendar y Gmail' : 'Google Calendar';
+      const { email, gmailConnected, sheetsConnected } = await this.gcal.handleCallback(code, state);
+      const services = ['Google Calendar', gmailConnected ? 'Gmail' : null, sheetsConnected ? 'Google Sheets' : null].filter(Boolean);
+      const servicesLabel = services.join(', ');
       res.type('html').send(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${servicesLabel} conectado</title><body style="font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;background:#f7f5f0;color:#1a1815;padding:24px;text-align:center"><div style="max-width:380px;background:#fff;padding:28px;border-radius:24px;border:1px solid #e5e1d9"><h1 style="font-size:20px;margin:0 0 8px">${servicesLabel} conectado</h1><p style="font-size:14px;color:#5f5b52;margin:0 0 18px">${email ? `Cuenta vinculada: ${email}.` : 'Tu cuenta Google quedó vinculada.'} Nubi ya tiene acceso desde Telegram y WhatsApp.</p><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><a href="/finanzas/nubi-whatsapp" style="display:inline-block;background:#F26B3A;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none;font-weight:600;font-size:14px">Volver a la PWA</a><a href="/dashboard/syncro/finanzas/nubi-whatsapp" style="display:inline-block;background:#ede9e0;color:#1a1815;padding:10px 18px;border-radius:999px;text-decoration:none;font-weight:600;font-size:14px">Ir a Syncro Central</a></div></div></body></html>`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo conectar Google Calendar';
