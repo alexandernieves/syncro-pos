@@ -18,17 +18,25 @@ export type OpenRouterKeyInfo = {
   limitRemaining: number | null;
 };
 
-export const defaultFinanceModel = 'gemini:gemini-2.5-flash';
+export const defaultFinanceModel = 'gemini:gemini-3.5-flash-lite';
 export const financeModelOptions = [
-  { id: 'gemini:gemini-2.5-flash', label: 'Gemini 2.5 Flash · Directo Google AI (Internet + Audio/PDF · Gratis/Económico)' },
-  { id: 'gemini:gemini-2.5-pro', label: 'Gemini 2.5 Pro · Directo Google AI (Máximo razonamiento y análisis)' },
-  { id: 'gemini:gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite · Directo Google AI (Ultra rápido)' },
+  { id: 'gemini:gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite · Directo Google AI (Recomendado · Internet + Audio/PDF)' },
+  { id: 'gemini:gemini-3.5-flash', label: 'Gemini 3.5 Flash · Directo Google AI (Avanzado + Internet)' },
+  { id: 'gemini:gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro · Directo Google AI (Máximo razonamiento)' },
   { id: 'google/gemini-2.5-flash', label: 'OpenRouter · Gemini 2.5 Flash' },
   { id: 'openai/gpt-4.1-mini', label: 'OpenRouter · GPT-4.1 mini' },
   { id: 'anthropic/claude-haiku-5.5', label: 'OpenRouter · Claude Haiku 5.5' },
   { id: 'anthropic/claude-sonnet-5.5', label: 'OpenRouter · Claude Sonnet 5.5' },
   { id: 'anthropic/claude-opus-5.5', label: 'OpenRouter · Claude Opus 5.5' },
 ] as const;
+
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.6-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+];
 
 const defaultOpenRouterModel = 'google/gemini-2.5-flash';
 const defaultAudioModel = 'google/gemini-2.5-flash';
@@ -188,10 +196,56 @@ export class FinanceNubiAi {
     }
 
     if (this.isGeminiConfigured()) {
-      return { provider: 'gemini', model: 'gemini-2.5-flash', displayId: 'gemini:gemini-2.5-flash' };
+      return { provider: 'gemini', model: 'gemini-3.5-flash-lite', displayId: 'gemini:gemini-3.5-flash-lite' };
     }
 
     throw new ServiceUnavailableException('Configura GEMINI_API_KEY o OPENROUTER_API_KEY en backend.env');
+  }
+
+  /**
+   * Calls Gemini generateContent and automatically falls back through current Gemini models
+   * if a model ID returns 404 (deprecated or unavailable to new keys).
+   */
+  private async callGeminiGenerate(
+    preferredModel: string,
+    body: Record<string, unknown>,
+    timeoutMs = 85_000,
+  ): Promise<{ data: any; model: string }> {
+    const key = process.env.GEMINI_API_KEY?.trim();
+    if (!key) throw new ServiceUnavailableException('Falta GEMINI_API_KEY en backend.env');
+
+    const normalizedPref = preferredModel.replace(/^gemini:/, '').replace(/^models\//, '').trim();
+    const candidates = Array.from(
+      new Set([
+        ...(normalizedPref === 'gemini-2.5-flash' || normalizedPref === 'gemini-2.5-pro'
+          ? ['gemini-3.5-flash-lite', normalizedPref]
+          : [normalizedPref]),
+        ...GEMINI_FALLBACK_MODELS,
+      ]),
+    );
+
+    let lastStatus = 500;
+    let lastErr = '';
+    for (const candidateModel of candidates) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(key)}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (response.ok) {
+        return { data: await response.json(), model: candidateModel };
+      }
+      lastStatus = response.status;
+      lastErr = await response.text().catch(() => '');
+      if (response.status === 404) {
+        continue;
+      }
+      throw new ServiceUnavailableException(`Gemini (${candidateModel}) respondió ${response.status}: ${lastErr.slice(0, 220)}`);
+    }
+
+    throw new ServiceUnavailableException(`Gemini (${candidates[0]}) respondió ${lastStatus}: ${lastErr.slice(0, 220)}`);
   }
 
   async getKeyUsage(): Promise<OpenRouterKeyInfo | null> {
@@ -220,34 +274,21 @@ export class FinanceNubiAi {
   }
 
   async webSearch(query: string): Promise<{ answer: string; sources: { title: string; url: string }[]; usage: AiCallUsage }> {
-    const key = process.env.GEMINI_API_KEY?.trim();
-    if (!key) {
-      throw new ServiceUnavailableException('Configura GEMINI_API_KEY para habilitar navegación en internet con Google Search.');
-    }
-    const model = process.env.SYNCRO_FINANCE_SEARCH_MODEL?.trim() || 'gemini-2.5-flash';
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+    const model = process.env.SYNCRO_FINANCE_SEARCH_MODEL?.trim() || 'gemini-3.5-flash-lite';
+    const { data, model: usedModel } = await this.callGeminiGenerate(
+      model,
       {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: `Busca en Google información actualizada y precisa sobre: ${query}\nResponde en español con hechos concretos, cifras, fechas y detalle útil.` }],
-            },
-          ],
-          tools: [{ google_search: {} }],
-          generationConfig: { maxOutputTokens: 4096 },
-        }),
-        signal: AbortSignal.timeout(45_000),
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Busca en Google información actualizada y precisa sobre: ${query}\nResponde en español con hechos concretos, cifras, fechas y detalle útil.` }],
+          },
+        ],
+        tools: [{ google_search: {} }],
+        generationConfig: { maxOutputTokens: 4096 },
       },
+      45_000,
     );
-    if (!response.ok) {
-      const errText = await response.text().catch(() => '');
-      throw new ServiceUnavailableException(`Error en Google Search (${response.status}): ${errText.slice(0, 180)}`);
-    }
-    const data = await response.json();
     const cand = data?.candidates?.[0];
     const answer = (cand?.content?.parts ?? [])
       .map((p: any) => p?.text || '')
@@ -263,43 +304,36 @@ export class FinanceNubiAi {
     return {
       answer: answer || 'No encontré resultados claros en Google para esa consulta.',
       sources,
-      usage: extractGeminiUsage(data?.usageMetadata, model),
+      usage: extractGeminiUsage(data?.usageMetadata, usedModel),
     };
   }
 
   async readWebpage(url: string): Promise<{ content: string; usage: AiCallUsage }> {
     const key = process.env.GEMINI_API_KEY?.trim();
     if (key) {
-      const model = process.env.SYNCRO_FINANCE_SEARCH_MODEL?.trim() || 'gemini-2.5-flash';
+      const model = process.env.SYNCRO_FINANCE_SEARCH_MODEL?.trim() || 'gemini-3.5-flash-lite';
       try {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+        const { data, model: usedModel } = await this.callGeminiGenerate(
+          model,
           {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: 'user',
-                  parts: [{ text: `Lee y extrae la información principal, precios, puntos clave y detalles útiles de esta URL: ${url}` }],
-                },
-              ],
-              tools: [{ url_context: {} }],
-              generationConfig: { maxOutputTokens: 4096 },
-            }),
-            signal: AbortSignal.timeout(45_000),
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: `Lee y extrae la información principal, precios, puntos clave y detalles útiles de esta URL: ${url}` }],
+              },
+            ],
+            tools: [{ url_context: {} }],
+            generationConfig: { maxOutputTokens: 4096 },
           },
+          45_000,
         );
-        if (response.ok) {
-          const data = await response.json();
-          const text = (data?.candidates?.[0]?.content?.parts ?? [])
-            .map((p: any) => p?.text || '')
-            .filter(Boolean)
-            .join('\n')
-            .trim();
-          if (text) {
-            return { content: text.slice(0, 12_000), usage: extractGeminiUsage(data?.usageMetadata, model) };
-          }
+        const text = (data?.candidates?.[0]?.content?.parts ?? [])
+          .map((p: any) => p?.text || '')
+          .filter(Boolean)
+          .join('\n')
+          .trim();
+        if (text) {
+          return { content: text.slice(0, 12_000), usage: extractGeminiUsage(data?.usageMetadata, usedModel) };
         }
       } catch {
         // fallback to direct HTTP text fetch below
@@ -329,35 +363,29 @@ export class FinanceNubiAi {
   async transcribeAudio(audio: Extract<FinanceMedia, { type: 'input_audio' }>): Promise<{ text: string; usage: AiCallUsage }> {
     const geminiKey = process.env.GEMINI_API_KEY?.trim();
     if (geminiKey) {
-      const model = process.env.SYNCRO_FINANCE_AUDIO_MODEL?.trim().replace(/^google\//, '') || 'gemini-2.5-flash';
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      const model = process.env.SYNCRO_FINANCE_AUDIO_MODEL?.trim().replace(/^google\//, '') || 'gemini-3.5-flash-lite';
+      const { data: body, model: usedModel } = await this.callGeminiGenerate(
+        model,
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { text: 'Transcribe esta nota de voz en español de forma fiel y directa, sin comentarios extra. Conserva exactamente los montos, monedas, URLs y nombres mencionados.' },
-                  ...mediaToGeminiParts(audio),
-                ],
-              },
-            ],
-            generationConfig: { maxOutputTokens: 2048 },
-          }),
-          signal: AbortSignal.timeout(45_000),
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: 'Transcribe esta nota de voz en español de forma fiel y directa, sin comentarios extra. Conserva exactamente los montos, monedas, URLs y nombres mencionados.' },
+                ...mediaToGeminiParts(audio),
+              ],
+            },
+          ],
+          generationConfig: { maxOutputTokens: 2048 },
         },
+        45_000,
       );
-      if (!response.ok) throw new Error('No pude escuchar bien ese audio en Gemini. Intenta grabarlo de nuevo o escribirlo.');
-      const body = await response.json();
       const transcript = (body?.candidates?.[0]?.content?.parts ?? [])
         .map((p: any) => p?.text || '')
         .join('')
         .trim();
       if (!transcript) throw new Error('No pude entender el audio. Intenta de nuevo.');
-      return { text: transcript.slice(0, 4000), usage: extractGeminiUsage(body?.usageMetadata, model) };
+      return { text: transcript.slice(0, 4000), usage: extractGeminiUsage(body?.usageMetadata, usedModel) };
     }
 
     const key = process.env.OPENROUTER_API_KEY;
@@ -581,14 +609,13 @@ export class FinanceNubiAi {
     let learnedNote = '';
     let finalReply = '';
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(key)}`;
     const tools = [{ functionDeclarations: this.geminiFunctionDeclarations(allowOps) }];
+    let activeModel = geminiModel;
 
     for (let step = 0; step < 8; step++) {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const { data, model: usedModel } = await this.callGeminiGenerate(
+        activeModel,
+        {
           systemInstruction: { parts: [{ text: systemText }] },
           contents,
           tools,
@@ -596,17 +623,11 @@ export class FinanceNubiAi {
             maxOutputTokens: 8192,
             temperature: 0.7,
           },
-        }),
-        signal: AbortSignal.timeout(85_000),
-      });
-
-      if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        throw new ServiceUnavailableException(`Gemini (${geminiModel}) respondió ${response.status}: ${errText.slice(0, 220)}`);
-      }
-
-      const data = await response.json();
-      totalUsage = addUsage(totalUsage, extractGeminiUsage(data?.usageMetadata, geminiModel));
+        },
+        85_000,
+      );
+      activeModel = usedModel;
+      totalUsage = addUsage(totalUsage, extractGeminiUsage(data?.usageMetadata, usedModel));
       const parts: any[] = data?.candidates?.[0]?.content?.parts ?? [];
       if (!parts.length) break;
 
@@ -707,36 +728,27 @@ export class FinanceNubiAi {
   async respond(history: FinanceHistory, text: string, media: FinanceMedia | undefined, context: object, modelOverride?: string) {
     const geminiKey = process.env.GEMINI_API_KEY?.trim();
     const resolved = (!modelOverride || modelOverride.startsWith('gemini:') || !process.env.OPENROUTER_API_KEY)
-      ? (geminiKey ? { provider: 'gemini' as const, model: modelOverride?.replace(/^gemini:/, '') || 'gemini-2.5-flash' } : null)
+      ? (geminiKey ? { provider: 'gemini' as const, model: modelOverride?.replace(/^gemini:/, '') || 'gemini-3.5-flash-lite' } : null)
       : null;
 
     if (resolved?.provider === 'gemini' && geminiKey) {
       const systemText = buildCoreInstructions(false) + legacyJsonSuffix +
         '\nSi modoFiscal es true: devuelve drafts vacío y fiscal como objeto (kind invoice/retention/declaration, reference, date, counterparty, amountCents en centésimos de Bs, baseCents/vatCents en invoice, tax IVA/ISLR y direction received en retention, period AAAA/AAAA-MM/AAAA-MM-1/2 en declaration).';
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolved.model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      const { data, model: usedModel } = await this.callGeminiGenerate(
+        resolved.model,
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemText }] },
-            contents: [
-              { role: 'user', parts: [{ text: 'Datos autorizados: ' + JSON.stringify(context) }] },
-              ...history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-              { role: 'user', parts: [{ text }, ...mediaToGeminiParts(media)] },
-            ],
-            generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 },
-          }),
-          signal: AbortSignal.timeout(85_000),
+          systemInstruction: { parts: [{ text: systemText }] },
+          contents: [
+            { role: 'user', parts: [{ text: 'Datos autorizados: ' + JSON.stringify(context) }] },
+            ...history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+            { role: 'user', parts: [{ text }, ...mediaToGeminiParts(media)] },
+          ],
+          generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 },
         },
+        85_000,
       );
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => '');
-        throw new ServiceUnavailableException(`Gemini (${resolved.model}) respondió ${response.status}: ${errBody.slice(0, 180)}`);
-      }
-      const data = await response.json();
       const raw = (data?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p?.text || '').join('').trim();
-      return this.parseStructuredJson(raw, extractGeminiUsage(data?.usageMetadata, resolved.model));
+      return this.parseStructuredJson(raw, extractGeminiUsage(data?.usageMetadata, usedModel));
     }
 
     const key = process.env.OPENROUTER_API_KEY;
