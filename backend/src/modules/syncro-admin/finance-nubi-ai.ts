@@ -215,6 +215,36 @@ Pon "voice": true SOLO si el usuario envió nota de voz o si pide audio explíci
 
 export type ToolExecutor = (name: string, args: Record<string, any>) => Promise<{ result: unknown; usage?: AiCallUsage }>;
 
+export function prepareVoiceScript(input: string, maxChars = 1600): { text: string; truncated: boolean } {
+  const cleaned = String(input || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[*_`~#]/g, '')
+    .replace(/(?:^|\n)\s*[-•*]\s+/g, '. ')
+    .replace(/\n+/g, '. ')
+    .replace(/\.\s*\./g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) return { text: '', truncated: false };
+  if (cleaned.length <= maxChars) return { text: cleaned, truncated: false };
+
+  const suffix = ' Te dejé el resto por escrito.';
+  const budget = Math.max(120, maxChars - suffix.length);
+  const window = cleaned.slice(0, budget);
+  const lastSentence = Math.max(window.lastIndexOf('. '), window.lastIndexOf('! '), window.lastIndexOf('? '));
+  let head: string;
+  if (lastSentence >= Math.floor(budget * 0.45)) {
+    head = window.slice(0, lastSentence + 1).trim();
+  } else {
+    const lastSpace = window.lastIndexOf(' ');
+    head = (lastSpace > 40 ? window.slice(0, lastSpace) : window).trim();
+    if (!/[.!?]$/.test(head)) head += '.';
+  }
+  return { text: `${head}${suffix}`, truncated: true };
+}
+
 export type AgentRespondParams = {
   history: FinanceHistory;
   text: string;
@@ -235,6 +265,7 @@ export type AgentRespondResult = {
   fiscal: unknown;
   voice: boolean;
   voiceText: string;
+  voiceTruncated?: boolean;
   remember: string;
   learn: string;
   usage: AiCallUsage;
@@ -568,12 +599,7 @@ export class FinanceNubiAi {
   async synthesizeVoice(text: string): Promise<string | null> {
     const key = process.env.FISH_AUDIO_API_KEY;
     if (!key) return null;
-    const clean = text
-      .replace(/[*_`~#]/g, '')
-      .replace(/https?:\/\/\S+/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 320);
+    const { text: clean } = prepareVoiceScript(text, 1800);
     if (!clean) return null;
     try {
       const response = await fetch('https://api.fish.audio/v1/tts', {
@@ -588,11 +614,11 @@ export class FinanceNubiAi {
           reference_id: process.env.FISH_AUDIO_VOICE_ID || defaultFishVoiceId,
           format: 'mp3',
         }),
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(45_000),
       });
       if (!response.ok) return null;
       const buf = Buffer.from(await response.arrayBuffer());
-      if (!buf.length || buf.length > 4 * 1024 * 1024) return null;
+      if (!buf.length || buf.length > 8 * 1024 * 1024) return null;
       return buf.toString('base64');
     } catch {
       return null;
@@ -1117,15 +1143,18 @@ export class FinanceNubiAi {
     }
 
     const replyClean = finalReply.trim().slice(0, 14_000);
-    const shouldVoice = Boolean(params.wasAudio && replyClean.length <= 420);
+    const askedForVoice = /\b(nota de voz|por audio|m[aá]ndame un audio|resp[oó]ndeme (?:con|en) (?:voz|audio)|d[ií]melo por voz|h[aá]blame)\b/i.test(params.text);
+    const shouldVoice = Boolean(params.wasAudio || askedForVoice);
+    const voicePrep = shouldVoice ? prepareVoiceScript(replyClean, 1600) : { text: '', truncated: false };
 
     return {
       reply: replyClean,
       drafts: stagedDrafts,
       opsActions: stagedOps,
       fiscal: undefined,
-      voice: shouldVoice,
-      voiceText: shouldVoice ? replyClean.slice(0, 320) : '',
+      voice: Boolean(shouldVoice && voicePrep.text),
+      voiceText: voicePrep.text,
+      voiceTruncated: voicePrep.truncated,
       remember: '',
       learn: learnedNote,
       usage: totalUsage,
@@ -1252,7 +1281,7 @@ export class FinanceNubiAi {
       drafts: drafts as unknown[],
       fiscal: interpreted.fiscal,
       voice: interpreted.voice === true,
-      voiceText: typeof interpreted.voiceText === 'string' ? interpreted.voiceText.trim().slice(0, 320) : '',
+      voiceText: typeof interpreted.voiceText === 'string' ? interpreted.voiceText.trim().slice(0, 1600) : '',
       remember: typeof interpreted.remember === 'string' ? interpreted.remember.slice(0, 9000) : '',
       learn: typeof interpreted.learn === 'string' ? interpreted.learn.trim().slice(0, 240) : '',
       usage,

@@ -1089,12 +1089,17 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      const needsWrittenCompanion = Boolean(
+        output.voiceTruncated ||
+        /https?:\/\/\S+|```/.test(question || '') ||
+        (question && question.length > 1600),
+      );
       if (hasPendingActions) {
-        const textBody = (sentVoice ? '' : (question || 'Aquí tienes la propuesta lista.')) +
-          (sentVoice ? review.trimStart() : review) +
+        const textBody = (sentVoice && !needsWrittenCompanion ? '' : (question || 'Aquí tienes la propuesta lista.')) +
+          (sentVoice && !needsWrittenCompanion ? review.trimStart() : review) +
           '\n\nToca *Guardar* o dime *dale* para ejecutarlo.';
         await send(textBody.trim(), true);
-      } else if (!sentVoice && (question || !mediaQueue.length)) {
+      } else if ((!sentVoice || needsWrittenCompanion) && (question || !mediaQueue.length)) {
         await send(question || 'Aquí tienes el resultado.');
       }
 
@@ -1518,12 +1523,13 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
             }
           }
         }
+        const needsWritten = Boolean(question && (question.length > 1600 || /https?:\/\/\S+|```/.test(question)));
         if (drafts.length) {
-          const textBody = (sentVoice ? '' : (question || 'Aquí tienes el resumen.')) +
-            (sentVoice ? review.trimStart() : review) + repeatNote +
+          const textBody = (sentVoice && !needsWritten ? '' : (question || 'Aquí tienes el resumen.')) +
+            (sentVoice && !needsWritten ? review.trimStart() : review) + repeatNote +
             '\n\n¿Te lo dejo guardado así? Solo dime *dale* o corrígeme cualquier detalle.';
           await send(textBody.trim());
-        } else if (!sentVoice) {
+        } else if (!sentVoice || needsWritten) {
           await send((question || 'Aquí tienes el resumen.') + repeatNote);
         }
       }
