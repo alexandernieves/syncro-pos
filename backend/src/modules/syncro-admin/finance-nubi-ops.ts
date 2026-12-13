@@ -239,9 +239,21 @@ export class FinanceNubiOpsService {
     if (name === 'syncro_finance_ledger') {
       const search = typeof args?.search === 'string' ? args.search.trim() : '';
       const limit = Math.max(5, Math.min(60, Number(args?.limit) || 25));
+      const admins = (process.env.SYNCRO_FINANCE_ADMIN_IDS ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+      const canSeeCompany = ctx.scope === 'company' || admins.includes(ctx.userId);
+      const requestedScope = typeof args?.workspace === 'string' ? args.workspace.toLowerCase() : '';
+      const targetScopes =
+        requestedScope === 'company' && canSeeCompany
+          ? ['company']
+          : requestedScope === 'personal'
+            ? [`personal:${ctx.userId}`]
+            : canSeeCompany
+              ? [`personal:${ctx.userId}`, 'company']
+              : [ctx.scope];
+
       const rows = await this.prisma.centralFinanceEntry.findMany({
         where: {
-          scope: ctx.scope,
+          scope: { in: targetScopes },
           ...(search
             ? {
                 OR: [
@@ -255,6 +267,7 @@ export class FinanceNubiOpsService {
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
         take: limit,
         select: {
+          scope: true,
           id: true,
           date: true,
           description: true,
@@ -269,7 +282,7 @@ export class FinanceNubiOpsService {
           createdAt: true,
         },
       });
-      return { result: { count: rows.length, entries: rows } };
+      return { result: { scopesChecked: targetScopes, count: rows.length, entries: rows } };
     }
 
     if (!ctx.allowOps) {

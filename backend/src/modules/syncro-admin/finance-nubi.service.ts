@@ -244,8 +244,8 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     if (command === '/start') {
       await this.change(row, { activeUntil: minutes(30 * 24 * 60) });
       await send(
-        `¡Hola! Soy *Nubi AI* contigo en *${row.workspace === 'personal' ? 'Mis finanzas' : 'Empresa Syncro'}*.\n\n` +
-        `Estoy conectada a internet (Google Search + lectura de URLs)${row.workspace === 'company' ? ', administración de clientes/suscripciones de Syncro Central' : ''}, Google Calendar, notas de voz, imágenes y PDFs.\n\n` +
+        `¡Hola! Soy *Nubi AI*.\n\n` +
+        `Estoy conectada en un solo lugar a internet (Google Search + lectura de URLs), operaciones de clientes/suscripciones de Syncro Central, tus finanzas (${row.workspace === 'personal' ? 'Mis finanzas' : 'Empresa Syncro'}), Google Calendar, notas de voz, imágenes y PDFs.\n\n` +
         `Pregúntame o pídeme lo que necesites sin límites. Usa /limpiar cuando quieras iniciar un tema nuevo.`,
       );
       return { ok: true };
@@ -391,7 +391,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         ? String((personalPlanRow?.data as Record<string, any>).aiModel)
         : undefined;
 
-      const allowOps = row.workspace === 'company';
+      const allowOps = true;
       const output = await this.ai.respondAgentic({
         history,
         text: submitted,
