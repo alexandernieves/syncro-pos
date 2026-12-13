@@ -8,6 +8,17 @@ export type AiCallUsage = {
   completionTokens: number;
   totalTokens: number;
   costUsd: number;
+  provider?: 'gemini' | 'openrouter';
+  webSearches?: number;
+};
+export type GeminiKeyStatus = {
+  configured: boolean;
+  valid: boolean;
+  activeModel: string | null;
+  inputTokenLimit: number | null;
+  outputTokenLimit: number | null;
+  availableModelsCount: number;
+  error: string | null;
 };
 export type OpenRouterKeyInfo = {
   usage: number;
@@ -47,7 +58,7 @@ function extractOpenRouterUsage(raw: any): AiCallUsage {
   const completionTokens = Number(raw?.completion_tokens ?? 0) || 0;
   const totalTokens = Number(raw?.total_tokens ?? promptTokens + completionTokens) || 0;
   const costUsd = Number(raw?.cost ?? 0) || 0;
-  return { promptTokens, completionTokens, totalTokens, costUsd };
+  return { promptTokens, completionTokens, totalTokens, costUsd, provider: 'openrouter' };
 }
 
 function extractGeminiUsage(raw: any, geminiModel: string): AiCallUsage {
@@ -58,7 +69,7 @@ function extractGeminiUsage(raw: any, geminiModel: string): AiCallUsage {
   const inRate = geminiModel.includes('pro') ? 1.25 / 1e6 : geminiModel.includes('lite') ? 0.1 / 1e6 : 0.3 / 1e6;
   const outRate = geminiModel.includes('pro') ? 10.0 / 1e6 : geminiModel.includes('lite') ? 0.4 / 1e6 : 2.5 / 1e6;
   const costUsd = Number((promptTokens * inRate + completionTokens * outRate).toFixed(6));
-  return { promptTokens, completionTokens, totalTokens, costUsd };
+  return { promptTokens, completionTokens, totalTokens, costUsd, provider: 'gemini' };
 }
 
 function addUsage(a: AiCallUsage, b?: AiCallUsage): AiCallUsage {
@@ -68,6 +79,8 @@ function addUsage(a: AiCallUsage, b?: AiCallUsage): AiCallUsage {
     completionTokens: a.completionTokens + b.completionTokens,
     totalTokens: a.totalTokens + b.totalTokens,
     costUsd: Number((a.costUsd + b.costUsd).toFixed(6)),
+    provider: b.provider ?? a.provider,
+    webSearches: (a.webSearches || 0) + (b.webSearches || 0),
   };
 }
 
@@ -248,6 +261,69 @@ export class FinanceNubiAi {
     throw new ServiceUnavailableException(`Gemini (${candidates[0]}) respondió ${lastStatus}: ${lastErr.slice(0, 220)}`);
   }
 
+  async getGeminiStatus(preferredModel?: string): Promise<GeminiKeyStatus> {
+    const key = process.env.GEMINI_API_KEY?.trim();
+    if (!key) {
+      return {
+        configured: false,
+        valid: false,
+        activeModel: null,
+        inputTokenLimit: null,
+        outputTokenLimit: null,
+        availableModelsCount: 0,
+        error: null,
+      };
+    }
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?pageSize=50&key=${encodeURIComponent(key)}`,
+        { signal: AbortSignal.timeout(8_000) },
+      );
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        return {
+          configured: true,
+          valid: false,
+          activeModel: null,
+          inputTokenLimit: null,
+          outputTokenLimit: null,
+          availableModelsCount: 0,
+          error: `HTTP ${res.status}${body ? `: ${body.slice(0, 120)}` : ''}`,
+        };
+      }
+      const json = await res.json();
+      const models: any[] = Array.isArray(json?.models) ? json.models : [];
+      const genModels = models.filter(
+        (m) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'),
+      );
+      const cleanPref = (preferredModel || '').replace(/^gemini:/, '').replace(/^models\//, '').trim();
+      const match =
+        genModels.find((m) => m.name === `models/${cleanPref}`) ||
+        GEMINI_FALLBACK_MODELS.map((id) => genModels.find((m) => m.name === `models/${id}`)).find(Boolean) ||
+        genModels[0];
+
+      return {
+        configured: true,
+        valid: true,
+        activeModel: match?.name ? String(match.name).replace(/^models\//, '') : cleanPref || 'gemini-3.5-flash-lite',
+        inputTokenLimit: typeof match?.inputTokenLimit === 'number' ? match.inputTokenLimit : null,
+        outputTokenLimit: typeof match?.outputTokenLimit === 'number' ? match.outputTokenLimit : null,
+        availableModelsCount: genModels.length,
+        error: null,
+      };
+    } catch (err) {
+      return {
+        configured: true,
+        valid: false,
+        activeModel: null,
+        inputTokenLimit: null,
+        outputTokenLimit: null,
+        availableModelsCount: 0,
+        error: err instanceof Error ? err.message : 'No se pudo consultar Google AI',
+      };
+    }
+  }
+
   async getKeyUsage(): Promise<OpenRouterKeyInfo | null> {
     const key = process.env.OPENROUTER_API_KEY;
     if (!key) return null;
@@ -304,7 +380,7 @@ export class FinanceNubiAi {
     return {
       answer: answer || 'No encontré resultados claros en Google para esa consulta.',
       sources,
-      usage: extractGeminiUsage(data?.usageMetadata, usedModel),
+      usage: { ...extractGeminiUsage(data?.usageMetadata, usedModel), provider: 'gemini', webSearches: 1 },
     };
   }
 
@@ -603,7 +679,7 @@ export class FinanceNubiAi {
       },
     ];
 
-    let totalUsage: AiCallUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: 0 };
+    let totalUsage: AiCallUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: 0, provider: 'gemini', webSearches: 0 };
     let stagedDrafts: unknown[] = [];
     let stagedOps: unknown[] = [];
     let learnedNote = '';
@@ -748,7 +824,7 @@ export class FinanceNubiAi {
         85_000,
       );
       const raw = (data?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p?.text || '').join('').trim();
-      return this.parseStructuredJson(raw, extractGeminiUsage(data?.usageMetadata, usedModel));
+      return this.parseStructuredJson(raw, { ...extractGeminiUsage(data?.usageMetadata, usedModel), provider: 'gemini' });
     }
 
     const key = process.env.OPENROUTER_API_KEY;
@@ -794,7 +870,7 @@ export class FinanceNubiAi {
     const body = await response.json();
     const raw = body.choices?.[0]?.message?.content;
     if (typeof raw !== 'string' || !raw.trim()) throw new Error('No pude completar la lectura. Intenta de nuevo.');
-    return this.parseStructuredJson(raw, extractOpenRouterUsage(body.usage));
+    return this.parseStructuredJson(raw, { ...extractOpenRouterUsage(body.usage), provider: 'openrouter' });
   }
 
   private parseStructuredJson(raw: string, usage: AiCallUsage) {

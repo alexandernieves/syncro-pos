@@ -60,7 +60,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   async settings(user: any) {
     await requireFinanceScope(this.prisma, user, 'company');
     const personalScope = `personal:${user.id}`;
-    const [status, allPhones, googleCalendar, openRouterKey, personalPlan, telegram] = await Promise.all([
+    const [status, allPhones, googleCalendar, personalPlan, telegram] = await Promise.all([
       this.transport.status().catch(() => ({ connected: false, state: 'UNAVAILABLE' })),
       this.prisma.centralFinanceBotPhone.findMany({
         where: { userId: user.id },
@@ -68,7 +68,6 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
         orderBy: { createdAt: 'asc' },
       }),
       this.gcal.getStatus(user.id).catch(() => ({ configured: false, connected: false, email: null })),
-      this.ai.getKeyUsage().catch(() => null),
       this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope }, select: { data: true } }),
       this.telegram.status().catch(() => ({ configured: false, connected: false, botUsername: null, webhookUrl: null })),
     ]);
@@ -78,11 +77,31 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       .map(p => ({ chatId: p.phone.slice(3), workspace: p.workspace, activeUntil: p.activeUntil }));
     const rawPlan = personalPlan?.data as Record<string, any> | null;
     const aiUsage = rawPlan?.aiUsage ?? null;
+    const geminiUsageRaw = rawPlan?.geminiUsage ?? null;
+    const day = todayKey();
+    const month = day.slice(0, 7);
+    const geminiUsage = geminiUsageRaw
+      ? {
+          ...geminiUsageRaw,
+          dayCalls: geminiUsageRaw.day === day ? Number(geminiUsageRaw.dayCalls) || 0 : 0,
+          dayTokens: geminiUsageRaw.day === day ? Number(geminiUsageRaw.dayTokens) || 0 : 0,
+          daySearches: geminiUsageRaw.day === day ? Number(geminiUsageRaw.daySearches) || 0 : 0,
+          monthCalls: geminiUsageRaw.month === month ? Number(geminiUsageRaw.monthCalls) || 0 : 0,
+          monthTokens: geminiUsageRaw.month === month ? Number(geminiUsageRaw.monthTokens) || 0 : 0,
+          monthSearches: geminiUsageRaw.month === month ? Number(geminiUsageRaw.monthSearches) || 0 : 0,
+          monthCostUsd: geminiUsageRaw.month === month ? Number(geminiUsageRaw.monthCostUsd) || 0 : 0,
+        }
+      : null;
+    const geminiPlan = rawPlan?.geminiPlan ?? { tier: 'free', expiresAt: null, note: null };
     const activeModel = typeof rawPlan?.aiModel === 'string' && rawPlan.aiModel.trim()
       ? rawPlan.aiModel.trim()
       : (this.ai.isGeminiConfigured()
           ? (process.env.SYNCRO_FINANCE_GEMINI_MODEL || defaultFinanceModel)
           : (process.env.SYNCRO_FINANCE_OPENROUTER_MODEL || 'google/gemini-2.5-flash'));
+    const [geminiStatus, openRouterKey] = await Promise.all([
+      this.ai.getGeminiStatus(activeModel),
+      this.ai.isOpenRouterConfigured() ? this.ai.getKeyUsage().catch(() => null) : Promise.resolve(null),
+    ]);
     return {
       ...status,
       phones,
@@ -91,12 +110,37 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       googleCalendar,
       openRouterKey,
       aiUsage,
+      geminiStatus,
+      geminiUsage,
+      geminiPlan,
       model: activeModel,
       availableModels: financeModelOptions,
       aiConfigured: this.ai.isAnyAiConfigured(),
       geminiConfigured: this.ai.isGeminiConfigured(),
       openRouterConfigured: this.ai.isOpenRouterConfigured(),
     };
+  }
+
+  async setGeminiPlan(user: any, body: { tier?: string; expiresAt?: string | null; note?: string | null }) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    const tier = body?.tier === 'paid' || body?.tier === 'promo' ? body.tier : 'free';
+    let expiresAt: string | null = null;
+    if (body?.expiresAt) {
+      const clean = String(body.expiresAt).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) throw new BadRequestException('Fecha inválida (usa AAAA-MM-DD)');
+      expiresAt = clean;
+    }
+    const note = typeof body?.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 120) : null;
+    const scope = `personal:${user.id}`;
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+    const data = (existing?.data ?? { income: 0, grocery: 0, dining: 0, reserve: 0, payday1: 15, payday2: 31, obligations: [], debts: [] }) as Record<string, any>;
+    const updated = { ...data, geminiPlan: { tier, expiresAt, note } };
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope },
+      create: { scope, data: updated as Prisma.InputJsonObject },
+      update: { data: updated as Prisma.InputJsonObject },
+    });
+    return { geminiPlan: updated.geminiPlan };
   }
 
   async setModel(user: any, rawModel: unknown) {
@@ -118,28 +162,40 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async recordAiUsage(userId: string, usage: AiCallUsage, isAudio = false) {
-    if (!usage.totalTokens && !usage.costUsd) return;
+    if (!usage.totalTokens && !usage.costUsd && !(usage.webSearches && usage.webSearches > 0)) return;
     try {
       const scope = `personal:${userId}`;
-      const month = todayKey().slice(0, 7);
+      const day = todayKey();
+      const month = day.slice(0, 7);
       const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
       const data = (existing?.data ?? { income: 0, grocery: 0, dining: 0, reserve: 0, payday1: 15, payday2: 31, obligations: [], debts: [] }) as Record<string, any>;
-      const prev = (data.aiUsage ?? {}) as Record<string, any>;
+      const isGemini = usage.provider === 'gemini';
+      const field = isGemini ? 'geminiUsage' : 'aiUsage';
+      const prev = (data[field] ?? {}) as Record<string, any>;
+      const sameDay = prev.day === day;
       const sameMonth = prev.month === month;
+      const searches = Number(usage.webSearches) || 0;
       const nextUsage = {
         totalCalls: (Number(prev.totalCalls) || 0) + 1,
         audioCalls: (Number(prev.audioCalls) || 0) + (isAudio ? 1 : 0),
+        totalSearches: (Number(prev.totalSearches) || 0) + searches,
         promptTokens: (Number(prev.promptTokens) || 0) + usage.promptTokens,
         completionTokens: (Number(prev.completionTokens) || 0) + usage.completionTokens,
         totalTokens: (Number(prev.totalTokens) || 0) + usage.totalTokens,
         totalCostUsd: Number(((Number(prev.totalCostUsd) || 0) + usage.costUsd).toFixed(6)),
+        day,
+        dayCalls: (sameDay ? Number(prev.dayCalls) || 0 : 0) + 1,
+        dayTokens: (sameDay ? Number(prev.dayTokens) || 0 : 0) + usage.totalTokens,
+        daySearches: (sameDay ? Number(prev.daySearches) || 0 : 0) + searches,
         month,
         monthCalls: (sameMonth ? Number(prev.monthCalls) || 0 : 0) + 1,
         monthTokens: (sameMonth ? Number(prev.monthTokens) || 0 : 0) + usage.totalTokens,
+        monthSearches: (sameMonth ? Number(prev.monthSearches) || 0 : 0) + searches,
         monthCostUsd: Number(((sameMonth ? Number(prev.monthCostUsd) || 0 : 0) + usage.costUsd).toFixed(6)),
         lastCallAt: new Date().toISOString(),
+        ...(isGemini ? { lastError: null, lastErrorAt: null } : {}),
       };
-      const updated = { ...data, aiUsage: nextUsage };
+      const updated = { ...data, [field]: nextUsage };
       await this.prisma.centralFinancePlan.upsert({
         where: { scope },
         create: { scope, data: updated as Prisma.InputJsonObject },
@@ -147,6 +203,27 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       });
     } catch {
       // Never block chat response for telemetry
+    }
+  }
+
+  private async recordGeminiError(userId: string, message: string) {
+    if (!/Gemini|Google Search/i.test(message)) return;
+    try {
+      const scope = `personal:${userId}`;
+      const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+      const data = (existing?.data ?? { income: 0, grocery: 0, dining: 0, reserve: 0, payday1: 15, payday2: 31, obligations: [], debts: [] }) as Record<string, any>;
+      const prev = (data.geminiUsage ?? {}) as Record<string, any>;
+      const updated = {
+        ...data,
+        geminiUsage: { ...prev, lastError: message.slice(0, 220), lastErrorAt: new Date().toISOString() },
+      };
+      await this.prisma.centralFinancePlan.upsert({
+        where: { scope },
+        create: { scope, data: updated as Prisma.InputJsonObject },
+        update: { data: updated as Prisma.InputJsonObject },
+      });
+    } catch {
+      // ignore telemetry error
     }
   }
 
@@ -472,6 +549,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       const safeReason = error instanceof Error ? error.message.slice(0, 180) : 'unknown';
       this.logger.warn(`No se pudo procesar un mensaje de Nubi Telegram: ${safeReason}`);
+      if (error instanceof Error) void this.recordGeminiError(row.userId, error.message);
       const detail = error instanceof Error && /^(Envía|No pude|OpenRouter|Gemini|Configura|Error en Google)/.test(error.message)
         ? error.message
         : 'No pude procesar este mensaje. Intenta nuevamente.';

@@ -68,6 +68,13 @@ export class FinanceNubiController {
     return this.nubi.setModel(req.user, body?.model);
   }
 
+  @Put('gemini-plan')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard)
+  setGeminiPlan(@Req() req: any, @Body() body: { tier?: string; expiresAt?: string | null; note?: string | null }) {
+    return this.nubi.setGeminiPlan(req.user, body);
+  }
+
   @Post('phones')
   @UseGuards(JwtAuthGuard)
   authorize(@Req() req: any, @Body() input: unknown) {

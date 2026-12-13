@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { CalendarDays, Copy, Cpu, LogOut, MessageCircle, QrCode, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CalendarDays, Copy, Cpu, ExternalLink, LogOut, MessageCircle, Pencil, QrCode, Send, ShieldCheck } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { adminApi } from "@/lib/syncro-admin";
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,41 @@ type OpenRouterKeyInfo = {
   limit: number | null;
   limitRemaining: number | null;
 };
+type GeminiStatus = {
+  configured: boolean;
+  valid: boolean;
+  activeModel: string | null;
+  inputTokenLimit: number | null;
+  outputTokenLimit: number | null;
+  availableModelsCount: number;
+  error: string | null;
+};
+type GeminiUsage = {
+  day: string;
+  dayCalls: number;
+  dayTokens: number;
+  daySearches: number;
+  month: string;
+  monthCalls: number;
+  monthTokens: number;
+  monthSearches: number;
+  monthCostUsd: number;
+  totalCalls: number;
+  totalTokens: number;
+  totalCostUsd: number;
+  audioCalls: number;
+  totalSearches?: number;
+  promptTokens: number;
+  completionTokens: number;
+  lastCallAt?: string | null;
+  lastError?: string | null;
+  lastErrorAt?: string | null;
+};
+type GeminiPlan = {
+  tier: "free" | "paid" | "promo";
+  expiresAt: string | null;
+  note: string | null;
+};
 type TelegramChat = { chatId: string; workspace: "personal" | "company"; activeUntil: string | null };
 type Settings = {
   connected: boolean;
@@ -48,9 +83,35 @@ type Settings = {
   googleCalendar?: { configured: boolean; connected: boolean; email: string | null };
   aiUsage?: AiUsage | null;
   openRouterKey?: OpenRouterKeyInfo | null;
+  geminiStatus?: GeminiStatus | null;
+  geminiUsage?: GeminiUsage | null;
+  geminiPlan?: GeminiPlan | null;
 };
 const usdMicro = (value: number) => `$${(value || 0).toFixed(4)}`;
 const intFmt = (value: number) => (value || 0).toLocaleString("es-VE");
+const compactTokens = (value: number | null | undefined) => {
+  if (!value) return "—";
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2).replace(/\.00$/, "")}M`;
+  if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
+  return String(value);
+};
+const geminiTierLabels: Record<GeminiPlan["tier"], string> = {
+  free: "Free Tier Gratis",
+  paid: "Pago por uso (Tier 1+)",
+  promo: "Créditos promocionales",
+};
+function formatPlanExpiration(expiresAt: string | null | undefined): { label: string; expired: boolean } {
+  if (!expiresAt) return { label: "Sin vencimiento fijo", expired: false };
+  const target = new Date(`${expiresAt}T00:00:00`);
+  if (Number.isNaN(target.getTime())) return { label: expiresAt, expired: false };
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((target.getTime() - today.getTime()) / 86_400_000);
+  if (diffDays === 0) return { label: `Vence hoy (${expiresAt})`, expired: false };
+  if (diffDays > 0) return { label: `Vence en ${diffDays} ${diffDays === 1 ? "día" : "días"} (${expiresAt})`, expired: false };
+  const ago = Math.abs(diffDays);
+  return { label: `Vencido hace ${ago} ${ago === 1 ? "día" : "días"} (${expiresAt})`, expired: true };
+}
 
 export default function FinanceNubiSettings() {
   const [settings, setSettings] = useState<Settings>();
@@ -59,11 +120,20 @@ export default function FinanceNubiSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [editingPlan, setEditingPlan] = useState(false);
+  const [planTier, setPlanTier] = useState<GeminiPlan["tier"]>("free");
+  const [planExpiresAt, setPlanExpiresAt] = useState("");
+  const [planNote, setPlanNote] = useState("");
 
   const load = useCallback(async () => {
     const result = await adminApi<Settings>(path);
     setSettings(result);
     if (result.connected) setQr("");
+    if (result.geminiPlan) {
+      setPlanTier(result.geminiPlan.tier);
+      setPlanExpiresAt(result.geminiPlan.expiresAt ?? "");
+      setPlanNote(result.geminiPlan.note ?? "");
+    }
   }, []);
 
   useEffect(() => {
@@ -117,6 +187,21 @@ export default function FinanceNubiSettings() {
         body: JSON.stringify({ chatId: values.get("chatId"), workspace: "personal" }),
       });
       form.reset();
+    });
+  }
+
+  function saveGeminiPlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void act(async () => {
+      await adminApi(path + "/gemini-plan", {
+        method: "PUT",
+        body: JSON.stringify({
+          tier: planTier,
+          expiresAt: planExpiresAt.trim() || null,
+          note: planNote.trim() || null,
+        }),
+      });
+      setEditingPlan(false);
     });
   }
 
@@ -264,41 +349,183 @@ export default function FinanceNubiSettings() {
             />
           </div>
         )}
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-xl border bg-muted/30 p-3">
-            <p className="text-[11px] font-medium text-muted-foreground">Costo este mes (chat)</p>
-            <p className="mt-0.5 text-lg font-bold tabular-nums text-primary">{usdMicro(settings.aiUsage?.monthCostUsd ?? 0)}</p>
-            <p className="text-[11px] text-muted-foreground">{intFmt(settings.aiUsage?.monthCalls ?? 0)} mensajes</p>
-          </div>
-          <div className="rounded-xl border bg-muted/30 p-3">
-            <p className="text-[11px] font-medium text-muted-foreground">Tokens este mes</p>
-            <p className="mt-0.5 text-lg font-bold tabular-nums">{intFmt(settings.aiUsage?.monthTokens ?? 0)}</p>
-            <p className="text-[11px] text-muted-foreground">{intFmt(settings.aiUsage?.audioCalls ?? 0)} audios totales</p>
-          </div>
-          <div className="rounded-xl border bg-muted/30 p-3">
-            <p className="text-[11px] font-medium text-muted-foreground">Costo acumulado (chat)</p>
-            <p className="mt-0.5 text-lg font-bold tabular-nums">{usdMicro(settings.aiUsage?.totalCostUsd ?? 0)}</p>
-            <p className="text-[11px] text-muted-foreground">{intFmt(settings.aiUsage?.totalTokens ?? 0)} tokens</p>
-          </div>
-          <div className="rounded-xl border bg-muted/30 p-3">
-            <p className="text-[11px] font-medium text-muted-foreground">OpenRouter API Key</p>
-            <p className="mt-0.5 text-lg font-bold tabular-nums">
-              {settings.openRouterKey ? usdMicro(settings.openRouterKey.usageMonthly) : "—"}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {settings.openRouterKey
-                ? settings.openRouterKey.limitRemaining != null
-                  ? `Quedan $${settings.openRouterKey.limitRemaining.toFixed(2)}`
-                  : `Hoy: ${usdMicro(settings.openRouterKey.usageDaily)}`
-                : "Sin datos de key"}
-            </p>
-          </div>
-        </div>
-        {settings.aiUsage && (
-          <p className="text-xs text-muted-foreground tabular-nums">
-            Detalle acumulado de Nubi Finanzas: {intFmt(settings.aiUsage.promptTokens)} tokens entrada · {intFmt(settings.aiUsage.completionTokens)} tokens salida · {intFmt(settings.aiUsage.totalCalls)} llamadas totales.
-          </p>
-        )}
+        {(() => {
+          const useGeminiMetrics = Boolean(settings.geminiConfigured || settings.model.startsWith("gemini:"));
+          if (!useGeminiMetrics) {
+            return (
+              <>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="rounded-xl border bg-muted/30 p-3">
+                    <p className="text-[11px] font-medium text-muted-foreground">Costo este mes (chat)</p>
+                    <p className="mt-0.5 text-lg font-bold tabular-nums text-primary">{usdMicro(settings.aiUsage?.monthCostUsd ?? 0)}</p>
+                    <p className="text-[11px] text-muted-foreground">{intFmt(settings.aiUsage?.monthCalls ?? 0)} mensajes</p>
+                  </div>
+                  <div className="rounded-xl border bg-muted/30 p-3">
+                    <p className="text-[11px] font-medium text-muted-foreground">Tokens este mes</p>
+                    <p className="mt-0.5 text-lg font-bold tabular-nums">{intFmt(settings.aiUsage?.monthTokens ?? 0)}</p>
+                    <p className="text-[11px] text-muted-foreground">{intFmt(settings.aiUsage?.audioCalls ?? 0)} audios totales</p>
+                  </div>
+                  <div className="rounded-xl border bg-muted/30 p-3">
+                    <p className="text-[11px] font-medium text-muted-foreground">Costo acumulado (chat)</p>
+                    <p className="mt-0.5 text-lg font-bold tabular-nums">{usdMicro(settings.aiUsage?.totalCostUsd ?? 0)}</p>
+                    <p className="text-[11px] text-muted-foreground">{intFmt(settings.aiUsage?.totalTokens ?? 0)} tokens</p>
+                  </div>
+                  <div className="rounded-xl border bg-muted/30 p-3">
+                    <p className="text-[11px] font-medium text-muted-foreground">OpenRouter API Key</p>
+                    <p className="mt-0.5 text-lg font-bold tabular-nums">
+                      {settings.openRouterKey ? usdMicro(settings.openRouterKey.usageMonthly) : "—"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {settings.openRouterKey
+                        ? settings.openRouterKey.limitRemaining != null
+                          ? `Quedan $${settings.openRouterKey.limitRemaining.toFixed(2)}`
+                          : `Hoy: ${usdMicro(settings.openRouterKey.usageDaily)}`
+                        : "Sin datos de key"}
+                    </p>
+                  </div>
+                </div>
+                {settings.aiUsage && (
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    Detalle acumulado de Nubi Finanzas: {intFmt(settings.aiUsage.promptTokens)} tokens entrada · {intFmt(settings.aiUsage.completionTokens)} tokens salida · {intFmt(settings.aiUsage.totalCalls)} llamadas totales.
+                  </p>
+                )}
+              </>
+            );
+          }
+
+          const gStatus = settings.geminiStatus;
+          const gUsage = settings.geminiUsage;
+          const gPlan = settings.geminiPlan ?? { tier: "free" as const, expiresAt: null, note: null };
+          const expInfo = formatPlanExpiration(gPlan.expiresAt);
+
+          return (
+            <>
+              {(gUsage?.lastError || (gStatus && gStatus.configured && !gStatus.valid)) && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <div className="space-y-0.5">
+                    <p className="font-medium">
+                      {gStatus && !gStatus.valid ? "Error al validar API Key de Gemini" : "Último aviso de cuota / error en Gemini"}
+                    </p>
+                    <p className="break-all opacity-90">{gStatus && !gStatus.valid ? gStatus.error : gUsage?.lastError}</p>
+                    {gUsage?.lastErrorAt && (
+                      <p className="text-[11px] opacity-75">Registrado: {new Date(gUsage.lastErrorAt).toLocaleString("es-VE")}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-xl border bg-muted/30 p-3">
+                  <p className="text-[11px] font-medium text-muted-foreground">API Key Google Gemini</p>
+                  <p className={`mt-0.5 text-lg font-bold ${gStatus?.valid ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
+                    {gStatus?.valid ? "Activa" : gStatus?.configured ? "Con error" : "Sin clave"}
+                  </p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {gStatus?.valid
+                      ? `${compactTokens(gStatus.inputTokenLimit)} in / ${compactTokens(gStatus.outputTokenLimit)} out · ${gStatus.availableModelsCount} modelos`
+                      : gStatus?.error ?? "Verifica GEMINI_API_KEY"}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border bg-muted/30 p-3">
+                  <p className="text-[11px] font-medium text-muted-foreground">Uso de hoy (Gemini)</p>
+                  <p className="mt-0.5 text-lg font-bold tabular-nums text-primary">{intFmt(gUsage?.dayCalls ?? 0)} llamadas</p>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                    {intFmt(gUsage?.dayTokens ?? 0)} tokens · {intFmt(gUsage?.daySearches ?? 0)} búsquedas · Reinicio 00:00 PT
+                  </p>
+                </div>
+
+                <div className="rounded-xl border bg-muted/30 p-3">
+                  <p className="text-[11px] font-medium text-muted-foreground">Uso este mes (Gemini)</p>
+                  <p className="mt-0.5 text-lg font-bold tabular-nums">
+                    {gPlan.tier === "free" ? "$0.0000 (Gratis)" : usdMicro(gUsage?.monthCostUsd ?? 0)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                    {intFmt(gUsage?.monthCalls ?? 0)} llamadas · {intFmt(gUsage?.monthTokens ?? 0)} tok · {intFmt(gUsage?.audioCalls ?? 0)} audios
+                  </p>
+                </div>
+
+                <div className="rounded-xl border bg-muted/30 p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] font-medium text-muted-foreground">Plan y vencimiento</p>
+                    <button
+                      type="button"
+                      onClick={() => setEditingPlan(prev => !prev)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                    >
+                      <Pencil className="size-3" />
+                      {editingPlan ? "Cerrar" : "Editar"}
+                    </button>
+                  </div>
+                  <p className="mt-0.5 truncate text-sm font-bold">{geminiTierLabels[gPlan.tier]}</p>
+                  <p className={`text-[11px] ${expInfo.expired ? "font-medium text-destructive" : "text-muted-foreground"}`}>
+                    {expInfo.label}
+                  </p>
+                  <a
+                    href="https://aistudio.google.com/rate-limit"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                  >
+                    Ver límites RPM/RPD <ExternalLink className="size-3" />
+                  </a>
+                </div>
+              </div>
+
+              {editingPlan && (
+                <form onSubmit={saveGeminiPlan} className="grid gap-3 rounded-xl border bg-muted/20 p-3 sm:grid-cols-4 sm:items-end">
+                  <div>
+                    <FinanceSelect
+                      label="Tipo de plan"
+                      value={planTier}
+                      options={[
+                        ["free", "Free Tier Gratis"],
+                        ["paid", "Pago por uso (Tier 1+)"],
+                        ["promo", "Créditos promocionales"],
+                      ]}
+                      onChange={v => setPlanTier(v as GeminiPlan["tier"])}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-muted-foreground">Fecha de vencimiento (opcional)</label>
+                    <Input type="date" value={planExpiresAt} onChange={e => setPlanExpiresAt(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-muted-foreground">Nota (opcional)</label>
+                    <Input
+                      value={planNote}
+                      onChange={e => setPlanNote(e.target.value)}
+                      placeholder="Ej: Créditos $300 Google Cloud"
+                      maxLength={120}
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <Button type="submit" size="sm" disabled={busy}>Guardar plan</Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setEditingPlan(false)}>Cancelar</Button>
+                  </div>
+                </form>
+              )}
+
+              {gPlan.note && !editingPlan && (
+                <p className="text-xs text-muted-foreground">Nota del plan: {gPlan.note}</p>
+              )}
+
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {gUsage
+                  ? `Acumulado Gemini en Syncro: ${intFmt(gUsage.promptTokens)} tokens entrada · ${intFmt(gUsage.completionTokens)} tokens salida · ${intFmt(gUsage.totalCalls)} llamadas · ${intFmt(gUsage.totalSearches ?? 0)} búsquedas web.`
+                  : "Aún no hay llamadas registradas con Google Gemini directo; escribe a @nubi_alex_finanzas_bot para empezar a medirlas."}
+                {!gStatus?.valid ? "" : " Google Gemini no expone saldo ni RPM restantes vía API Key; consulta tus cuotas exactas en AI Studio."}
+              </p>
+
+              {settings.aiUsage && settings.aiUsage.totalCalls > 0 && (
+                <p className="text-[11px] text-muted-foreground/80 tabular-nums">
+                  Histórico previo (OpenRouter): {usdMicro(settings.aiUsage.totalCostUsd)} · {intFmt(settings.aiUsage.totalTokens)} tokens · {intFmt(settings.aiUsage.totalCalls)} llamadas.
+                </p>
+              )}
+            </>
+          );
+        })()}
       </section>
       <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
         <div className="flex items-center gap-2"><CalendarDays className="size-5 text-primary" /><h2 className="font-semibold">Google Calendar (Agenda personal)</h2></div>
