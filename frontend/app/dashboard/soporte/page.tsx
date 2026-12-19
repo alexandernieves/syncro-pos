@@ -654,7 +654,7 @@ export default function SupportChatPage() {
   // Role guard: support team has their own chat panel
   useEffect(() => {
     const isPwa = typeof window !== "undefined" && window.matchMedia("(display-mode: standalone)").matches;
-    const userStr = isPwa ? sessionStorage.getItem("user") : localStorage.getItem("user");
+    const userStr = (isPwa ? sessionStorage.getItem("user") : localStorage.getItem("user")) || localStorage.getItem("user") || sessionStorage.getItem("user");
     if (userStr) {
       const u = JSON.parse(userStr);
       if (u.role === "syncropos") {
@@ -1583,7 +1583,7 @@ export default function SupportChatPage() {
   const fetchConversation = async (businessId: string) => {
     try {
       const isPwa = typeof window !== "undefined" && window.matchMedia("(display-mode: standalone)").matches;
-      const token = isPwa ? sessionStorage.getItem("token") : localStorage.getItem("token");
+      const token = (isPwa ? sessionStorage.getItem("token") : localStorage.getItem("token")) || localStorage.getItem("token") || sessionStorage.getItem("token");
       const res = await fetch(`${API}/chat/business/${businessId}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       if (!res.ok) throw new Error(String(res.status));
       {
@@ -1607,9 +1607,9 @@ export default function SupportChatPage() {
 
   const initSocket = (convId: string) => {
     const isPwa = typeof window !== "undefined" && window.matchMedia("(display-mode: standalone)").matches;
-    const userStr = isPwa ? sessionStorage.getItem("user") : localStorage.getItem("user");
+    const userStr = (isPwa ? sessionStorage.getItem("user") : localStorage.getItem("user")) || localStorage.getItem("user") || sessionStorage.getItem("user");
     const storedUser = JSON.parse(userStr || "{}");
-    const token = isPwa ? sessionStorage.getItem("token") : localStorage.getItem("token");
+    const token = (isPwa ? sessionStorage.getItem("token") : localStorage.getItem("token")) || localStorage.getItem("token") || sessionStorage.getItem("token");
     if (!storedUser.id || !token) return;
 
     if (socketRef.current) socketRef.current.disconnect();
@@ -1665,8 +1665,8 @@ export default function SupportChatPage() {
 
     // Syncro typing: switches itself off if it stops arriving (the other side closed or paused)
     const readTyping = createTypingReader(setIsOtherTyping);
-    socketRef.current.on("userTyping", ({ userId, isTyping }: { userId: string, isTyping: boolean }) => {
-      if (userId !== storedUser.id) readTyping(isTyping);
+    socketRef.current.on("userTyping", ({ userId, isTyping, bySupport }: { userId: string, isTyping: boolean, bySupport?: boolean }) => {
+      if (bySupport ?? (userId !== storedUser.id)) readTyping(isTyping);
     });
 
     // Whether someone from the Syncro team is connected, straight from the server
@@ -2333,7 +2333,7 @@ export default function SupportChatPage() {
               </div>
 
               <ScrollArea className="flex-1 h-full">
-                <div className="px-5 py-4 flex flex-col gap-3 relative">
+                <div className="px-5 py-4 flex flex-col gap-3 relative w-full">
                   {/* Date chip */}
                   <div className="self-center mb-4">
                     <span className="text-[10px] font-medium px-3 py-1 rounded-full bg-muted/80 backdrop-blur-sm text-muted-foreground border">
@@ -2371,7 +2371,9 @@ export default function SupportChatPage() {
 
                   <AnimatePresence initial={false}>
                     {(chatType === "human" ? messages : aiMessages.filter((m) => m.role !== "screenshot")).map((msg, i) => {
-                      const isMe = chatType === "human" ? (msg.senderId === user?.id) : (msg.role === "user");
+                      const isMe = chatType === "human"
+                        ? (msg.sender ? msg.sender.role !== "syncropos" : msg.senderId === user?.id)
+                        : (msg.role === "user");
                       return (
                         <motion.div
                           key={msg.id || i}
