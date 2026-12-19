@@ -659,7 +659,7 @@ export default function POSPage() {
   const [tempReference, setTempReference] = useState<string>("");
   const [syncingBcv, setSyncingBcv] = useState(false);
   const [settings, setSettings] = useState<any>(null);
-  const { currency, exchangeRate: bcvRate, eurExchangeRate: bcvEurRate, refreshRates, formatPrice } = useCurrency();
+  const { currency, exchangeRate: bcvRate, eurExchangeRate: bcvEurRate, bcvDate, refreshRates, formatPrice } = useCurrency();
   const [baseCurrency, setBaseCurrency] = useState<"USD" | "EUR">("USD");
   const [useWalletBalance, setUseWalletBalance] = useState(false);
   const [tempCurrency, setTempCurrency] = useState<"USD" | "VES">("USD");
@@ -2464,10 +2464,12 @@ export default function POSPage() {
             <p className="text-[9px] text-muted-foreground leading-none">Cajero</p>
             <p className="text-[10px] font-semibold leading-none mt-0.5">{user?.name || "Administrador"}</p>
           </div>
-          {settings?.bcvUpdateDate && (
+          {(bcvDate && bcvDate !== "No disponible" ? bcvDate : settings?.bcvUpdateDate) && (
             <div className="hidden xl:flex flex-col items-end mr-1">
               <p className="text-[9px] text-muted-foreground leading-none">Fecha valor</p>
-              <p className="text-[10px] font-semibold text-[#79716b] leading-none mt-0.5">{settings.bcvUpdateDate}</p>
+              <p className="text-[10px] font-semibold text-[#79716b] leading-none mt-0.5">
+                {bcvDate && bcvDate !== "No disponible" ? bcvDate : settings.bcvUpdateDate}
+              </p>
             </div>
           )}
           <div className="flex items-center gap-1">

@@ -7,7 +7,8 @@ import { NotificationBell } from "./notification-bell";
 import { CopRateButton } from "./cop-rate-button";
 import { useCurrency } from "@/context/CurrencyContext";
 import { cn } from "@/lib/utils";
-import { IconRefresh, IconChevronDown } from "@tabler/icons-react";
+import { IconRefresh, IconChevronDown, IconHistory } from "@tabler/icons-react";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
@@ -101,9 +102,21 @@ export function SiteHeader() {
               className="h-9 px-3 gap-2 font-semibold text-[12px] bg-muted/20 border-border/40 hover:bg-muted/40 rounded-md transition-all shadow-none"
               onClick={handleSync}
               disabled={isSyncing}
+              title="Actualizar tasa BCV manualmente"
             >
               <IconRefresh size={14} className={cn("text-primary", isSyncing && "animate-spin")} />
               <span>BCV: {(currency === 'EUR' ? eurExchangeRate : exchangeRate).toFixed(2)}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              asChild
+              className="h-9 w-9 bg-muted/20 border-border/40 hover:bg-muted/40 rounded-md transition-all shadow-none"
+              title="Histórico de tasa BCV"
+            >
+              <Link href="/dashboard/contabilidad/tasas" aria-label="Histórico de tasa BCV">
+                <IconHistory size={15} className="text-muted-foreground" />
+              </Link>
             </Button>
             {currencies.includes("COP") && <CopRateButton />}
           </div>

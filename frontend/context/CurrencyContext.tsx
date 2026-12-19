@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { API_URL } from "@/lib/constants"
 import { usePathname } from "next/navigation";
 import { type Currency, type Rates, branchCurrencies, formatMoney, fromUsd, ratesFrom } from "@/lib/currency";
@@ -47,9 +47,10 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [copManual, setCopManual] = useState<number | null>(null);
   const [copDate, setCopDate] = useState<string | null>(null);
   const currencies = branchCurrencies(branchState);
+  const lastFetchedAtRef = useRef<number>(0);
 
-  const fetchRates = async () => {
-    setIsLoading(true);
+  const fetchRates = useCallback(async (silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
       const token = localStorage.getItem("token");
       if (!token) {
@@ -58,7 +59,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setExchangeRate(40.0);
         setEurExchangeRate(42.0);
         setBcvDate("No disponible");
-        setIsLoading(false);
+        if (!silent) setIsLoading(false);
         return;
       }
 
@@ -76,11 +77,12 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setExchangeRate(40.0);
           setEurExchangeRate(42.0);
           setBcvDate("No disponible");
-          setIsLoading(false);
+          if (!silent) setIsLoading(false);
           return;
         }
 
         const data = JSON.parse(text);
+        lastFetchedAtRef.current = Date.now();
         const isPos = pathname?.includes("/pos");
 
         const pRate = Number(data.exchangeRate || 40);
@@ -104,7 +106,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setEurExchangeRate(dEurRate);
           setBcvDate(data.bcvUpdateDateDashboard || data.bcvUpdateDate || "No disponible");
         }
-      } else {
+      } else if (!silent) {
         // Clear or set fallback if response is not ok (e.g. 401)
         setPosRate(40.0);
         setDashboardRate(40.0);
@@ -115,9 +117,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch (e) {
       console.error("Error fetching rates", e);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
-  };
+  }, [pathname]);
 
   // State of the branch picked, which decides whether COP is used
   const fetchBranch = async () => {
@@ -143,7 +145,29 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (saved && ["USD", "VES", "EUR", "COP"].includes(saved)) {
       setCurrency(saved);
     }
-  }, [pathname]);
+  }, [fetchRates]);
+
+  // Keep Dashboard and POS rates in sync automatically when tabs remain open
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchRates(true);
+      }
+    }, 3 * 60 * 1000);
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastFetchedAtRef.current > 60 * 1000) {
+        void fetchRates(true);
+      }
+    };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [fetchRates]);
 
   useEffect(() => {
     const onBranch = () => fetchBranch();

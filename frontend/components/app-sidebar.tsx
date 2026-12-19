@@ -151,6 +151,7 @@ const data = {
         { title: "Resumen", url: "/dashboard/contabilidad" },
         { title: "Ingresos y egresos", url: "/dashboard/contabilidad/movimientos" },
         { title: "Cierres de caja (turnos)", url: "/dashboard/contabilidad/turnos" },
+        { title: "Histórico de tasa", url: "/dashboard/contabilidad/tasas" },
       ],
     },
     {

@@ -2845,10 +2845,12 @@ export default function POSPage() {
               <span className="text-[9px] text-[#6B665B] font-bold leading-none">Cajero</span>
               <span className="text-xs font-bold text-[#16140F] leading-none mt-0.5">{user?.name || "Administrador"}</span>
             </div>
-            {settings?.bcvUpdateDate && (
+            {(bcvDate && bcvDate !== "No disponible" ? bcvDate : settings?.bcvUpdateDate) && (
               <div className="flex flex-col justify-center border-l border-[#DAD5CC]/60 pl-3">
                 <span className="text-[9px] text-[#6B665B] font-bold leading-none">Fecha</span>
-                <span className="text-xs font-semibold text-[#6B665B] leading-none mt-0.5">{settings.bcvUpdateDate}</span>
+                <span className="text-xs font-semibold text-[#6B665B] leading-none mt-0.5">
+                  {bcvDate && bcvDate !== "No disponible" ? bcvDate : settings.bcvUpdateDate}
+                </span>
               </div>
             )}
           </div>

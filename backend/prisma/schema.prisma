@@ -2586,3 +2586,17 @@ model CentralFinanceBotEvent {
 
   @@index([createdAt])
 }
+
+model ExchangeRateHistory {
+  id         String   @id @default(uuid())
+  rateUsd    Float
+  rateEur    Float    @default(1)
+  rateCop    Float?
+  bcvDate    String
+  source     String   @default("BCV")
+  trigger    String   @default("AUTO")
+  businessId String?
+  detectedAt DateTime @default(now())
+
+  @@index([detectedAt(sort: Desc)])
+}

@@ -1,4 +1,4 @@
-import { Controller, Get, Put, Post, Body, UseGuards, Request, UnauthorizedException, ForbiddenException, BadRequestException, HttpCode } from '@nestjs/common';
+import { Controller, Get, Put, Post, Body, Query, UseGuards, Request, UnauthorizedException, ForbiddenException, BadRequestException, HttpCode } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthGuard } from '@nestjs/passport';
 import { SettingsService } from './settings.service';
@@ -65,6 +65,12 @@ export class SettingsController {
     const settings = await this.settingsService.getSettings(req.user.businessId);
     if (!settings?.discountPin) return { ok: true, configured: false };
     return { ok: String(pin ?? '') === settings.discountPin, configured: true };
+  }
+
+  @Get('bcv-history')
+  async getBcvHistory(@Query('limit') limit: string | undefined, @Request() req: any) {
+    if (!req.user) throw new UnauthorizedException('No user context');
+    return this.bcvService.getHistory(req.user.businessId, limit ? Number(limit) : 100);
   }
 
   @Post('sync-bcv')
