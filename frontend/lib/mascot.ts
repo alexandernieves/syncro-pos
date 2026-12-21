@@ -4,6 +4,16 @@ import { useEffect, useSyncExternalStore } from "react";
 import { apiFetch } from "@/lib/api";
 
 /** What the merchant tunes in Configuración → Mascota (mirrors the backend defaults). */
+export type ArmVoiceId = "verity_es" | "verity" | "chica" | "fernando" | "adam";
+
+export const ARM_VOICES: { id: ArmVoiceId; label: string; desc: string }[] = [
+  { id: "verity_es", label: "Verity Español (Tendencia · Recomendada)", desc: "Voz femenina amigable y segura para asistentes" },
+  { id: "verity", label: "Verity (#1 Conversacional)", desc: "Voz femenina expresiva y enérgica" },
+  { id: "chica", label: "Chica (Joven y clara)", desc: "Voz española brillante y ágil" },
+  { id: "fernando", label: "Fernando Martínez", desc: "Voz masculina amigable de Syncro" },
+  { id: "adam", label: "Adam Ejecutivo", desc: "Voz masculina profesional y serena" },
+];
+
 export type MascotSettings = {
   visible: boolean;
   roam: boolean;
@@ -20,6 +30,8 @@ export type MascotSettings = {
   instructions: string;
   aboutMe: string;
   memory: boolean;
+  armEnabled: boolean;
+  armVoice: ArmVoiceId;
 };
 
 export const MASCOT_DEFAULTS: MascotSettings = {
@@ -38,7 +50,30 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   instructions: "",
   aboutMe: "",
   memory: true,
+  armEnabled: true,
+  armVoice: "verity_es",
 };
+
+const ARM_ROLLBACK_KEY = "syncro_nubi_arm_rollback";
+
+export function isNubiArmRolledBack(): boolean {
+  try {
+    return typeof window !== "undefined" && localStorage.getItem(ARM_ROLLBACK_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setNubiArmRolledBack(rolledBack: boolean) {
+  try {
+    if (typeof window === "undefined") return;
+    if (rolledBack) localStorage.setItem(ARM_ROLLBACK_KEY, "1");
+    else localStorage.removeItem(ARM_ROLLBACK_KEY);
+    window.dispatchEvent(new CustomEvent("nubi-arm:rollback-changed", { detail: { rolledBack } }));
+  } catch {
+    /* ignore */
+  }
+}
 
 export type MascotThought = {
   id: string;

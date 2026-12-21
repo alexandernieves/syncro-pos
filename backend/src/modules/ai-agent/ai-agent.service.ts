@@ -47,6 +47,7 @@ import { PushService } from '../chat/push.service';
 export class AiAgentService {
   private readonly logger = new Logger('AiAgentService');
   private readonly openrouterApiKey: string;
+  private readonly geminiApiKey: string;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -56,7 +57,8 @@ export class AiAgentService {
     private readonly pushService: PushService,
     private readonly uploadsService: UploadsService,
   ) {
-    this.openrouterApiKey = this.config.get<string>('OPENROUTER_API_KEY') || '';
+    this.openrouterApiKey = this.config.get<string>('OPENROUTER_API_KEY') || process.env.OPENROUTER_API_KEY || '';
+    this.geminiApiKey = this.config.get<string>('GEMINI_API_KEY') || process.env.GEMINI_API_KEY || '';
   }
 
   // ── Chat ─────────────────────────────────────────────────────────────────────
@@ -68,7 +70,8 @@ export class AiAgentService {
     sessionId: string = 'default',
     branchId?: string,
     isAdsModeParam: boolean = false,
-    webSearch: boolean = false
+    webSearch: boolean = false,
+    route?: string,
   ): Promise<AgentResponse> {
     let isAdsMode = isAdsModeParam;
     if (sessionId !== 'default' && !isAdsMode) {
@@ -171,7 +174,7 @@ export class AiAgentService {
 
     const relevantChunks = await this.embeddingsService.searchRelevantChunks(userMessage, 3);
     const context = await this.getBusinessContext(userId, businessId);
-    const systemPrompt = this.buildSystemPrompt(relevantChunks, context);
+    const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route);
 
     const rawResponse = await this.callOpenRouter(systemPrompt, history, userMessage);
 
@@ -199,7 +202,9 @@ export class AiAgentService {
     sessionId: string,
     branchId: string | undefined,
     onChunk: (chunk: string) => void,
-    onFinish: (result: AgentResponse) => void
+    onFinish: (result: AgentResponse) => void,
+    route?: string,
+    onPhase?: (phase: 'searching' | 'reasoning' | 'working', detail: string) => void,
   ): Promise<void> {
     try {
       // 1. Get recent history, excluding Ads Mode messages
@@ -220,20 +225,25 @@ export class AiAgentService {
         data: { businessId, userId, sessionId, role: 'user', content: userMessage }
       });
 
-      // 3. Retrieve relevant knowledge chunks (RAG)
+      // 3. Retrieve relevant knowledge chunks (RAG) & business data
+      onPhase?.('searching', 'Consultando inventario, caja y datos del negocio...');
       const relevantChunks = await this.embeddingsService.searchRelevantChunks(userMessage, 3);
 
       // 4. Augment with real business data
       const context = await this.getBusinessContext(userId, businessId);
 
       // 5. Build system prompt
-      const systemPrompt = this.buildSystemPrompt(relevantChunks, context);
+      const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route);
 
-      // 6. Call OpenRouter with streaming
+      // 6. Stream response (Gemini Direct first, then OpenRouter fallback)
+      onPhase?.('reasoning', 'Analizando datos y preparando respuesta...');
       const rawResponse = await this.callOpenRouterStream(systemPrompt, history, userMessage, onChunk);
 
       // 7. Parse action if present
       const { message, action } = this.parseResponse(rawResponse);
+      if (action) {
+        onPhase?.('working', `Acción lista para confirmar: ${action.label}`);
+      }
 
       // 8. Save assistant response to history DB
       const savedMessage = await this.prisma.aiChatMessage.create({
@@ -1066,10 +1076,12 @@ export class AiAgentService {
   private buildSystemPrompt(
     chunks: { content: string; topic: string }[],
     context: BusinessContext,
+    route?: string,
   ): string {
     const knowledgeContext = chunks.length > 0
       ? `\n\n## Conocimiento relevante:\n${chunks.map(c => `[${c.topic}]: ${c.content}`).join('\n\n')}`
       : '';
+    const routeHint = route ? `\n## Pantalla actual del usuario en Syncro POS:\n${route}` : '';
 
     const shiftInfo = context.activeShift
       ? `\n## Turno activo:
@@ -1127,7 +1139,7 @@ ${context.suppliers.slice(0, 15).map(s => `- ID: ${s.id} | ${s.name} (${s.status
 ${clientsInfo}
 ${categoriesInfo}`;
 
-    return `Eres "Syncro IA", el asistente financiero inteligente de Syncro POS, un sistema de punto de venta para negocios venezolanos.
+    return `Eres "Nubi", el agente operativo ARM (Agentic Relationship Management) de Syncro POS para negocios venezolanos.${routeHint}
 
 Tu misión es:
 1. Ayudar al usuario a entender y ejecutar el cuadre y cierre de caja paso a paso
@@ -1282,12 +1294,82 @@ ${lowStockInfo}
 ${otherInfo}`;
   }
 
+  private async callGeminiStream(
+    systemPrompt: string,
+    history: ChatMessage[],
+    userMessage: string,
+    onChunk: (chunk: string) => void,
+  ): Promise<string | null> {
+    if (!this.geminiApiKey) return null;
+    const contents = [
+      ...history.slice(-8).map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      })),
+      { role: 'user', parts: [{ text: userMessage }] },
+    ];
+    for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${this.geminiApiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig: { maxOutputTokens: 1000, temperature: 0.35 },
+            }),
+            signal: AbortSignal.timeout(45_000),
+          },
+        );
+        if (!res.ok || !res.body) continue;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let fullText = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data: ')) continue;
+            try {
+              const json = JSON.parse(trimmed.slice(6));
+              const text = json?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') || '';
+              if (text) {
+                fullText += text;
+                onChunk(text);
+              }
+            } catch {
+              // ignore partial SSE line
+            }
+          }
+        }
+        if (fullText.trim()) return fullText;
+      } catch (err: any) {
+        this.logger.warn(`Gemini stream ${model} error: ${err.message}`);
+      }
+    }
+    return null;
+  }
+
   private async callOpenRouterStream(
     systemPrompt: string,
     history: ChatMessage[],
     userMessage: string,
     onChunk: (chunk: string) => void
   ): Promise<string> {
+    const geminiText = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk);
+    if (geminiText) return geminiText;
+    if (!this.openrouterApiKey) {
+      const msg = '⚠️ Configura GEMINI_API_KEY o OPENROUTER_API_KEY para activar a Nubi ARM.';
+      onChunk(msg);
+      return msg;
+    }
     const messages = [
       ...history.slice(-8).map(m => ({ role: m.role, content: m.content })),
       { role: 'user', content: userMessage }
@@ -1391,6 +1473,41 @@ ${otherInfo}`;
   }
 
   private async callOpenRouter(systemPrompt: string, history: ChatMessage[], userMessage: string): Promise<string> {
+    if (this.geminiApiKey) {
+      const contents = [
+        ...history.slice(-8).map((m) => ({
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: m.content }],
+        })),
+        { role: 'user', parts: [{ text: userMessage }] },
+      ];
+      for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${this.geminiApiKey}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents,
+                generationConfig: { maxOutputTokens: 1000, temperature: 0.35 },
+              }),
+              signal: AbortSignal.timeout(45_000),
+            },
+          );
+          if (!res.ok) continue;
+          const data = await res.json();
+          const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('');
+          if (text) return text;
+        } catch (err: any) {
+          this.logger.warn(`Gemini ${model} error: ${err.message}`);
+        }
+      }
+    }
+    if (!this.openrouterApiKey) {
+      return '⚠️ Configura GEMINI_API_KEY o OPENROUTER_API_KEY para activar a Nubi ARM.';
+    }
     const messages = [
       ...history.slice(-8).map(m => ({ role: m.role, content: m.content })),
       { role: 'user', content: userMessage }
@@ -1467,25 +1584,65 @@ ${otherInfo}`;
   }
 
   /**
-   * Generates audio from text using ElevenLabs Text-to-Speech API.
+   * Generates audio from text using Fish Audio (trending Spanish assistant voices) with ElevenLabs fallback.
    */
-  async textToSpeech(text: string): Promise<Buffer> {
-    const apiKey = this.config.get<string>('ELEVENLABS_API_KEY') || process.env.ELEVENLABS_API_KEY || '';
-    if (!apiKey) {
-      throw new Error('ElevenLabs API key is not configured in backend .env file');
+  async textToSpeech(text: string, voiceKey?: string): Promise<Buffer> {
+    const cleanedText = text
+      .replace(/```action[\s\S]*?```/g, '')
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/[\u{1F300}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1F1E6}-\u{1F1FF}\u{1F191}-\u{1F251}\u{1F004}\u{1F0CF}\u{1F170}-\u{1F171}\u{1F17E}-\u{1F17F}\u{1F18E}\u{3030}\u{2B50}\u{2B55}\u{2934}-\u{2935}\u{2B05}-\u{2B07}\u{2b1b}\u{2b1c}\u{3297}\u{3299}\u{303d}\u{00a9}\u{00ae}\u{2122}\u{23f3}\u{24c2}\u{23e9}-\u{23ef}\u{25b6}\u{23f8}-\u{23fa}]/gu, '')
+      .replace(/\$(\d+(?:[.,]\d+)?)/g, '$1 dólares')
+      .replace(/[*_#`~>]+/g, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 1200);
+
+    const fishKey = this.config.get<string>('FISH_AUDIO_API_KEY') || process.env.FISH_AUDIO_API_KEY || '';
+    if (fishKey) {
+      const fishVoices: Record<string, string> = {
+        verity_es: '5e503fc64ded446a9f8636b6009db547', // Verity español (amigable y segura para asistentes)
+        verity: '692eb1e1023242219dc8caae8c56fb12',    // Verity (#1 conversacional en Fish Audio)
+        chica: '35929683c49c4ec0bf779dc07d22620b',     // Chica (joven, clara y energética en español)
+        fernando: '1fb9a295ef7047eb9ae334b779567f9d',  // Fernando Martinez (voz masculina Syncro)
+        adam: '785d81f7fff943849fc0f077212f7cbd',      // Adam (voz masculina ejecutiva)
+      };
+      const referenceId =
+        (voiceKey && fishVoices[voiceKey]) ||
+        this.config.get<string>('FISH_AUDIO_ARM_VOICE_ID') ||
+        process.env.FISH_AUDIO_ARM_VOICE_ID ||
+        fishVoices.verity_es;
+
+      const fishRes = await fetch('https://api.fish.audio/v1/tts', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${fishKey}`,
+          'Content-Type': 'application/json',
+          model: 's1',
+        },
+        body: JSON.stringify({
+          text: cleanedText || 'Hola, soy Nubi. ¿En qué te ayudo hoy?',
+          reference_id: referenceId,
+          format: 'mp3',
+        }),
+        signal: AbortSignal.timeout(35_000),
+      });
+
+      if (fishRes.ok) {
+        const buf = Buffer.from(await fishRes.arrayBuffer());
+        if (buf.length > 0) return buf;
+      } else {
+        const errText = await fishRes.text().catch(() => '');
+        this.logger.warn(`Fish Audio TTS fallback (${fishRes.status}): ${errText}`);
+      }
     }
 
-    // Clean text: strip emojis, markdown symbols, and code blocks so the TTS doesn't read them
-    const cleanedText = text
-      .replace(/[\u{1F300}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1F1E6}-\u{1F1FF}\u{1F191}-\u{1F251}\u{1F004}\u{1F0CF}\u{1F170}-\u{1F171}\u{1F17E}-\u{1F17F}\u{1F18E}\u{3030}\u{2B50}\u{2B55}\u{2934}-\u{2935}\u{2B05}-\u{2B07}\u{2b1b}\u{2b1c}\u{3297}\u{3299}\u{303d}\u{00a9}\u{00ae}\u{2122}\u{23f3}\u{24c2}\u{23e9}-\u{23ef}\u{25b6}\u{23f8}-\u{23fa}]/gu, '')
-      .replace(/\*+/g, '') // remove asterisks
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // remove links, keep text
-      .replace(/```action[\s\S]*?```/g, '') // remove action blocks
-      .replace(/```[\s\S]*?```/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const apiKey = this.config.get<string>('ELEVENLABS_API_KEY') || process.env.ELEVENLABS_API_KEY || '';
+    if (!apiKey) {
+      throw new Error('Configura FISH_AUDIO_API_KEY (o ELEVENLABS_API_KEY) para activar la voz de Nubi.');
+    }
 
-    // Voice: Adam (pNInz6obpgDQGcFmaJgB) - Deep, warm, extremely natural conversational voice
     const voiceId = 'pNInz6obpgDQGcFmaJgB';
     const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
       method: 'POST',
@@ -1505,7 +1662,7 @@ ${otherInfo}`;
 
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`ElevenLabs TTS failed: ${response.status} - ${errText}`);
+      throw new Error(`TTS failed: ${response.status} - ${errText}`);
     }
 
     const arrayBuffer = await response.arrayBuffer();

@@ -8,6 +8,7 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { FontLoader } from "three/examples/jsm/loaders/FontLoader.js";
 import { TextGeometry } from "three/examples/jsm/geometries/TextGeometry.js";
 import { PODIUM_DIGITS } from "./podium-digits";
+import type { OrbState } from "@/components/ui/thinking-orb";
 
 export type MascotPose = "idle" | "wave" | "point" | "think" | "celebrate";
 export type MascotEmotion = "neutral" | "happy" | "angry" | "sad" | "surprised" | "thinking" | "sleepy" | "laugh";
@@ -337,11 +338,25 @@ function treeParts() {
 
 type EyeParts = { bead: THREE.Mesh | null; arc: THREE.Mesh | null; brow: THREE.Mesh | null };
 
-function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, onCue, follow, lookAt }: { emotion?: MascotEmotion; pose: MascotPose; still: boolean; noSleep?: boolean; onCue?: (c: PodiumCue) => void; follow?: React.RefObject<HTMLDivElement | null>; lookAt?: React.RefObject<HTMLElement | null>; anchor: React.RefObject<HTMLDivElement | null>; poke: React.RefObject<number>; outfit: MascotOutfit; timeline?: number }) {
-  // "Polished skin": white glazed ceramic with a clear coat; the emotion only tints it softly
+const ORB_PALETTES: Record<string, { base: string; glow: string; shell: string }> = {
+  idle: { base: "#93c5fd", glow: "#38bdf8", shell: "#eef6ff" },
+  reasoning: { base: "#c4b5fd", glow: "#8b5cf6", shell: "#f2edff" },
+  searching: { base: "#67e8f9", glow: "#06b6d4", shell: "#e8fbff" },
+  working: { base: "#fdba74", glow: "#f97316", shell: "#fff2e6" },
+  using: { base: "#6ee7b7", glow: "#10b981", shell: "#ecfdf5" },
+  compacting: { base: "#fcd34d", glow: "#f59e0b", shell: "#fffbeb" },
+  waiting: { base: "#a5b4fc", glow: "#6366f1", shell: "#eef2ff" },
+  retrying: { base: "#fda4af", glow: "#f43f5e", shell: "#fff1f2" },
+};
+
+function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, onCue, follow, lookAt, orbState }: { emotion?: MascotEmotion; pose: MascotPose; still: boolean; noSleep?: boolean; onCue?: (c: PodiumCue) => void; follow?: React.RefObject<HTMLDivElement | null>; lookAt?: React.RefObject<HTMLElement | null>; anchor: React.RefObject<HTMLDivElement | null>; poke: React.RefObject<number>; outfit: MascotOutfit; timeline?: number; orbState?: OrbState | null }) {
+  // "Polished skin": white glazed ceramic with a clear coat; when `orbState` is active it opens into
+  // a translucent milky porcelain shell showing the live 3D Thinking Orbs dot-sphere inside.
   const mat = useMemo(
     () => ({
-      skin: new THREE.MeshPhysicalMaterial({ color: "#fbfcfd", roughness: 0.12, metalness: 0.02, clearcoat: 1, clearcoatRoughness: 0.03, reflectivity: 0.5, emissive: "#000000" }),
+      skin: new THREE.MeshPhysicalMaterial({ color: "#fbfcfd", roughness: 0.1, metalness: 0.02, clearcoat: 1, clearcoatRoughness: 0.02, reflectivity: 0.85, ior: 1.48, emissive: "#000000" }),
+      orbBack: new THREE.MeshPhysicalMaterial({ color: "#ffffff", emissive: "#eef6ff", emissiveIntensity: 0.42, roughness: 0.2, transparent: true, opacity: 0.36, side: THREE.BackSide, depthWrite: false }),
+      orbDots: new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }),
       eye: new THREE.MeshPhysicalMaterial({ color: "#050506", roughness: 0.04, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.01 }),
       // Christmas: glazed red hat, white trim and a soft white beard
       hat: new THREE.MeshPhysicalMaterial({ color: "#c81e24", roughness: 0.32, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06, sheen: 0.6, sheenRoughness: 0.4, sheenColor: new THREE.Color("#ff6b6b"), side: THREE.DoubleSide }),
@@ -449,6 +464,28 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
   const yellow = useMemo(() => new THREE.Color("#ffbf00"), []);
 
   const root = useRef<THREE.Group>(null);
+  const orbCore = useRef<THREE.Group>(null);
+  const orbDotsRef = useRef<THREE.InstancedMesh>(null);
+  const orbBackRef = useRef<THREE.Mesh>(null);
+  const orbPts = useMemo(() => {
+    const count = 160;
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    const arr: THREE.Vector3[] = [];
+    for (let i = 0; i < count; i++) {
+      const y = 1 - ((i + 0.5) / count) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const th = i * golden;
+      arr.push(new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r));
+    }
+    return arr;
+  }, []);
+  const orbDummy = useMemo(() => new THREE.Object3D(), []);
+  const orbColorA = useMemo(() => new THREE.Color(), []);
+  const orbColorB = useMemo(() => new THREE.Color(), []);
+  const orbColorTmp = useMemo(() => new THREE.Color(), []);
+  const orbVecA = useMemo(() => new THREE.Vector3(), []);
+  const orbVecB = useMemo(() => new THREE.Vector3(), []);
+  const orbAxis = useMemo(() => new THREE.Vector3(-0.22, 0.84, 0.49).normalize(), []);
   const head = useRef<THREE.Group>(null);
   const eyes = useRef<THREE.Group>(null);
   const parts = useRef<EyeParts[]>([{ bead: null, arc: null, brow: null }, { bead: null, arc: null, brow: null }]);
@@ -936,6 +973,72 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
       actor.current.visible = true;
     }
 
+    // ── Translucent Thinking Orbs core (when Nubi ARM is active and no seasonal body covers head) ──
+    const orbOn = !!orbState && outfit === "none";
+    const wantTrans = orbOn;
+    if (mat.skin.transparent !== wantTrans) {
+      mat.skin.transparent = wantTrans;
+      mat.skin.opacity = wantTrans ? 0.54 : 1;
+      mat.skin.depthWrite = !wantTrans;
+      mat.skin.needsUpdate = true;
+    }
+    if (orbBackRef.current) orbBackRef.current.visible = orbOn;
+    if (orbCore.current) orbCore.current.visible = orbOn;
+    if (orbOn && orbDotsRef.current) {
+      const pal = ORB_PALETTES[orbState || "idle"] ?? ORB_PALETTES.idle;
+      orbColorA.set(pal.base);
+      orbColorB.set(pal.glow);
+      mat.orbBack.emissive.set(pal.shell);
+      mat.skin.emissive.lerp(orbColorB, 0.12);
+
+      const spinRate = orbState === "working" ? 1.9 : orbState === "searching" ? 0.85 : 0.48;
+      if (orbCore.current && !still) orbCore.current.rotation.y = t * spinRate;
+
+      const mesh = orbDotsRef.current;
+      const a1 = t * 1.4;
+      orbVecA.set(Math.cos(a1) * 0.68, Math.sin(a1 * 0.7) * 0.45, Math.sin(a1) * 0.68).normalize();
+      orbVecB.set(-orbVecA.x, -orbVecA.y * 0.7, orbVecA.z).normalize();
+
+      for (let i = 0; i < orbPts.length; i++) {
+        const p = orbPts[i];
+        let w = 0.22;
+        let rDot = 0.017;
+        if (orbState === "reasoning") {
+          const d1 = p.distanceTo(orbVecA);
+          const d2 = p.distanceTo(orbVecB);
+          const s = Math.max(Math.exp(-(d1 * d1) / 0.18), Math.exp(-(d2 * d2) / 0.18));
+          w = 0.08 + 0.92 * s;
+          rDot = 0.014 + 0.025 * s;
+        } else if (orbState === "searching") {
+          const ang = Math.acos(THREE.MathUtils.clamp(p.dot(orbVecA), -1, 1));
+          const beam = Math.exp(-(ang * ang) / 0.22);
+          w = 0.08 + 0.92 * beam;
+          rDot = 0.014 + 0.024 * beam;
+        } else if (orbState === "working") {
+          const ringBand = Math.exp(-Math.pow(p.dot(orbAxis), 2) / 0.06);
+          w = 0.08 + 0.92 * ringBand;
+          rDot = 0.014 + 0.024 * ringBand;
+        } else if (orbState === "using" || orbState === "compacting" || orbState === "waiting" || orbState === "retrying") {
+          const pulse = 0.5 + 0.5 * Math.sin(t * 3.2 - p.y * 3.4);
+          w = 0.16 + 0.84 * pulse;
+          rDot = 0.014 + 0.021 * pulse;
+        } else {
+          const wave = 0.5 + 0.5 * Math.sin(t * 1.1 + i * 0.35 + p.y * 2.2);
+          w = 0.28 + 0.45 * wave;
+          rDot = 0.016 + 0.008 * wave;
+        }
+        const rCore = 0.78;
+        orbDummy.position.set(p.x * rCore * 1.05, p.y * rCore * 0.94, p.z * rCore * 0.97);
+        orbDummy.scale.setScalar(rDot);
+        orbDummy.updateMatrix();
+        mesh.setMatrixAt(i, orbDummy.matrix);
+        orbColorTmp.copy(orbColorA).lerp(orbColorB, w).multiplyScalar(0.32 + 1.45 * w);
+        mesh.setColorAt(i, orbColorTmp);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+
     // Idle float; bouncier when happy, slow and low when sleepy; a little stretch when surprised
     if (root.current) {
       const speed = feeling === "sleepy" ? 0.7 : feeling === "happy" ? 2.4 : 1.4;
@@ -1149,6 +1252,14 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
             </mesh>
           ))}
         </group>
+        <mesh ref={orbBackRef} material={mat.orbBack} scale={[HEAD.scale[0] * 0.98, HEAD.scale[1] * 0.98, HEAD.scale[2] * 0.98]} visible={false}>
+          <sphereGeometry args={[HEAD.r, 48, 36]} />
+        </mesh>
+        <group ref={orbCore} visible={false}>
+          <instancedMesh ref={orbDotsRef} args={[undefined, undefined, orbPts.length]} material={mat.orbDots}>
+            <sphereGeometry args={[1, 10, 10]} />
+          </instancedMesh>
+        </group>
         <mesh ref={sphere} material={mat.skin} scale={HEAD.scale}>
           <sphereGeometry args={[HEAD.r, 64, 48]} />
         </mesh>
@@ -1234,7 +1345,7 @@ const CAMERA_Z = (5 * (1 + 2 * ROOM)) / 1.15;
  * its own: follows the cursor, smiles when the pointer is over it, gets startled when poked, dozes
  * off when nobody moves the mouse for a while, and shows a short mood now and then.
  */
-export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit, timeline, noSleep, onCue, follow, lookAt }: { pose?: MascotPose; emotion?: MascotEmotion; festive?: boolean; outfit?: MascotOutfit; /** Freezes the tree animation at this second (previews) */ timeline?: number; /** Never dozes off (phones: no mouse to wake it, e.g. the SyncroCredit PWA) */ noSleep?: boolean; /** Podium shows: when to show a speech bubble */ onCue?: (c: PodiumCue) => void; /** An element (laid over the canvas) kept on top of Nubi's head */ follow?: React.RefObject<HTMLDivElement | null>; /** Something on the page it glances at now and then */ lookAt?: React.RefObject<HTMLElement | null> }) {
+export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit, timeline, noSleep, onCue, follow, lookAt, orbState }: { pose?: MascotPose; emotion?: MascotEmotion; festive?: boolean; outfit?: MascotOutfit; /** Freezes the tree animation at this second (previews) */ timeline?: number; /** Never dozes off (phones: no mouse to wake it, e.g. the SyncroCredit PWA) */ noSleep?: boolean; /** Podium shows: when to show a speech bubble */ onCue?: (c: PodiumCue) => void; /** An element (laid over the canvas) kept on top of Nubi's head */ follow?: React.RefObject<HTMLDivElement | null>; /** Something on the page it glances at now and then */ lookAt?: React.RefObject<HTMLElement | null>; /** Live Thinking Orbs translucent core inside Nubi */ orbState?: OrbState | null }) {
   // `festive` is the older switch: Santa's outfit
   const wearing: MascotOutfit = outfit ?? (festive ? "santa" : "none");
   const anchor = useRef<HTMLDivElement>(null);
@@ -1264,7 +1375,7 @@ export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit
         onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
       >
         <Studio />
-        <Head emotion={emotion} pose={pose} still={still} anchor={anchor} poke={poke} outfit={wearing} timeline={timeline} noSleep={noSleep} onCue={onCue} follow={follow} lookAt={lookAt} />
+        <Head emotion={emotion} pose={pose} still={still} anchor={anchor} poke={poke} outfit={wearing} timeline={timeline} noSleep={noSleep} onCue={onCue} follow={follow} lookAt={lookAt} orbState={orbState} />
       </Canvas>
       </div>
     </div>

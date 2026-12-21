@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SyncroAvatar } from "@/components/syncro-avatar";
-import { type MascotSettings, favouriteOutfit, isChristmasSeason, saveMascotSettings, useMascotSettings } from "@/lib/mascot";
+import { ARM_VOICES, type ArmVoiceId, type MascotSettings, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
 
 const LEVELS = [
   { value: "less", label: "Menos" },
@@ -63,6 +63,13 @@ export function MascotSettingsPanel() {
   const [savingTexts, setSavingTexts] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [rolledBack, setRolledBack] = useState(() => isNubiArmRolledBack());
+
+  useEffect(() => {
+    const onRb = (e: Event) => setRolledBack(!!(e as CustomEvent).detail?.rolledBack);
+    window.addEventListener("nubi-arm:rollback-changed", onRb);
+    return () => window.removeEventListener("nubi-arm:rollback-changed", onRb);
+  }, []);
 
   useEffect(() => {
     if (settings) setTexts({ name: settings.name, instructions: settings.instructions, aboutMe: settings.aboutMe });
@@ -107,15 +114,38 @@ export function MascotSettingsPanel() {
       {/* Who it is */}
       <div className="flex items-center gap-5 rounded-3xl border bg-gradient-to-br from-card to-muted/40 p-5">
         <button type="button" onClick={() => setPreview((p) => !p)} className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary" title="Tócalo">
-          <SyncroAvatar size={110} emotion={preview ? "happy" : undefined} outfit={preview && isChristmasSeason() ? favouriteOutfit() : "none"} />
+          <SyncroAvatar size={110} emotion={preview ? "happy" : undefined} outfit={preview && isChristmasSeason() ? favouriteOutfit() : "none"} orbState={settings.armEnabled !== false && !rolledBack ? "idle" : null} />
         </button>
         <div className="min-w-0">
           <h2 className="text-xl font-semibold">{name}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Tu compañero en Syncro. Pasea por la pantalla, se le prende el bombillo cuando tiene una idea sobre tu negocio (ventas, gastos, inventario, clientes) y puedes contestarle. Al tocarlo abres el chat con el Equipo Syncro.
+            Tu compañero operativo en Syncro. Pasea por la pantalla, muestra su núcleo Thinking Orbs translúcido y puede ejecutar tareas del negocio o hablar contigo usando voz Fish Audio.
           </p>
         </div>
       </div>
+
+      <Section title="Modo Nubi ARM (Translúcido + Orbs + Voz)" description="Activa o revierte al instante el modo operativo translúcido sin afectar tus datos.">
+        <Row title="Nubi ARM (Asistente operativo con Orbs)" description="Desactívalo en cualquier momento para volver al Nubi sólido clásico de soporte." htmlFor="m-arm">
+          <Switch
+            id="m-arm"
+            checked={settings.armEnabled !== false && !rolledBack}
+            disabled={!settings.visible}
+            onCheckedChange={(v) => {
+              setNubiArmRolledBack(!v);
+              setRolledBack(!v);
+              void save({ armEnabled: v }, v ? "Nubi ARM activado" : "Modo clásico restaurado");
+            }}
+          />
+        </Row>
+        <Row title="Voz de Nubi (Fish Audio)" description="Voz usada cuando Nubi te habla dentro del punto de venta." htmlFor="m-arm-voice">
+          <Choice
+            id="m-arm-voice"
+            value={settings.armVoice || "verity_es"}
+            onChange={(v) => save({ armVoice: v as ArmVoiceId }, "Voz de Nubi actualizada")}
+            options={ARM_VOICES.map((v) => ({ value: v.id, label: v.label }))}
+          />
+        </Row>
+      </Section>
 
       <Section title="En tu pantalla">
         <Row title={`Mostrar a ${name}`} description="Si lo apagas, el chat de soporte vuelve a ser una pestaña en el borde." htmlFor="m-visible">

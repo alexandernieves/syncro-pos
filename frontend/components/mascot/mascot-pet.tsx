@@ -8,9 +8,11 @@ import { cn } from "@/lib/utils";
 import { apiFetch } from "@/lib/api";
 import { SyncroAvatar, type AvatarEmotion } from "@/components/syncro-avatar";
 import { useSupportUnread } from "@/components/support-notifier";
-import { isChristmasSeason, pickOutfit, type MascotThought, useMascotSettings } from "@/lib/mascot";
+import { isChristmasSeason, isNubiArmRolledBack, pickOutfit, type MascotThought, useMascotSettings } from "@/lib/mascot";
 import { currentAccountId } from "@/lib/auth-helpers";
 import type { MascotOutfit } from "@/components/mascot/syncro-mascot-3d";
+import type { OrbState } from "@/components/ui/thinking-orb";
+import { NubiArmCopilot } from "@/components/mascot/nubi-arm-copilot";
 
 /** Size of the head on screen. */
 const SIZE = 96;
@@ -115,10 +117,29 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   const [mood, setMood] = useState<AvatarEmotion | undefined>(undefined);
   const [bulbOut, setBulbOut] = useState(false);
   const [outfit, setOutfit] = useState<MascotOutfit>("none");
+  const [armOrbState, setArmOrbState] = useState<OrbState>("idle");
+  const [rolledBack, setRolledBack] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const thoughtRef = useRef<MascotThought | null>(null);
   useEffect(() => { thoughtRef.current = thought; }, [thought]);
+
+  useEffect(() => {
+    setRolledBack(isNubiArmRolledBack());
+    const onRb = (e: Event) => setRolledBack(!!(e as CustomEvent).detail?.rolledBack);
+    const onState = (e: Event) => {
+      const s = (e as CustomEvent).detail?.orbState;
+      if (s) setArmOrbState(s);
+    };
+    window.addEventListener("nubi-arm:rollback-changed", onRb);
+    window.addEventListener("nubi-arm:state", onState);
+    return () => {
+      window.removeEventListener("nubi-arm:rollback-changed", onRb);
+      window.removeEventListener("nubi-arm:state", onState);
+    };
+  }, []);
+
+  const armActive = (settings?.armEnabled ?? true) && !rolledBack;
 
   useEffect(() => {
     const s = session();
@@ -354,7 +375,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
     if (!g) return;
     if (!g.moved) {
       mode.current = "follow";
-      window.dispatchEvent(new CustomEvent("support-chat:open", { detail: { from: "mascot" } }));
+      window.dispatchEvent(new CustomEvent(armActive ? "nubi-arm:toggle" : "support-chat:open", { detail: { from: "mascot" } }));
       return;
     }
     const first = g.trail[0];
@@ -605,18 +626,18 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
         <span ref={shadowRef} className="absolute -bottom-2 left-1/2 h-3 w-16 rounded-full bg-black/40 blur-md" style={{ opacity: 0.22, transform: "translateX(-50%)" }} />
         <button
           type="button"
-          aria-label={unread ? `Hablar con el Equipo Syncro, ${unread} sin leer` : "Hablar con el Equipo Syncro"}
-          title={`${name} · clic para hablar con el Equipo Syncro, o arrástralo y lánzalo`}
+          aria-label={armActive ? `Abrir ${name} ARM` : unread ? `Hablar con el Equipo Syncro, ${unread} sin leer` : "Hablar con el Equipo Syncro"}
+          title={armActive ? `${name} ARM · clic para abrir asistente operativo, o arrástralo` : `${name} · clic para hablar con el Equipo Syncro, o arrástralo y lánzalo`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={() => { grab.current = null; mode.current = "follow"; }}
-          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); window.dispatchEvent(new CustomEvent("support-chat:open", { detail: { from: "mascot" } })); } }}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); window.dispatchEvent(new CustomEvent(armActive ? "nubi-arm:toggle" : "support-chat:open", { detail: { from: "mascot" } })); } }}
           className={cn("pointer-events-auto relative block touch-none select-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2", frozen ? "cursor-default" : "cursor-grab active:cursor-grabbing")}
           style={{ width: SIZE, height: SIZE }}
         >
           <span ref={bodyRef} className="block will-change-transform" style={{ transformOrigin: "50% 60%" }}>
-            <SyncroAvatar size={SIZE} title="" emotion={mood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined)} outfit={outfit} />
+            <SyncroAvatar size={SIZE} title="" emotion={mood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined)} outfit={outfit} orbState={armActive && outfit === "none" ? armOrbState : null} />
           </span>
           {unread > 0 && (
             <span className={cn("absolute bottom-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground ring-2 ring-background", onRight ? "left-0" : "right-0")}>
@@ -753,6 +774,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
           </>
         )}
       </div>
+      {armActive && <NubiArmCopilot unreadSupport={unread} />}
     </>
   );
 }

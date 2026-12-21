@@ -91,10 +91,11 @@ export class AiAgentController {
     @Body('branchId') branchId?: string,
     @Body('isAdsMode') isAdsMode?: boolean,
     @Body('webSearch') webSearch?: boolean,
+    @Body('route') route?: string,
   ): Promise<any> {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
-    return this.aiAgentService.chat(userId, businessId, message, sessionId || 'default', branchId, isAdsMode, webSearch);
+    return this.aiAgentService.chat(userId, businessId, message, sessionId || 'default', branchId, isAdsMode, webSearch, route);
   }
 
   /**
@@ -110,6 +111,7 @@ export class AiAgentController {
     @Body('isAdsMode') isAdsMode?: boolean,
     @Body('screenshot') screenshot?: string | null,
     @Body('webSearch') webSearch?: boolean,
+    @Body('route') route?: string,
   ) {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
@@ -167,6 +169,10 @@ export class AiAgentController {
             action: result.action
           })}\n\n`);
           res.end();
+        },
+        route,
+        (phase, detail) => {
+          res.write(`data: ${JSON.stringify({ phase, detail })}\n\n`);
         }
       );
     }
@@ -251,12 +257,12 @@ export class AiAgentController {
   }
 
   /**
-   * Text-to-speech using ElevenLabs
+   * Text-to-speech using Fish Audio (with trending Nubi voice presets) or ElevenLabs fallback
    */
   @Post('tts')
-  async textToSpeech(@Body('text') text: string, @Res() res: any) {
+  async textToSpeech(@Body('text') text: string, @Body('voice') voice: string | undefined, @Res() res: any) {
     try {
-      const buffer = await this.aiAgentService.textToSpeech(text);
+      const buffer = await this.aiAgentService.textToSpeech(text, voice);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.send(buffer);
     } catch (err) {

@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useId, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { MascotEmotion, MascotOutfit, MascotPose } from "@/components/mascot/syncro-mascot-3d";
+import type { OrbState } from "@/components/ui/thinking-orb";
 
 export type AvatarPose = MascotPose;
 export type AvatarEmotion = MascotEmotion;
@@ -34,6 +35,7 @@ export function SyncroAvatar({
   emotion,
   festive,
   outfit,
+  orbState,
   className,
   title = "Syncro",
 }: {
@@ -45,6 +47,8 @@ export function SyncroAvatar({
   festive?: boolean;
   /** Season outfit: none, Santa or reindeer */
   outfit?: MascotOutfit;
+  /** Translucent Thinking Orbs core state (null = solid ceramic Nubi) */
+  orbState?: OrbState | null;
   className?: string;
   title?: string;
 }) {
@@ -54,7 +58,7 @@ export function SyncroAvatar({
   return (
     <div role="img" aria-label={title} className={cn("relative shrink-0", className)} style={{ width: size, height: size }}>
       {webgl ? (
-        <SyncroMascot3D pose={pose} emotion={emotion} festive={festive} outfit={outfit} />
+        <SyncroMascot3D pose={pose} emotion={emotion} festive={festive} outfit={outfit} orbState={orbState} />
       ) : webgl === false ? (
         <SyncroFace className="absolute inset-x-0 bottom-0 m-auto" size={size} />
       ) : null}

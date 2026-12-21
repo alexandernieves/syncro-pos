@@ -27,6 +27,10 @@ export const MASCOT_DEFAULTS = {
   instructions: '',
   aboutMe: '',
   memory: true,
+  /** Nubi ARM: translucent 3D core with Thinking Orbs + interactive dashboard Copilot */
+  armEnabled: true,
+  /** Preferred Fish Audio Spanish voice preset for Nubi ARM */
+  armVoice: 'verity_es',
 };
 export type MascotSettings = typeof MASCOT_DEFAULTS;
 
@@ -38,6 +42,7 @@ const CHOICES: Partial<Record<keyof MascotSettings, string[]>> = {
   enthusiasm: ['less', 'default', 'more'],
   emoji: ['less', 'default', 'more'],
   length: ['short', 'default', 'detailed'],
+  armVoice: ['verity_es', 'verity', 'chica', 'fernando', 'adam'],
 };
 
 /** Minimum time between two ideas, per frequency. */
