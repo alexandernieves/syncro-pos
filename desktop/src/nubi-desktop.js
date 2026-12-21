@@ -1,4 +1,4 @@
-const { BrowserWindow, clipboard, ipcMain, nativeImage, screen, shell, systemPreferences } = require('electron');
+const { BrowserWindow, clipboard, ipcMain, nativeImage, powerMonitor, screen, shell, systemPreferences } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 
@@ -20,13 +20,23 @@ let windowY = 120;
 let vel = { x: 0, y: 0 };
 let mode = 'rest'; // 'rest' | 'drag' | 'fly' | 'busy'
 let grabOffset = { dx: 0, dy: 0 };
+let dragStartCursor = { x: 0, y: 0 };
+let dragMoved = false;
 let dragTrail = [];
 let tickTimer = null;
 let lastCursor = { x: -1, y: -1 };
+let lastCursorSentAt = 0;
+let lastIdleSec = 0;
+let lastOnRight = true;
 let lastUiState = { outfit: 'none', orbState: 'idle', emotion: undefined, bubble: '' };
 
 const PET_W = 280;
 const PET_H = 260;
+const HEAD_SIZE = 96;
+const HEAD_OFFSET_X = (PET_W - HEAD_SIZE) / 2; // 92
+const HEAD_BOTTOM_PAD = 36; // pb-9
+const HEAD_OFFSET_Y = PET_H - HEAD_BOTTOM_PAD - HEAD_SIZE; // 128
+const SCREEN_MARGIN = 10;
 
 function widgetUrl() {
   const base = typeof getServerUrl === 'function' ? getServerUrl() : null;
@@ -34,13 +44,13 @@ function widgetUrl() {
 }
 
 function workAreaBounds() {
-  const display = screen.getDisplayNearestPoint({ x: Math.round(windowX + PET_W / 2), y: Math.round(windowY + PET_H / 2) });
+  const display = screen.getDisplayNearestPoint({ x: Math.round(windowX + PET_W / 2), y: Math.round(windowY + HEAD_OFFSET_Y + HEAD_SIZE / 2) });
   const area = (display && display.workArea) || screen.getPrimaryDisplay().workArea;
   return {
-    minX: area.x - 40,
-    maxX: area.x + area.width - PET_W + 40,
-    minY: area.y - 60,
-    maxY: area.y + area.height - PET_H + 16,
+    minX: area.x + SCREEN_MARGIN - HEAD_OFFSET_X,
+    maxX: area.x + area.width - SCREEN_MARGIN - HEAD_SIZE - HEAD_OFFSET_X,
+    minY: area.y + SCREEN_MARGIN - HEAD_OFFSET_Y,
+    maxY: area.y + area.height - SCREEN_MARGIN - HEAD_SIZE - HEAD_OFFSET_Y,
     area,
   };
 }
@@ -51,8 +61,14 @@ function ensurePetWindow() {
   if (!targetUrl) return null;
 
   const area = screen.getPrimaryDisplay().workArea;
-  windowX = Math.max(area.x, Math.min(area.x + area.width - PET_W, area.x + area.width - PET_W - 24));
-  windowY = Math.max(area.y, Math.min(area.y + area.height - PET_H, area.y + area.height - PET_H - 24));
+  const bounds = {
+    minX: area.x + SCREEN_MARGIN - HEAD_OFFSET_X,
+    maxX: area.x + area.width - SCREEN_MARGIN - HEAD_SIZE - HEAD_OFFSET_X,
+    minY: area.y + SCREEN_MARGIN - HEAD_OFFSET_Y,
+    maxY: area.y + area.height - SCREEN_MARGIN - HEAD_SIZE - HEAD_OFFSET_Y,
+  };
+  windowX = bounds.maxX - 12;
+  windowY = bounds.maxY - 12;
 
   petWin = new BrowserWindow({
     width: PET_W,
@@ -82,7 +98,20 @@ function ensurePetWindow() {
   petWin.setIgnoreMouseEvents(true, { forward: true });
 
   petWin.webContents.on('did-finish-load', () => {
-    petWin?.webContents.send('nubi-desktop:ui-state', lastUiState);
+    const c = screen.getCursorScreenPoint();
+    const bounds = workAreaBounds();
+    lastOnRight = windowX + PET_W / 2 > bounds.area.x + bounds.area.width / 2;
+    lastCursor = { x: c.x, y: c.y };
+    petWin?.webContents.send('nubi-desktop:ui-state', {
+      ...lastUiState,
+      wake: true,
+      onRight: lastOnRight,
+      cursor: {
+        x: c.x - Math.round(windowX),
+        y: c.y - Math.round(windowY),
+        moved: true,
+      },
+    });
   });
 
   petWin.loadURL(targetUrl);
@@ -136,7 +165,6 @@ function flyTo(targetX, targetY, durationMs = 700) {
 function startPhysicsAndCursorLoop() {
   if (tickTimer) clearInterval(tickTimer);
   let lastTick = Date.now();
-  let cursorFrame = 0;
 
   tickTimer = setInterval(() => {
     const now = Date.now();
@@ -146,10 +174,13 @@ function startPhysicsAndCursorLoop() {
     if (!enabled || !sessionActive || !petWin || petWin.isDestroyed() || !petWin.isVisible()) return;
 
     const c = screen.getCursorScreenPoint();
+    const bounds = workAreaBounds();
 
     // Dragging: follow OS cursor smoothly and track release velocity over last 90ms
     if (mode === 'drag') {
-      const bounds = workAreaBounds();
+      if (!dragMoved && Math.hypot(c.x - dragStartCursor.x, c.y - dragStartCursor.y) > 6) {
+        dragMoved = true;
+      }
       windowX = Math.max(bounds.minX, Math.min(bounds.maxX, c.x - grabOffset.dx));
       windowY = Math.max(bounds.minY, Math.min(bounds.maxY, c.y - grabOffset.dy));
       petWin.setPosition(Math.round(windowX), Math.round(windowY), false);
@@ -164,7 +195,6 @@ function startPhysicsAndCursorLoop() {
       vel.x *= friction;
       vel.y *= friction;
 
-      const bounds = workAreaBounds();
       if (windowX < bounds.minX) {
         windowX = bounds.minX;
         sendEphemeralUi({ bounce: { axis: 'x', speed: vel.x } });
@@ -187,18 +217,38 @@ function startPhysicsAndCursorLoop() {
       }
 
       petWin.setPosition(Math.round(windowX), Math.round(windowY), false);
+      // If macOS constrained the window below minY (menu bar), bounce cleanly off the actual OS ceiling
+      const [, actualY] = petWin.getPosition();
+      if (vel.y < -15 && actualY > windowY + 4) {
+        windowY = actualY;
+        sendEphemeralUi({ bounce: { axis: 'y', speed: vel.y } });
+        vel.y = Math.abs(vel.y) * 0.82;
+      }
+
       if (Math.hypot(vel.x, vel.y) < 45) {
         mode = 'rest';
         vel = { x: 0, y: 0 };
       }
     }
 
-    // Forward global cursor position at ~30Hz only when pointer moves so eyes track cursor across entire desktop
-    // and stop updating when idle so Nubi falls asleep after 30s with Zzz
-    cursorFrame = (cursorFrame + 1) % 2;
-    if (cursorFrame === 0 && (c.x !== lastCursor.x || c.y !== lastCursor.y)) {
+    const onRightNow = windowX + PET_W / 2 > bounds.area.x + bounds.area.width / 2;
+    if (onRightNow !== lastOnRight) {
+      lastOnRight = onRightNow;
+      sendEphemeralUi({ onRight: onRightNow });
+    }
+
+    // Wake immediately on OS keyboard activity or ANY cursor movement on screen (~35Hz max)
+    const idleSec = typeof powerMonitor?.getSystemIdleTime === 'function' ? powerMonitor.getSystemIdleTime() : 1;
+    const keyboardWoke = lastIdleSec >= 2 && idleSec < 2;
+    lastIdleSec = idleSec;
+
+    const cursorMoved = c.x !== lastCursor.x || c.y !== lastCursor.y;
+    if ((cursorMoved || keyboardWoke) && now - lastCursorSentAt >= 28) {
       lastCursor = { x: c.x, y: c.y };
+      lastCursorSentAt = now;
+      if (lastUiState.emotion === 'sleepy') lastUiState.emotion = undefined;
       sendEphemeralUi({
+        wake: true,
         cursor: {
           x: c.x - Math.round(windowX),
           y: c.y - Math.round(windowY),
@@ -221,7 +271,23 @@ function syncVisibility() {
     return;
   }
   const w = ensurePetWindow();
-  if (w && !w.isVisible()) w.showInactive();
+  if (w && !w.isVisible()) {
+    w.showInactive();
+    const c = screen.getCursorScreenPoint();
+    const bounds = workAreaBounds();
+    lastCursor = { x: c.x, y: c.y };
+    lastCursorSentAt = Date.now();
+    lastOnRight = windowX + PET_W / 2 > bounds.area.x + bounds.area.width / 2;
+    sendEphemeralUi({
+      wake: true,
+      onRight: lastOnRight,
+      cursor: {
+        x: c.x - Math.round(windowX),
+        y: c.y - Math.round(windowY),
+        moved: true,
+      },
+    });
+  }
 }
 
 function setSessionActive(active) {
@@ -401,6 +467,8 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
     mode = 'drag';
     vel = { x: 0, y: 0 };
     grabOffset = { dx: c.x - windowX, dy: c.y - windowY };
+    dragStartCursor = { x: c.x, y: c.y };
+    dragMoved = false;
     dragTrail = [{ x: c.x, y: c.y, t: now }];
     petWin.setIgnoreMouseEvents(false);
   });
@@ -408,7 +476,7 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
   ipcMain.on('nubi-desktop:grab-end', (e, opts) => {
     if (!petWin || petWin.isDestroyed() || e.sender !== petWin.webContents) return;
     if (mode === 'busy') return;
-    const wasTap = !!opts?.tapped;
+    const wasTap = !!opts?.tapped && !dragMoved;
     petWin.setIgnoreMouseEvents(true, { forward: true });
 
     if (wasTap) {

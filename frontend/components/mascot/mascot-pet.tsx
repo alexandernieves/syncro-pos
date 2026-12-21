@@ -169,14 +169,16 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       desktopBridge.setState({ sessionActive: false });
       return;
     }
-    const resolvedEmotion = mood ?? armMood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined);
+    // No forzar emotion="sleepy" al escritorio cuando la ventana principal está en segundo plano:
+    // Nubi Escritorio detecta por sí mismo el cursor e inactividad real en todo el sistema.
+    const resolvedEmotion = mood ?? armMood ?? (unread ? "surprised" : undefined);
     desktopBridge.setState({
       sessionActive: true,
       outfit,
       orbState: armActive ? armOrbState : null,
       emotion: resolvedEmotion,
     });
-  }, [visible, outfit, armActive, armOrbState, armMood, mood, asleep, unread]);
+  }, [visible, outfit, armActive, armOrbState, armMood, mood, unread]);
 
   useEffect(() => {
     return () => {
