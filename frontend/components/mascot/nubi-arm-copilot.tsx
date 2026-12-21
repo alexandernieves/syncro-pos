@@ -550,7 +550,9 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
               </span>
             </div>
             <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
-              {(() => {
+              {orbState === "idle" ? (
+                <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
+              ) : (() => {
                 const orbColor =
                   orbState === "reasoning"
                     ? "text-violet-500"
@@ -560,7 +562,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
                         ? "text-orange-500"
                         : orbState === "using"
                           ? "text-emerald-500"
-                          : "text-sky-500";
+                          : "text-rose-500";
                 if (orbState === "searching") return <ThinkingOrb state="searching" variant="lighthouse" size={15} className={orbColor} />;
                 if (orbState === "reasoning") return <ThinkingOrb state="reasoning" variant="twins" size={15} className={orbColor} />;
                 return <ThinkingOrb state={orbState} size={15} className={orbColor} />;

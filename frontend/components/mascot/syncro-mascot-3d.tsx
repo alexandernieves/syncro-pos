@@ -973,8 +973,8 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
       actor.current.visible = true;
     }
 
-    // ── Translucent Thinking Orbs core (when Nubi ARM is active and no seasonal body covers head) ──
-    const orbOn = !!orbState && outfit === "none";
+    // ── Translucent Thinking Orbs core (active only while thinking/searching/working, never in idle) ──
+    const orbOn = !!orbState && orbState !== "idle" && outfit === "none";
     const wantTrans = orbOn;
     if (mat.skin.transparent !== wantTrans) {
       mat.skin.transparent = wantTrans;

@@ -114,7 +114,7 @@ export function MascotSettingsPanel() {
       {/* Who it is */}
       <div className="flex items-center gap-5 rounded-3xl border bg-gradient-to-br from-card to-muted/40 p-5">
         <button type="button" onClick={() => setPreview((p) => !p)} className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary" title="Tócalo">
-          <SyncroAvatar size={110} emotion={preview ? "happy" : undefined} outfit={preview && isChristmasSeason() ? favouriteOutfit() : "none"} orbState={settings.armEnabled !== false && !rolledBack ? "idle" : null} />
+          <SyncroAvatar size={110} emotion={preview ? "happy" : undefined} outfit={preview && isChristmasSeason() ? favouriteOutfit() : "none"} orbState={preview && settings.armEnabled !== false && !rolledBack ? "reasoning" : null} />
         </button>
         <div className="min-w-0">
           <h2 className="text-xl font-semibold">{name}</h2>
