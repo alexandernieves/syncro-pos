@@ -97,9 +97,13 @@ export class AiAgentController {
     @Body('webSearch') webSearch?: boolean,
     @Body('route') route?: string,
     @Body('voiceMode') voiceMode?: boolean,
+    @Body('armMode') armMode?: boolean,
   ): Promise<any> {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
+    if ((voiceMode || armMode) && businessId && !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
+      throw new ForbiddenException('Debes registrar tu huella vocal primero para comunicarte con Nubi.');
+    }
     return this.aiAgentService.chat(userId, businessId, message, sessionId || 'default', branchId, isAdsMode, webSearch, route, !!voiceMode);
   }
 
@@ -118,6 +122,7 @@ export class AiAgentController {
     @Body('webSearch') webSearch?: boolean,
     @Body('route') route?: string,
     @Body('voiceMode') voiceMode?: boolean,
+    @Body('armMode') armMode?: boolean,
   ) {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
@@ -126,6 +131,17 @@ export class AiAgentController {
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
+
+    if ((voiceMode || armMode) && businessId && !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
+      res.write(`data: ${JSON.stringify({
+        done: true,
+        requiresEnrollment: true,
+        message: '🔒 Registra tu huella vocal primero en Configuración → Mascota para comunicarte con Nubi.',
+        action: null,
+      })}\n\n`);
+      res.end();
+      return;
+    }
 
     if (isAdsMode) {
       await this.aiAgentService.adsChatStream(
@@ -271,11 +287,18 @@ export class AiAgentController {
     @Body('text') text: string,
     @Body('voice') voice: string | undefined,
     @Body('compact') compact: boolean | undefined,
+    @Body('armMode') armMode: boolean | undefined,
     @Req() req: any,
     @Res() res: any,
   ) {
     try {
       const businessId = req.user?.businessId;
+      if (armMode && businessId && !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
+        return res.status(403).json({
+          error: 'Debes registrar tu huella vocal primero para usar la voz de Nubi.',
+          requiresEnrollment: true,
+        });
+      }
       const buffer = await this.aiAgentService.textToSpeech(text, voice, businessId, compact !== false);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.send(buffer);
@@ -285,16 +308,35 @@ export class AiAgentController {
   }
 
   /**
-   * Fallback audio transcription via Gemini Flash-Lite when Web Speech API is unavailable
+   * Audio transcription gated by mandatory voiceprint enrollment (+ biometric check when WAV is provided).
    */
   @Post('transcribe')
   @HttpCode(200)
   async transcribeVoice(
     @Body('audio') audio: string,
     @Body('mimeType') mimeType: string | undefined,
+    @Body('sensitivity') sensitivity: VoiceSensitivity | undefined,
     @Req() req: any,
   ) {
     const businessId = req.user?.businessId;
+    if (businessId && !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
+      throw new ForbiddenException('Debes registrar tu huella vocal primero para comunicarte con Nubi.');
+    }
+    const cleanMime = String(mimeType || 'audio/webm').toLowerCase();
+    if (businessId && cleanMime.includes('wav')) {
+      const match = await this.voiceBiometrics.verifyAudio(businessId, audio, sensitivity || 'balanced');
+      if (!match.matched) {
+        return {
+          text: '',
+          matched: false,
+          score: match.score,
+          threshold: match.threshold,
+          label: match.label,
+          ignored: 'voice_mismatch',
+          error: `Voz no autorizada (${Math.round(match.score * 100)}%). Solo responde a voces registradas.`,
+        };
+      }
+    }
     return this.aiAgentService.transcribeVoiceInput(audio, mimeType || 'audio/webm', businessId);
   }
 
@@ -365,6 +407,18 @@ export class AiAgentController {
     if (!businessId) throw new ForbiddenException('Negocio requerido.');
 
     const match = await this.voiceBiometrics.verifyAudio(businessId, audio, sensitivity || 'balanced');
+    if (match.enrolledCount === 0) {
+      return {
+        matched: false,
+        requiresEnrollment: true,
+        score: 0,
+        threshold: match.threshold,
+        enrolledCount: 0,
+        reason: 'no_profiles',
+        text: '',
+        error: 'Debes registrar tu huella vocal primero para comunicarte con Nubi.',
+      };
+    }
     if (!match.matched) {
       return {
         matched: false,

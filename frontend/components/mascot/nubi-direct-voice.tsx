@@ -12,6 +12,7 @@ import {
   IconPlayerStop,
   IconSend,
   IconShieldCheck,
+  IconShieldLock,
   IconShieldOff,
   IconX,
 } from "@tabler/icons-react";
@@ -20,6 +21,7 @@ import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { type ArmVoiceId, type VoiceSensitivity, useMascotSettings } from "@/lib/mascot";
 import { encodePcmChunksToWavBase64 } from "@/lib/voice-wav";
+import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
 import { ThinkingOrb, type OrbState } from "@/components/ui/thinking-orb";
 import { Button } from "@/components/ui/button";
 
@@ -40,6 +42,7 @@ type ArmAction = {
 
 type DirectStage =
   | "closed"
+  | "enroll_required"
   | "guard"
   | "listening"
   | "recording"
@@ -296,7 +299,7 @@ export function NubiDirectVoice() {
         const res = await fetch(`${API_URL}/ai-agent/tts`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ text, voice: voiceKey, compact: true }),
+          body: JSON.stringify({ text, voice: voiceKey, compact: true, armMode: true }),
         });
         if (!res.ok) throw new Error("TTS failed");
         const blob = await res.blob();
@@ -340,6 +343,14 @@ export function NubiDirectVoice() {
         }
       }
 
+      const enrolled = hasProfiles === true ? true : await checkHasProfiles();
+      if (!enrolled) {
+        setStage("enroll_required");
+        setStatusText("Huella vocal obligatoria");
+        broadcastState("idle");
+        return;
+      }
+
       const { token, branchId } = getAuth();
       if (!token) {
         toast.error("Inicia sesión nuevamente para usar a Nubi.");
@@ -372,6 +383,7 @@ export function NubiDirectVoice() {
             branchId: branchId || undefined,
             route: pathname || undefined,
             voiceMode: true,
+            armMode: true,
           }),
         });
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -403,6 +415,13 @@ export function NubiDirectVoice() {
                 setReplyText(finalText.replace(/```action[\s\S]*?(```|$)/g, "").trim());
               }
               if (payload.done) {
+                if (payload.requiresEnrollment) {
+                  setHasProfiles(false);
+                  setStage("enroll_required");
+                  setStatusText("Huella vocal obligatoria");
+                  broadcastState("idle");
+                  return;
+                }
                 savedId = payload.id || savedId;
                 finalText = payload.message ?? finalText;
                 finalAction = payload.action ?? null;
@@ -544,13 +563,32 @@ export function NubiDirectVoice() {
             const res = await fetch(`${API_URL}/ai-agent/transcribe`, {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ audio: wavBase64, mimeType: "audio/wav" }),
+              body: JSON.stringify({ audio: wavBase64, mimeType: "audio/wav", sensitivity }),
             });
             const data = await res.json().catch(() => ({}));
+            if (res.status === 403 || data?.requiresEnrollment) {
+              setHasProfiles(false);
+              setStage("enroll_required");
+              setStatusText("Huella vocal obligatoria");
+              broadcastState("idle");
+              return;
+            }
             if (!res.ok) {
               setStage("typing");
               setStatusText(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
               broadcastState("idle");
+              return;
+            }
+            if (data?.ignored === "voice_mismatch") {
+              if (followUp) {
+                finishInteraction();
+              } else {
+                setStage("ready");
+                setStatusText("Voz no autorizada · solo voces registradas");
+                setReplyText(data?.error || "Tu voz no coincide con ninguna huella registrada.");
+                broadcastState("idle", "sad");
+                scheduleAutoClose(4200);
+              }
               return;
             }
             if (data?.text?.trim()) {
@@ -650,12 +688,20 @@ export function NubiDirectVoice() {
   );
 
   const startListening = useCallback(
-    (opts?: { followUp?: boolean }) => {
+    async (opts?: { followUp?: boolean }) => {
       const followUp = !!opts?.followUp;
       clearTimers();
       stopMic();
       stopAudio();
       guardPauseRef.current = true;
+
+      const enrolled = hasProfiles === true ? true : await checkHasProfiles();
+      if (!enrolled) {
+        setStage("enroll_required");
+        setStatusText("Huella vocal obligatoria");
+        broadcastState("idle");
+        return;
+      }
 
       if (!followUp) {
         setHeardText("");
@@ -665,133 +711,18 @@ export function NubiDirectVoice() {
         setActionDone(null);
       }
 
-      const preferRecorder =
-        typeof window !== "undefined" && sessionStorage.getItem("nubi_prefer_recorder") === "1";
-      const SpeechRec =
-        !preferRecorder &&
-        typeof window !== "undefined" &&
-        ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
-
-      if (!SpeechRec) {
-        if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
-          void startWavRecorderWithVAD({ followUp });
-        } else if (followUp) {
-          finishInteraction();
-        } else {
-          setStage("typing");
-          setStatusText("Escribe tu orden rápida");
-          broadcastState("idle");
-        }
-        return;
-      }
-
-      try {
-        const rec = new SpeechRec();
-        rec.lang = "es-VE";
-        rec.continuous = true;
-        rec.interimResults = true;
-        rec.maxAlternatives = 1;
-        recRef.current = rec;
-
-        let latest = "";
-        let handled = false;
-        let audioStarted = false;
-        setStage("listening");
-        setStatusText(followUp ? "Sigue hablando…" : "Te escucho…");
-        broadcastState("searching", "happy");
-
-        const switchToRecorder = () => {
-          if (handled) return;
-          handled = true;
-          try {
-            sessionStorage.setItem("nubi_prefer_recorder", "1");
-          } catch {
-            /* ignore */
-          }
-          try {
-            rec.onend = null;
-            rec.onerror = null;
-            rec.stop();
-          } catch {
-            /* ignore */
-          }
-          recRef.current = null;
-          void startWavRecorderWithVAD({ followUp });
-        };
-
-        watchdogRef.current = window.setTimeout(() => {
-          if (!audioStarted && !latest && stageRef.current === "listening") {
-            switchToRecorder();
-          } else if (followUp && !latest && stageRef.current === "listening") {
-            handled = true;
-            try {
-              rec.stop();
-            } catch {
-              /* ignore */
-            }
-            finishInteraction();
-          }
-        }, followUp ? 5000 : 1800);
-
-        rec.onaudiostart = () => {
-          audioStarted = true;
-        };
-
-        rec.onresult = (ev: any) => {
-          audioStarted = true;
-          let full = "";
-          for (let i = 0; i < ev.results.length; i++) {
-            full += ev.results[i][0].transcript;
-          }
-          latest = full.trim();
-          if (latest) {
-            setHeardText(latest);
-            if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
-            silenceTimerRef.current = window.setTimeout(() => {
-              if (!handled && latest) {
-                handled = true;
-                try {
-                  rec.stop();
-                } catch {
-                  /* ignore */
-                }
-                void runCommand(latest);
-              }
-            }, 1350);
-          }
-        };
-
-        rec.onerror = (ev: any) => {
-          if (handled) return;
-          const err = String(ev?.error || "");
-          if (err === "not-allowed" || err === "service-not-allowed") {
-            handled = true;
-            setStage("typing");
-            setStatusText("Permiso de micrófono bloqueado");
-            broadcastState("idle");
-          } else {
-            switchToRecorder();
-          }
-        };
-
-        rec.onend = () => {
-          if (handled) return;
-          if (latest.trim()) {
-            handled = true;
-            void runCommand(latest.trim());
-          } else if (followUp) {
-            finishInteraction();
-          } else if (stageRef.current === "listening") {
-            switchToRecorder();
-          }
-        };
-
-        rec.start();
-      } catch {
+      // Mandatory biometric verification: always capture 16kHz WAV so server verifies voiceprint before Gemini
+      if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
         void startWavRecorderWithVAD({ followUp });
+      } else if (followUp) {
+        finishInteraction();
+      } else {
+        setStage("typing");
+        setStatusText("Escribe tu orden rápida");
+        broadcastState("idle");
       }
     },
-    [broadcastState, clearTimers, finishInteraction, runCommand, startWavRecorderWithVAD, stopAudio, stopMic],
+    [broadcastState, checkHasProfiles, clearTimers, finishInteraction, hasProfiles, startWavRecorderWithVAD, stopAudio, stopMic],
   );
 
   startListeningRef.current = startListening;
@@ -1042,6 +973,18 @@ export function NubiDirectVoice() {
     }
   }, [broadcastGuardState, broadcastState, checkHasProfiles, guardIntentFilter, runCommand, sensitivity, stopGuardWatcher]);
 
+  // Keep enrolled status synced across settings changes and mount
+  useEffect(() => {
+    void checkHasProfiles();
+    const onChanged = () => {
+      void checkHasProfiles().then((has) => {
+        if (!has && guardArmedRef.current) stopGuardWatcher();
+      });
+    };
+    window.addEventListener("nubi-voice:profiles-changed", onChanged);
+    return () => window.removeEventListener("nubi-voice:profiles-changed", onChanged);
+  }, [checkHasProfiles, stopGuardWatcher]);
+
   // Check if user has enrolled profiles + optionally auto-arm Guard Mode if mic permission is already granted
   useEffect(() => {
     if (!settings?.armVoiceGuard) {
@@ -1146,6 +1089,48 @@ export function NubiDirectVoice() {
 
   confirmActionRef.current = handleConfirm;
   dismissActionRef.current = handleDismiss;
+
+  if (stage === "enroll_required") {
+    return (
+      <div
+        role="dialog"
+        aria-label="Huella vocal obligatoria"
+        className="fixed bottom-28 right-5 z-[55] max-h-[calc(100vh-140px)] w-[min(380px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-amber-500/40 bg-background/95 p-3.5 shadow-2xl backdrop-blur-md"
+      >
+        <div className="flex items-start justify-between gap-2 pb-2">
+          <div className="flex items-center gap-2">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600">
+              <IconShieldLock size={16} />
+            </span>
+            <div>
+              <p className="text-xs font-bold text-foreground">Registra tu huella vocal</p>
+              <p className="text-[11px] text-muted-foreground">
+                Requerido antes de comunicarte con {name}.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={closeDirect}
+            aria-label="Cerrar"
+            className="flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+          >
+            <IconX size={14} />
+          </button>
+        </div>
+
+        <VoiceBiometricsCard
+          compact
+          sensitivity={sensitivity}
+          onProfilesChanged={(count) => setHasProfiles(count > 0)}
+          onEnrolled={() => {
+            setHasProfiles(true);
+            void startListening();
+          }}
+        />
+      </div>
+    );
+  }
 
   // Compact non-intrusive pill while passively guarding the room
   if (stage === "guard") {

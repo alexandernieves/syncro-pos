@@ -36,14 +36,18 @@ const ENROLL_PROMPTS = [
 
 export function VoiceBiometricsCard({
   sensitivity,
+  compact = false,
   onProfilesChanged,
+  onEnrolled,
 }: {
   sensitivity: VoiceSensitivity;
+  compact?: boolean;
   onProfilesChanged?: (count: number) => void;
+  onEnrolled?: () => void;
 }) {
   const [profiles, setProfiles] = useState<VoiceProfileItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [enrolling, setEnrolling] = useState(false);
+  const [enrolling, setEnrolling] = useState(compact);
   const [label, setLabel] = useState("");
   const [clips, setClips] = useState<string[]>([]);
   const [recordingStep, setRecordingStep] = useState<number | null>(null);
@@ -147,6 +151,8 @@ export function VoiceBiometricsCard({
       setClips([]);
       setLabel("");
       await loadProfiles();
+      window.dispatchEvent(new CustomEvent("nubi-voice:profiles-changed"));
+      onEnrolled?.();
     } catch {
       toast.error("Error de red al registrar huella vocal.");
     } finally {
@@ -204,6 +210,7 @@ export function VoiceBiometricsCard({
       void loadProfiles();
     } else {
       onProfilesChanged?.(profiles.filter((p) => (p.id === id ? enabled : p.enabled)).length);
+      window.dispatchEvent(new CustomEvent("nubi-voice:profiles-changed"));
     }
   };
 
@@ -212,13 +219,14 @@ export function VoiceBiometricsCard({
     if (res?.ok) {
       toast.success("Huella vocal eliminada");
       await loadProfiles();
+      window.dispatchEvent(new CustomEvent("nubi-voice:profiles-changed"));
     } else {
       toast.error("No se pudo eliminar");
     }
   };
 
   return (
-    <div className="space-y-4 px-5 py-4">
+    <div className={cn("space-y-3", compact ? "px-1 py-1" : "px-5 py-4 space-y-4")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="flex items-center gap-1.5 text-sm font-medium">

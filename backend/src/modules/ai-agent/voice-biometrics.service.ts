@@ -224,6 +224,14 @@ export class VoiceBiometricsService {
     });
   }
 
+  async hasActiveProfile(businessId?: string): Promise<boolean> {
+    if (!businessId) return false;
+    const count = await this.prisma.voiceProfile.count({
+      where: { businessId, enabled: true },
+    });
+    return count > 0;
+  }
+
   async listProfiles(businessId: string) {
     return this.prisma.voiceProfile.findMany({
       where: { businessId },

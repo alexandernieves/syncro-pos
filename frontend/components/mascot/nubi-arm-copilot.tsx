@@ -11,6 +11,7 @@ import {
   IconPlayerStop,
   IconRotateClockwise,
   IconSend,
+  IconShieldLock,
   IconSparkles,
   IconTrash,
   IconVolume,
@@ -23,10 +24,13 @@ import { cn } from "@/lib/utils";
 import {
   ARM_VOICES,
   type ArmVoiceId,
+  type VoiceSensitivity,
   saveMascotSettings,
   setNubiArmRolledBack,
   useMascotSettings,
 } from "@/lib/mascot";
+import { recordVoiceWavSample } from "@/lib/voice-wav";
+import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
 import { SyncroAvatar, type AvatarEmotion } from "@/components/syncro-avatar";
 import { ThinkingOrb, type OrbState } from "@/components/ui/thinking-orb";
 import { Button } from "@/components/ui/button";
@@ -159,14 +163,42 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
   });
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
+  const [hasVoiceProfile, setHasVoiceProfile] = useState<boolean | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const micAbortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const historyLoaded = useRef(false);
 
   const routeInfo = useMemo(() => routeContextInfo(pathname), [pathname]);
   const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "verity_es";
+  const sensitivity: VoiceSensitivity = (settings?.armVoiceSensitivity as VoiceSensitivity) || "balanced";
   const name = settings?.name || "Nubi";
+
+  const refreshVoiceGate = useCallback(async () => {
+    const { token } = getAuth();
+    if (!token) return false;
+    try {
+      const res = await fetch(`${API_URL}/ai-agent/voice-profiles`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return false;
+      const list = await res.json();
+      const active = Array.isArray(list) && list.some((p: any) => p.enabled);
+      setHasVoiceProfile(active);
+      return active;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) void refreshVoiceGate();
+    const onChanged = () => {
+      void refreshVoiceGate();
+    };
+    window.addEventListener("nubi-voice:profiles-changed", onChanged);
+    return () => window.removeEventListener("nubi-voice:profiles-changed", onChanged);
+  }, [open, refreshVoiceGate]);
 
   // Broadcast orb state so the floating MascotPet on screen mirrors Nubi ARM's Thinking Orb core
   useEffect(() => {
@@ -262,7 +294,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ text, voice: voiceKey }),
+          body: JSON.stringify({ text, voice: voiceKey, armMode: true }),
         });
         if (!res.ok) throw new Error("No se pudo generar el audio");
         const blob = await res.blob();
@@ -291,6 +323,10 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
     async (rawText?: string, forceVoiceReply = false) => {
       const text = (rawText ?? input).trim();
       if (!text || busy) return;
+      if (hasVoiceProfile === false) {
+        toast.error("Registra tu huella vocal primero para comunicarte con Nubi.");
+        return;
+      }
       const { token, branchId } = getAuth();
       if (!token) {
         toast.error("Inicia sesión nuevamente para usar a Nubi.");
@@ -328,6 +364,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
             sessionId,
             branchId: branchId || undefined,
             route: pathname || undefined,
+            armMode: true,
           }),
         });
 
@@ -479,38 +516,72 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
     setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, actionConfirmed: "dismissed" } : m)));
   };
 
-  const toggleVoiceInput = () => {
+  const toggleVoiceInput = async () => {
     if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
-      return;
-    }
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      toast.error("Tu navegador no admite dictado por voz directo.");
-      return;
-    }
-    const rec = new SpeechRec();
-    rec.lang = "es-VE";
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    recognitionRef.current = rec;
-    setListening(true);
-    setOrbState("searching");
-    setPhaseLabel("Escuchando tu voz...");
-    rec.onresult = (ev: any) => {
-      const transcript = ev.results?.[0]?.[0]?.transcript?.trim();
-      setListening(false);
-      if (transcript) void sendMessage(transcript, true);
-    };
-    rec.onerror = () => {
+      micAbortRef.current?.abort();
+      micAbortRef.current = null;
       setListening(false);
       setOrbState("idle");
       setPhaseLabel("Listo para operar");
-      toast.error("No pude escucharte bien. Intenta otra vez.");
-    };
-    rec.onend = () => setListening(false);
-    rec.start();
+      return;
+    }
+    const enrolled = hasVoiceProfile === true ? true : await refreshVoiceGate();
+    if (!enrolled) {
+      toast.error("Registra tu huella vocal primero para hablar con Nubi.");
+      return;
+    }
+    const { token } = getAuth();
+    if (!token) return;
+
+    const ctrl = new AbortController();
+    micAbortRef.current = ctrl;
+    setListening(true);
+    setOrbState("searching");
+    setPhaseLabel("Escuchando tu voz...");
+    try {
+      const cap = await recordVoiceWavSample({
+        maxMs: 8000,
+        silenceStopMs: 1200,
+        signal: ctrl.signal,
+      });
+      if (!cap.wavBase64 || !cap.hasSpeech) {
+        setOrbState("idle");
+        setPhaseLabel("Listo para operar");
+        return;
+      }
+      setOrbState("reasoning");
+      setPhaseLabel("Verificando huella vocal...");
+      const res = await fetch(`${API_URL}/ai-agent/voice-guard-check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ audio: cap.wavBase64, sensitivity, intentFilter: false }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data?.requiresEnrollment) {
+        setHasVoiceProfile(false);
+        toast.error("Registra tu huella vocal primero para comunicarte con Nubi.");
+        return;
+      }
+      if (!data?.matched) {
+        toast.error(`Voz no autorizada (${Math.round((Number(data?.score) || 0) * 100)}%).`);
+        setOrbState("idle");
+        setPhaseLabel("Voz no reconocida");
+        return;
+      }
+      if (data?.text?.trim()) {
+        void sendMessage(data.text.trim(), true);
+      } else {
+        setOrbState("idle");
+        setPhaseLabel("Listo para operar");
+      }
+    } catch (err: any) {
+      if (err?.name !== "AbortError") toast.error("No pude escucharte bien. Intenta otra vez.");
+      setOrbState("idle");
+      setPhaseLabel("Listo para operar");
+    } finally {
+      setListening(false);
+      micAbortRef.current = null;
+    }
   };
 
   const handleNewChat = () => {
@@ -663,7 +734,27 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
 
       {/* Messages */}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
-        {messages.length === 0 ? (
+        {hasVoiceProfile === false ? (
+          <div className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3.5">
+            <div className="flex items-start gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600">
+                <IconShieldLock size={16} />
+              </span>
+              <div>
+                <p className="text-xs font-bold text-foreground">Huella vocal obligatoria</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Para comunicarte con {name} primero debes registrar tu huella vocal aquí abajo. Así solo responderá a voces autorizadas.
+                </p>
+              </div>
+            </div>
+            <VoiceBiometricsCard
+              compact
+              sensitivity={sensitivity}
+              onProfilesChanged={(count) => setHasVoiceProfile(count > 0)}
+              onEnrolled={() => setHasVoiceProfile(true)}
+            />
+          </div>
+        ) : messages.length === 0 ? (
           <div className="space-y-3 py-3">
             <div className="rounded-2xl border border-primary/20 bg-primary/5 p-3.5 text-xs leading-relaxed">
               <p className="font-semibold text-foreground">
@@ -784,10 +875,11 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
       >
         <button
           type="button"
-          onClick={toggleVoiceInput}
+          onClick={() => void toggleVoiceInput()}
+          disabled={hasVoiceProfile === false}
           title={listening ? "Detener micrófono" : "Hablarle a Nubi"}
           className={cn(
-            "flex size-9 shrink-0 items-center justify-center rounded-full transition",
+            "flex size-9 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40",
             listening
               ? "animate-pulse bg-rose-500 text-white"
               : "bg-muted text-muted-foreground hover:text-foreground",
@@ -799,14 +891,15 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={`Pídele una tarea a ${name}...`}
-          className="h-9 min-w-0 flex-1 rounded-full border bg-muted/40 px-3.5 text-sm outline-none focus:border-primary/50"
+          disabled={hasVoiceProfile === false}
+          placeholder={hasVoiceProfile === false ? "Registra tu huella vocal primero..." : `Pídele una tarea a ${name}...`}
+          className="h-9 min-w-0 flex-1 rounded-full border bg-muted/40 px-3.5 text-sm outline-none focus:border-primary/50 disabled:opacity-50"
         />
 
         <Button
           type="submit"
           size="icon"
-          disabled={!input.trim() || busy}
+          disabled={!input.trim() || busy || hasVoiceProfile === false}
           className="size-9 shrink-0 rounded-full"
         >
           {busy ? <IconLoader2 size={16} className="animate-spin" /> : <IconSend size={16} />}
