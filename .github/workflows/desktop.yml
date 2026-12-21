@@ -19,8 +19,6 @@ concurrency:
 jobs:
   build:
     runs-on: [self-hosted, macOS]
-    env:
-      NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
     defaults:
       run:
         working-directory: desktop
@@ -29,7 +27,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm ci
+      - run: npm ci --cache "${RUNNER_TEMP:-/tmp}/npm-cache" --no-audit --no-fund
       - name: Check the tag matches the version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
