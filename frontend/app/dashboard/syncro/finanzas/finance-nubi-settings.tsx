@@ -287,6 +287,20 @@ export default function FinanceNubiSettings() {
     });
   }
 
+  function testAiKeysLive() {
+    setKeysNotice("");
+    void act(async () => {
+      const res = await adminApi<{
+        gemini: { configured: boolean; ok: boolean; detail: string };
+        openrouter: { configured: boolean; ok: boolean; detail: string };
+        fish: { configured: boolean; ok: boolean; detail: string };
+      }>(path + "/ai-keys/test", { method: "POST" });
+      setKeysNotice(
+        `Gemini: ${res.gemini.ok ? "OK" : "ERROR"} (${res.gemini.detail}) · Fish Audio: ${res.fish.ok ? "OK" : "ERROR"} (${res.fish.detail})`,
+      );
+    });
+  }
+
   function saveAiKeys(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const payload: Record<string, string> = {};
@@ -825,11 +839,23 @@ export default function FinanceNubiSettings() {
               Fish Audio Voz: {settings.aiKeysStatus?.fish.configured ? `Activo (${settings.aiKeysStatus.fish.source === "panel" ? "Panel web" : ".env"})` : "Sin clave"}
             </span>
           </div>
-          <Button type="button" size="sm" variant="outline" onClick={() => setEditingAiKeys(v => !v)}>
-            {editingAiKeys ? "Cerrar claves" : "Configurar API Keys"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={testAiKeysLive}>
+              Probar conexión IA
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setEditingAiKeys(v => !v)}>
+              {editingAiKeys ? "Cerrar claves" : "Configurar API Keys"}
+            </Button>
+          </div>
         </div>
-        {keysNotice && <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400" role="status">{keysNotice}</p>}
+        {keysNotice && (
+          <p
+            className={`text-xs font-medium ${keysNotice.includes("ERROR") ? "text-rose-600 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"}`}
+            role="status"
+          >
+            {keysNotice}
+          </p>
+        )}
         {editingAiKeys && (
           <form onSubmit={saveAiKeys} className="space-y-2.5 rounded-xl border bg-muted/25 p-3 text-xs">
             <p className="text-muted-foreground">

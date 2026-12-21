@@ -12,7 +12,7 @@ import { financeNubiSecret, FinanceNubiTransport } from './finance-nubi-transpor
 import { FinanceNubiTelegramTransport, type TelegramInlineButton } from './finance-nubi-telegram';
 import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
 import { caracasIsoFromParts, describeOpsAction, FinanceNubiOpsService, shiftReminderDateTime, validateOpsActions, type NubiReminder, type PendingTelegramMedia, type SyncroOpsAction } from './finance-nubi-ops';
-import { getCachedRuntimeAiKey, getRuntimeAiKeysStatus, saveSystemAiKeys } from './ai-runtime-keys';
+import { getCachedRuntimeAiKey, getRuntimeAiKeysStatus, resolveRuntimeAiKey, saveSystemAiKeys } from './ai-runtime-keys';
 import { PushService } from '../chat/push.service';
 
 const minutes = (value: number) => new Date(Date.now() + value * 60_000);
@@ -660,6 +660,62 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       fishAudioApiKey: body?.fishAudioApiKey,
     });
     return { aiKeysStatus };
+  }
+
+  async testAiKeys(user: any) {
+    await requireFinanceScope(this.prisma, user, 'personal');
+    const [geminiKey, openrouterKey, fishKey] = await Promise.all([
+      resolveRuntimeAiKey(this.prisma, 'gemini'),
+      resolveRuntimeAiKey(this.prisma, 'openrouter'),
+      resolveRuntimeAiKey(this.prisma, 'fish'),
+    ]);
+
+    const testGemini = async () => {
+      if (!geminiKey) return { configured: false, ok: false, detail: 'Sin clave configurada' };
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: 'Responde OK' }] }],
+              generationConfig: { maxOutputTokens: 16, thinkingConfig: { thinkingBudget: 0 } },
+            }),
+            signal: AbortSignal.timeout(12_000),
+          },
+        );
+        if (res.ok) return { configured: true, ok: true, detail: 'OK (gemini-2.5-flash-lite activo)' };
+        const err = await res.json().catch(() => null);
+        return { configured: true, ok: false, detail: `HTTP ${res.status}: ${err?.error?.message || 'Error de Gemini'}` };
+      } catch (e: any) {
+        return { configured: true, ok: false, detail: e?.message || 'Error de red' };
+      }
+    };
+
+    const testFish = async () => {
+      if (!fishKey) return { configured: false, ok: false, detail: 'Sin clave configurada' };
+      try {
+        const res = await fetch('https://api.fish.audio/v1/tts', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${fishKey}`, 'Content-Type': 'application/json', model: 's1' },
+          body: JSON.stringify({ text: 'ok', format: 'mp3' }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (res.ok) return { configured: true, ok: true, detail: 'OK (Fish Audio TTS activo)' };
+        const msg = await res.text().catch(() => '');
+        return { configured: true, ok: false, detail: `HTTP ${res.status}: ${msg.slice(0, 120) || 'Error Fish Audio'}` };
+      } catch (e: any) {
+        return { configured: true, ok: false, detail: e?.message || 'Error de red' };
+      }
+    };
+
+    const [gemini, fish] = await Promise.all([testGemini(), testFish()]);
+    return {
+      gemini,
+      openrouter: { configured: Boolean(openrouterKey), ok: Boolean(openrouterKey), detail: openrouterKey ? 'Clave cargada' : 'Opcional sin clave' },
+      fish,
+    };
   }
 
   async setModel(user: any, rawModel: unknown) {

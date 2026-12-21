@@ -433,6 +433,9 @@ export function NubiDirectVoice() {
           await speakCompact(finalText, false);
           return;
         }
+        if (finalText.trim().startsWith("⚠️")) {
+          toast.error(finalText.replace(/^⚠️\s*/, ""), { duration: 8000 });
+        }
         const actionable = finalAction && finalAction.type !== "info" ? finalAction : null;
         if (actionable) setPendingAction({ msgId: savedId, action: actionable });
         await speakCompact(finalText, !!actionable);

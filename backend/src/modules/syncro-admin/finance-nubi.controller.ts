@@ -87,6 +87,13 @@ export class FinanceNubiController {
     return this.nubi.setAiKeys(req.user, body);
   }
 
+  @Post('ai-keys/test')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard)
+  testAiKeys(@Req() req: any) {
+    return this.nubi.testAiKeys(req.user);
+  }
+
   @Put('persona')
   @Header('Cache-Control', 'private, no-store')
   @UseGuards(JwtAuthGuard)
