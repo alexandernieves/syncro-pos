@@ -17,8 +17,16 @@ type ArmAction = {
     | "close_shift"
     | "create_category"
     | "create_supplier"
+    | "create_product"
     | "edit_product"
+    | "delete_product"
     | "reconcile_inventory"
+    | "create_sale"
+    | "create_client"
+    | "edit_client"
+    | "register_client_payment"
+    | "sync_bcv_rate"
+    | "navigate"
     | "info";
   label: string;
   data: Record<string, any>;
@@ -403,6 +411,12 @@ export function NubiDirectVoice() {
           }
         }
 
+        if (finalAction?.type === "navigate" && typeof finalAction.data?.path === "string" && finalAction.data.path.startsWith("/")) {
+          const targetPath = finalAction.data.path;
+          window.setTimeout(() => router.push(targetPath), 120);
+          await speakCompact(finalText, false);
+          return;
+        }
         const actionable = finalAction && finalAction.type !== "info" ? finalAction : null;
         if (actionable) setPendingAction({ msgId: savedId, action: actionable });
         await speakCompact(finalText, !!actionable);
@@ -420,6 +434,7 @@ export function NubiDirectVoice() {
       hasProfiles,
       notifyEnrollmentRequired,
       pathname,
+      router,
       speakCompact,
       stopAudio,
     ],

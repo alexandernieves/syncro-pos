@@ -42,8 +42,16 @@ type ArmAction = {
     | "close_shift"
     | "create_category"
     | "create_supplier"
+    | "create_product"
     | "edit_product"
+    | "delete_product"
     | "reconcile_inventory"
+    | "create_sale"
+    | "create_client"
+    | "edit_client"
+    | "register_client_payment"
+    | "sync_bcv_rate"
+    | "navigate"
     | "info";
   label: string;
   data: Record<string, any>;
@@ -418,9 +426,14 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
           }
         }
 
+        if (finalAction?.type === "navigate" && typeof finalAction.data?.path === "string" && finalAction.data.path.startsWith("/")) {
+          const targetPath = finalAction.data.path;
+          window.setTimeout(() => router.push(targetPath), 120);
+        }
+
         setBusy(false);
         setMood(finalAction ? "happy" : undefined);
-        if (finalAction) {
+        if (finalAction && finalAction.type !== "navigate") {
           setOrbState("working");
           setPhaseLabel("Acción lista para aprobar");
         } else {
@@ -821,7 +834,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
                   </div>
                 )}
 
-                {m.role === "assistant" && m.action && m.action.type !== "info" && !m.streaming && (
+                {m.role === "assistant" && m.action && m.action.type !== "info" && m.action.type !== "navigate" && !m.streaming && (
                   <div className="mt-2.5 space-y-2 rounded-xl border border-primary/25 bg-background/90 p-2.5 text-xs">
                     <p className="font-semibold text-foreground">{m.action.label}</p>
                     {m.actionConfirmed === true ? (

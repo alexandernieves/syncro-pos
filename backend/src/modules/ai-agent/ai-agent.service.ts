@@ -1,9 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { Prisma } from '@prisma/client';
+import { PaymentMethod, type Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmbeddingsService } from './embeddings.service';
 import { UploadsService } from '../uploads/uploads.service';
+import { ProductsService } from '../products/products.service';
+import { SalesService } from '../sales/sales.service';
+import { BcvService } from '../settings/bcv.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { PushService } from '../chat/push.service';
+import { resolveRuntimeAiKey } from '../syncro-admin/ai-runtime-keys';
 
 const TTS_CACHE_MAX = 150;
 const TTS_CACHE_TTL_MS = 24 * 3600_000;
@@ -72,15 +78,28 @@ interface AgentResponse {
 }
 
 interface AgentAction {
-  type: 'register_expense' | 'register_income' | 'create_purchase_order' | 'close_shift' | 'create_category' | 'create_supplier' | 'edit_product' | 'reconcile_inventory' | 'info';
+  type:
+    | 'register_expense'
+    | 'register_income'
+    | 'create_purchase_order'
+    | 'close_shift'
+    | 'create_category'
+    | 'create_supplier'
+    | 'create_product'
+    | 'edit_product'
+    | 'delete_product'
+    | 'reconcile_inventory'
+    | 'create_sale'
+    | 'create_client'
+    | 'edit_client'
+    | 'register_client_payment'
+    | 'sync_bcv_rate'
+    | 'navigate'
+    | 'info';
   label: string;
   data: Record<string, any>;
   createdIds?: Record<string, any>;
 }
-
-import { NotificationsService } from '../notifications/notifications.service';
-import { PushService } from '../chat/push.service';
-import { resolveRuntimeAiKey } from '../syncro-admin/ai-runtime-keys';
 
 @Injectable()
 export class AiAgentService {
@@ -96,6 +115,9 @@ export class AiAgentService {
     private readonly notificationsService: NotificationsService,
     private readonly pushService: PushService,
     private readonly uploadsService: UploadsService,
+    private readonly productsService: ProductsService,
+    private readonly salesService: SalesService,
+    private readonly bcvService: BcvService,
   ) {
     this.openrouterApiKey = this.config.get<string>('OPENROUTER_API_KEY') || process.env.OPENROUTER_API_KEY || '';
     this.geminiApiKey = this.config.get<string>('GEMINI_API_KEY') || process.env.GEMINI_API_KEY || '';
@@ -433,6 +455,57 @@ export class AiAgentService {
     return this.prisma.aiChatMessage.deleteMany({ where: { businessId, userId, sessionId } });
   }
 
+  private async searchAndUploadImage(imageSearchQuery: string, userId: string): Promise<string | undefined> {
+    if (!imageSearchQuery?.trim()) return undefined;
+    try {
+      this.logger.log(`Performing web image search for: ${imageSearchQuery}`);
+      const headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      };
+      const mainRes = await fetch(`https://duckduckgo.com/?q=${encodeURIComponent(imageSearchQuery)}`, { headers });
+      const mainHtml = await mainRes.text();
+      let vqd: string | null = null;
+      const vqdMatch = mainHtml.match(/vqd=([a-zA-Z0-9-]+)/) || mainHtml.match(/'vqd':\s*'([^']+)'/) || mainHtml.match(/"vqd":\s*"([^"]+)"/);
+      if (vqdMatch) vqd = vqdMatch[1];
+
+      if (!vqd) {
+        const htmlRes = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(imageSearchQuery)}`, { headers });
+        const responseHtml = await htmlRes.text();
+        const vqdFormMatch = responseHtml.match(/name="vqd" value="([^"]+)"/);
+        if (vqdFormMatch) vqd = vqdFormMatch[1];
+      }
+
+      if (vqd) {
+        const imagesRes = await fetch(
+          `https://duckduckgo.com/i.js?l=wt-wt&o=json&q=${encodeURIComponent(imageSearchQuery)}&vqd=${vqd}&f=,,,`,
+          { headers: { ...headers, Referer: 'https://duckduckgo.com/' } },
+        );
+        if (imagesRes.ok) {
+          const searchData = await imagesRes.json();
+          const firstResult = searchData.results?.[0];
+          if (firstResult?.image) {
+            const user = await this.prisma.user.findUnique({ where: { id: userId } });
+            const email = user?.email || 'ai-agent@syncropos.com';
+            return await this.uploadsService.uploadFromUrl(firstResult.image, email);
+          }
+        }
+      }
+    } catch (err: any) {
+      this.logger.error(`Error during automated image search/upload: ${err.message}`);
+    }
+    return undefined;
+  }
+
+  private async resolveActionBranchId(businessId: string, branchId?: string): Promise<string> {
+    if (branchId) {
+      const own = await this.prisma.branch.findFirst({ where: { id: branchId, businessId }, select: { id: true } });
+      if (own) return own.id;
+    }
+    const first = await this.prisma.branch.findFirst({ where: { businessId }, select: { id: true } });
+    if (!first) throw new Error('No hay sucursales configuradas en el negocio.');
+    return first.id;
+  }
+
   async confirmAction(userId: string, businessId: string, branchId: string, action: AgentAction, msgId?: string): Promise<{ success: boolean; message: string }> {
     const res = await this.executeConfirmAction(userId, businessId, branchId, action, msgId);
     if (res.success && businessId) {
@@ -742,65 +815,69 @@ export class AiAgentService {
           }
           return { success: true, message: `✅ Proveedor "${name}" creado exitosamente.` };
         }
-        case 'edit_product': {
-          const { productId, name, description, categoryId, supplierId, isWeighable, image, imageSearchQuery, price, cost, stock, minStock, barcode } = action.data;
-          
-          let imageUrlToUse = image;
+        case 'create_product': {
+          const {
+            name,
+            description,
+            categoryId,
+            supplierId,
+            isWeighable,
+            image,
+            imageSearchQuery,
+            price,
+            cost,
+            stock,
+            minStock,
+            barcode,
+            sku,
+            variantName,
+          } = action.data;
 
-          if (imageSearchQuery) {
-            try {
-              this.logger.log(`Performing web image search for: ${imageSearchQuery}`);
-              const mainUrl = `https://duckduckgo.com/?q=${encodeURIComponent(imageSearchQuery)}`;
-              const mainRes = await fetch(mainUrl, {
-                headers: {
-                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                }
-              });
-              const mainHtml = await mainRes.text();
-              let vqd: string | null = null;
-              const vqdMatch = mainHtml.match(/vqd=([a-zA-Z0-9-]+)/) || mainHtml.match(/'vqd':\s*'([^']+)'/) || mainHtml.match(/"vqd":\s*"([^"]+)"/);
-              if (vqdMatch) {
-                vqd = vqdMatch[1];
-              }
+          const cleanName = String(name || '').trim();
+          if (!cleanName) throw new Error('Falta el nombre del producto.');
+          const targetBranch = await this.resolveActionBranchId(businessId, branchId);
+          const searchedImg = imageSearchQuery ? await this.searchAndUploadImage(imageSearchQuery, userId) : undefined;
+          const imageUrl = searchedImg || image || undefined;
 
-              if (!vqd) {
-                const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(imageSearchQuery)}`;
-                const htmlRes = await fetch(searchUrl, {
-                  headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                  }
-                });
-                const responseHtml = await htmlRes.text();
-                const vqdFormMatch = responseHtml.match(/name="vqd" value="([^"]+)"/);
-                if (vqdFormMatch) {
-                  vqd = vqdFormMatch[1];
-                }
-              }
+          const created = await this.productsService.create(
+            {
+              businessId,
+              branchId: targetBranch,
+              name: cleanName,
+              description: description || undefined,
+              categoryId: categoryId || null,
+              supplierId: supplierId || null,
+              isWeighable: !!isWeighable,
+              image: imageUrl,
+              variants: [
+                {
+                  name: variantName || 'Default',
+                  sku: sku || `SKU-${Date.now()}`,
+                  barcode: barcode || null,
+                  price: Number(price) || 0,
+                  cost: cost !== undefined && cost !== '' && cost !== null ? Number(cost) : null,
+                  stock: Number(stock) || 0,
+                  minStock: minStock !== undefined ? Number(minStock) : 5,
+                  branchId: targetBranch,
+                },
+              ],
+            },
+            userId,
+          );
 
-              if (vqd) {
-                const searchImagesUrl = `https://duckduckgo.com/i.js?l=wt-wt&o=json&q=${encodeURIComponent(imageSearchQuery)}&vqd=${vqd}&f=,,,`;
-                const imagesRes = await fetch(searchImagesUrl, {
-                  headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                    'Referer': 'https://duckduckgo.com/',
-                  }
-                });
-
-                if (imagesRes.ok) {
-                  const searchData = await imagesRes.json();
-                  const firstResult = searchData.results?.[0];
-                  if (firstResult && firstResult.image) {
-                    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-                    const email = user?.email || 'ai-agent@syncropos.com';
-                    const uploadedUrl = await this.uploadsService.uploadFromUrl(firstResult.image, email);
-                    imageUrlToUse = uploadedUrl;
-                  }
-                }
-              }
-            } catch (err: any) {
-              this.logger.error(`Error during automated image search/upload: ${err.message}`);
-            }
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
           }
+
+          return { success: true, message: `✅ Producto "${created.name}" creado correctamente.` };
+        }
+        case 'edit_product': {
+          const { productId, variantId, name, description, categoryId, supplierId, isWeighable, image, imageSearchQuery, price, cost, stock, minStock, barcode } = action.data;
+          const existingProd = await this.prisma.product.findFirst({ where: { id: productId, businessId }, select: { id: true } });
+          if (!existingProd) throw new Error('Producto no encontrado en este negocio.');
+
+          const searchedImg = imageSearchQuery ? await this.searchAndUploadImage(imageSearchQuery, userId) : undefined;
+          const imageUrlToUse = searchedImg || image;
 
           const updateData: any = {};
           if (name !== undefined) updateData.name = name;
@@ -815,12 +892,11 @@ export class AiAgentService {
             data: updateData,
           });
 
-          // Update variant details
-          const firstVariant = await this.prisma.productVariant.findFirst({
-            where: { productId },
-          });
+          const targetVariant = variantId
+            ? await this.prisma.productVariant.findFirst({ where: { id: variantId, productId } })
+            : await this.prisma.productVariant.findFirst({ where: { productId } });
 
-          if (firstVariant) {
+          if (targetVariant) {
             const variantUpdateData: any = {};
             if (price !== undefined) variantUpdateData.price = Number(price);
             if (cost !== undefined) variantUpdateData.cost = cost === '' ? null : Number(cost);
@@ -829,19 +905,20 @@ export class AiAgentService {
             if (barcode !== undefined) variantUpdateData.barcode = barcode === '' ? null : barcode;
 
             await this.prisma.productVariant.update({
-              where: { id: firstVariant.id },
+              where: { id: targetVariant.id },
               data: variantUpdateData,
             });
 
-            // Update branch stock inventory
             if (branchId && stock !== undefined) {
               await this.prisma.inventory.upsert({
-                where: { variantId_branchId: { variantId: firstVariant.id, branchId } },
+                where: { variantId_branchId: { variantId: targetVariant.id, branchId } },
                 update: { quantity: Number(stock) },
-                create: { variantId: firstVariant.id, branchId, quantity: Number(stock) },
+                create: { variantId: targetVariant.id, branchId, quantity: Number(stock) },
               });
             }
           }
+
+          await this.productsService.invalidateProductsCache(businessId, productId);
 
           if (msgId) {
             await this.prisma.aiChatMessage.update({
@@ -851,6 +928,188 @@ export class AiAgentService {
           }
 
           return { success: true, message: `✅ Producto editado exitosamente.` };
+        }
+        case 'delete_product': {
+          const { productId, productName } = action.data;
+          const existing = await this.prisma.product.findFirst({
+            where: { id: productId, businessId },
+            select: { id: true, name: true },
+          });
+          if (!existing) throw new Error('Producto no encontrado en este negocio.');
+
+          await this.prisma.product.delete({ where: { id: existing.id } });
+          await this.productsService.invalidateProductsCache(businessId, existing.id);
+
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+
+          return { success: true, message: `✅ Producto "${productName || existing.name}" eliminado.` };
+        }
+        case 'create_sale': {
+          const { items, paymentMethod, currency, clientId, discountAmt, paidAmount, reference } = action.data;
+          if (!Array.isArray(items) || !items.length) throw new Error('La venta debe incluir al menos un producto.');
+
+          const targetBranch = await this.resolveActionBranchId(businessId, branchId);
+          const settings = await this.prisma.setting.findFirst({ where: { businessId } });
+          const taxRate = settings?.taxRate ?? 16;
+          const igtfRate = settings?.igtfRate ?? 3;
+
+          const methodStr = String(paymentMethod || 'CASH').toUpperCase();
+          const validMethods = Object.values(PaymentMethod) as string[];
+          const method = (validMethods.includes(methodStr) ? methodStr : 'CASH') as PaymentMethod;
+          const payCurrency = currency ? String(currency).toUpperCase() : 'USD';
+
+          let subtotal = 0;
+          const normalizedItems: { variantId: string; quantity: number }[] = [];
+          for (const it of items) {
+            const qty = Number(it.quantity) || 1;
+            const variant = await this.prisma.productVariant.findFirst({
+              where: { id: it.variantId, product: { businessId } },
+              select: { id: true, price: true },
+            });
+            if (!variant) throw new Error('Uno de los productos seleccionados no existe.');
+            subtotal += variant.price * qty;
+            normalizedItems.push({ variantId: variant.id, quantity: qty });
+          }
+
+          const discount = Math.max(0, Number(discountAmt) || 0);
+          const netSubtotal = Math.max(0, subtotal - discount);
+          const taxAmount = netSubtotal * (taxRate / 100);
+          const baseTotal = netSubtotal + taxAmount;
+          const isForeignCash = method === PaymentMethod.CASH && ['USD', 'EUR', 'COP'].includes(payCurrency);
+          const igtfAmount = isForeignCash ? Math.round(baseTotal * (igtfRate / 100) * 100) / 100 : 0;
+          const total = Math.round((baseTotal + igtfAmount) * 100) / 100;
+
+          const payUsd = paidAmount && Number(paidAmount) > total ? Number(paidAmount) : total;
+
+          const sale = await this.salesService.create(
+            {
+              branchId: targetBranch,
+              clientId: clientId || null,
+              discountAmt: discount,
+              items: normalizedItems,
+              payments: [
+                {
+                  method,
+                  amount: payUsd,
+                  currency: payCurrency,
+                  reference: reference || undefined,
+                },
+              ],
+            },
+            userId,
+          );
+
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+
+          return {
+            success: true,
+            message: `✅ Venta #${sale.id.slice(-4).toUpperCase()} procesada por $${Number(sale.total || total).toFixed(2)}.`,
+          };
+        }
+        case 'create_client': {
+          const { name, documentId, phone, email, address } = action.data;
+          const cleanName = String(name || '').trim();
+          if (!cleanName) throw new Error('Falta el nombre del cliente.');
+
+          const created = await this.prisma.client.create({
+            data: {
+              businessId,
+              name: cleanName,
+              documentId: documentId ? String(documentId).trim() : null,
+              phone: phone ? String(phone).trim() : null,
+              email: email ? String(email).trim() : null,
+              address: address ? String(address).trim() : null,
+            },
+          });
+
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+
+          return { success: true, message: `✅ Cliente "${created.name}" registrado.` };
+        }
+        case 'edit_client': {
+          const { clientId, name, documentId, phone, email, address } = action.data;
+          const existing = await this.prisma.client.findFirst({ where: { id: clientId, businessId } });
+          if (!existing) throw new Error('Cliente no encontrado.');
+
+          const updateData: any = {};
+          if (name !== undefined) updateData.name = String(name).trim();
+          if (documentId !== undefined) updateData.documentId = documentId ? String(documentId).trim() : null;
+          if (phone !== undefined) updateData.phone = phone ? String(phone).trim() : null;
+          if (email !== undefined) updateData.email = email ? String(email).trim() : null;
+          if (address !== undefined) updateData.address = address ? String(address).trim() : null;
+
+          const updated = await this.prisma.client.update({ where: { id: existing.id }, data: updateData });
+
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+
+          return { success: true, message: `✅ Cliente "${updated.name}" actualizado.` };
+        }
+        case 'register_client_payment': {
+          const { clientId, amount, notes } = action.data;
+          const payAmt = Math.round((Number(amount) || 0) * 100) / 100;
+          if (payAmt <= 0) throw new Error('El monto del abono debe ser mayor a cero.');
+
+          const client = await this.prisma.client.findFirst({ where: { id: clientId, businessId } });
+          if (!client) throw new Error('Cliente no encontrado.');
+
+          const targetBranch = await this.resolveActionBranchId(businessId, branchId);
+          const applied = Math.min(payAmt, Math.max(0, client.currentDebt || 0)) || payAmt;
+
+          await this.prisma.$transaction(async (tx) => {
+            await tx.client.update({
+              where: { id: client.id },
+              data: {
+                currentDebt: { decrement: Math.min(payAmt, Math.max(0, client.currentDebt || 0)) },
+                lastPaymentDate: new Date(),
+                totalPaymentsCount: { increment: 1 },
+              },
+            });
+            await tx.creditTransaction.create({
+              data: {
+                clientId: client.id,
+                amount: payAmt,
+                type: 'PAYMENT',
+                notes: notes || `Abono registrado por Nubi ARM`,
+              },
+            });
+            await tx.accountingEntry.create({
+              data: {
+                description: `Abono de ${client.name}${notes ? ` (${notes})` : ''}`,
+                amount: payAmt,
+                type: 'INCOME',
+                category: 'ABONO_CLIENTE',
+                branchId: targetBranch,
+                userId,
+              },
+            });
+          });
+
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+
+          return { success: true, message: `✅ Abono de $${applied.toFixed(2)} registrado para ${client.name}.` };
+        }
+        case 'sync_bcv_rate': {
+          const updated = await this.bcvService.syncRate(businessId, 'pos');
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+          return {
+            success: true,
+            message: `✅ Tasa BCV actualizada: USD ${Number(updated?.exchangeRate || 0).toFixed(2)} Bs (${updated?.bcvUpdateDate || 'hoy'}).`,
+          };
+        }
+        case 'navigate': {
+          return { success: true, message: `Abriendo ${action.data?.path || 'pantalla'}.` };
         }
         default:
           return { success: false, message: 'Acción no reconocida' };
@@ -1085,6 +1344,10 @@ export class AiAgentService {
       settings: settings ? {
         currency: settings.currency,
         exchangeRate: settings.exchangeRate,
+        exchangeRateEur: settings.exchangeRateEur,
+        bcvUpdateDate: settings.bcvUpdateDate,
+        taxRate: settings.taxRate,
+        igtfRate: settings.igtfRate,
         businessName: settings.businessName,
       } : null,
       products: products.map(p => ({
@@ -1113,9 +1376,18 @@ export class AiAgentService {
         })
       })),
       categories: categories.map(c => ({ id: c.id, name: c.name })),
-      clients: clients.map(c => ({ name: c.name, documentId: c.documentId, phone: c.phone, currentDebt: c.currentDebt, walletBalance: c.walletBalance })),
+      clients: clients.map(c => ({
+        id: c.id,
+        name: c.name,
+        documentId: c.documentId,
+        phone: c.phone,
+        email: c.email,
+        address: c.address,
+        currentDebt: c.currentDebt,
+        walletBalance: c.walletBalance,
+      })),
       suppliers: suppliers.map(s => ({ id: s.id, name: s.name, contact: s.contactName, status: s.status })),
-      branches: branches.map(b => ({ name: b.name, location: b.location })),
+      branches: branches.map(b => ({ id: b.id, name: b.name, location: b.location })),
       lowStockStats: {
         totalLowStock: lowStockAlerts.length,
         criticalItems
@@ -1141,9 +1413,9 @@ export class AiAgentService {
       ),
     );
 
-    const wantsInventory = /(producto|precio|costo|stock|invent|orden|compra|reponer|agot|cambi|edit|sube|baja|auditor|cont|categ|barras)/.test(q);
+    const wantsInventory = /(producto|precio|costo|stock|invent|orden|compra|reponer|agot|cambi|edit|sube|baja|auditor|cont|categ|barras|crea.*prod|nuevo.*prod|agrega.*prod|elimin|borr|vend|fia|cobr|factur)/.test(q);
     const wantsSales = /(venta|vend|factur|pago|efectivo|punto|pago movil|zelle|historial|cajero|cuanto.*hoy|ingreso)/.test(q);
-    const wantsClients = /(cliente|deud|fiado|credit|crédit|cobr|monedero|moros)/.test(q);
+    const wantsClients = /(cliente|deud|fiado|credit|crédit|cobr|abono|pag.*cliente|monedero|moros|registra.*cliente|crea.*cliente|edita.*cliente|vend)/.test(q);
     const wantsShifts = /(turno|cierre|cerrar|cuadr|caja|gaveta|fondo)/.test(q);
 
     const knowledgeContext = chunks.length > 0
@@ -1225,10 +1497,15 @@ ${context.categories.slice(0, 30).map(c => `- ID: ${c.id} | ${c.name}`).join('\n
 
     const clientsInfo = matchedClients.length > 0
       ? `\n## Clientes relevantes:
-${matchedClients.map(c => `- ${c.name} | Tel: ${c.phone || 'N/A'} | Deuda: $${c.currentDebt?.toFixed(2) ?? '0.00'} | Monedero: $${c.walletBalance?.toFixed(2) ?? '0.00'}`).join('\n')}`
+${matchedClients.map(c => `- ID: ${c.id} | ${c.name} | Doc: ${c.documentId || 'N/A'} | Tel: ${c.phone || 'N/A'} | Deuda: $${c.currentDebt?.toFixed(2) ?? '0.00'} | Monedero: $${c.walletBalance?.toFixed(2) ?? '0.00'}`).join('\n')}`
       : '';
 
-    const otherInfo = `\n## Sucursales: ${context.branches.map(b => b.name).join(', ') || 'Principal'}
+    const rateInfo = context.settings
+      ? `\n## Configuración y Tasa BCV:
+- Negocio: ${context.settings.businessName || 'Syncro POS'} | BCV USD: ${Number(context.settings.exchangeRate || 0).toFixed(2)} Bs (${context.settings.bcvUpdateDate || 'N/A'}) | EUR: ${Number(context.settings.exchangeRateEur || 0).toFixed(2)} Bs | IVA: ${context.settings.taxRate ?? 16}% | IGTF: ${context.settings.igtfRate ?? 3}%`
+      : '';
+
+    const otherInfo = `\n## Sucursales: ${context.branches.map(b => `${b.name} (ID: ${b.id})`).join(', ') || 'Principal'}${rateInfo}
 ${wantsInventory && context.suppliers?.length ? `## Proveedores:\n${context.suppliers.slice(0, 15).map(s => `- ID: ${s.id} | ${s.name}`).join('\n')}` : ''}
 ${clientsInfo}
 ${categoriesInfo}`;
@@ -1236,22 +1513,18 @@ ${categoriesInfo}`;
     return `Eres "Nubi", el empleado operativo ARM (Agentic Relationship Management) de Syncro POS para negocios venezolanos.${routeHint}${voiceHint}
 
 Tu misión es:
-1. Ayudar al usuario a entender y ejecutar el cuadre y cierre de caja paso a paso
-2. Explicar cómo registrar ingresos y egresos en el módulo de Contabilidad
-3. Responder preguntas sobre el estado financiero del negocio con datos reales
-4. Permitir la creación de categorías, proveedores y edición de productos (precios, costos, proveedores, etc.) mediante acciones sugeridas
-5. Enseñar conceptos de administración de caja de forma simple y clara
+1. Ayudar al usuario a consultar y operar todo Syncro POS: ventas, fiados, clientes, inventario, productos, imágenes, caja, contabilidad, tasa BCV y navegación por pantallas
+2. Responder preguntas sobre el estado financiero del negocio con datos reales
+3. Preparar acciones reales (ventas, abonos, crear/editar/eliminar productos, clientes, categorías, proveedores, órdenes de compra, cierres, tasa BCV o abrir pantallas) mediante bloques \`\`\`action\`\`\`
 
 ## Reglas de comportamiento:
 - Responde SIEMPRE en español venezolano, amigable y profesional
-- Usa números concretos de los datos reales del negocio (turno, ventas, balance)
-- Si el usuario quiere registrar, crear o modificar algo, genera una acción JSON estructurada para confirmación
+- Usa números concretos de los datos reales del negocio (turno, ventas, tasa BCV, balance)
+- Si el usuario quiere ejecutar un cambio en base de datos, genera la acción JSON y dile brevemente que confirme (salvo "navigate", que abre la pantalla directo sin confirmar)
 - NUNCA uses emojis ni caracteres especiales (sin ✅ ❌ 💰 📊 ni similares) — tus respuestas deben ser texto limpio legible en voz alta
 - No uses asteriscos ni markdown de formato; escribe en texto plano con puntos o guiones para listas
-- Sé conciso pero completo
-- Si el usuario te pide hacer algo (ej: "crea una categoría", "edita este producto", "busca una imagen para este producto"), genera la acción JSON pero NUNCA le digas "he registrado" o "he modificado". Dile siempre algo como: "Claro, preparé la acción. Por favor haz clic en Confirmar en la tarjeta para proceder."
-- Nunca ejecutes acciones sin confirmación explícita del usuario.
-- IMPORTANTE PARA CIERRE DE CAJA: Si el usuario te pide cerrar la caja o cuadrar turno, primero verifica si ya te proporcionó el monto de efectivo que contó físicamente en su gaveta. Si no lo ha hecho, pregúntale: ¿Cuánto dinero en efectivo contaste físicamente en la gaveta?
+- Nunca digas "he registrado" o "ya vendí" antes de confirmar la acción (para "navigate" sí puedes decir "Abriendo...")
+- IMPORTANTE PARA CIERRE DE CAJA: Si pide cerrar caja sin indicar el efectivo contado físicamente, pregúntale primero cuánto contó en gaveta.
 
 ## Formato de acciones (cuando el usuario quiere ejecutar algo):
 Si detectas que el usuario te está pidiendo registrar un egreso o gasto:
@@ -1374,7 +1647,101 @@ Busca los UUIDs (ID) exactos de las variantes del Inventario correspondientes. I
 }
 \`\`\`
 
-Tipos de acción disponibles: "register_expense", "register_income", "create_purchase_order", "close_shift", "create_category", "create_supplier", "edit_product", "reconcile_inventory"
+Tipos de acción disponibles: "register_expense", "register_income", "create_purchase_order", "close_shift", "create_category", "create_supplier", "create_product", "edit_product", "delete_product", "reconcile_inventory", "create_sale", "create_client", "edit_client", "register_client_payment", "sync_bcv_rate", "navigate"
+
+Si el usuario quiere CREAR UN PRODUCTO NUEVO desde cero (ej: "crea el producto Agua Mineral 500ml a 1 dólar, stock 24, búscale imagen"):
+\`\`\`action
+{
+  "type": "create_product",
+  "label": "Crear producto: Agua Mineral 500ml ($1.00)",
+  "data": {
+    "name": "Agua Mineral 500ml",
+    "price": 1.00,
+    "cost": 0.45,
+    "stock": 24,
+    "minStock": 6,
+    "categoryId": "uuid-opcional-o-null",
+    "supplierId": "uuid-opcional-o-null",
+    "barcode": "opcional-o-null",
+    "imageSearchQuery": "Agua Mineral 500ml"
+  }
+}
+\`\`\`
+
+Si el usuario quiere ELIMINAR UN PRODUCTO (usa productId real del inventario):
+\`\`\`action
+{
+  "type": "delete_product",
+  "label": "Eliminar producto: Agua Mineral",
+  "data": {
+    "productId": "uuid-del-producto",
+    "productName": "Agua Mineral"
+  }
+}
+\`\`\`
+
+Si el usuario quiere PROCESAR UNA VENTA O FIAR A UN CLIENTE (ej: "vende 2 Coca Cola por pago móvil" o "fíale 1 harina a María"):
+Usa los variantId reales de Inventario y clientId real si menciona cliente (obligatorio para CREDIT o WALLET).
+Métodos válidos: CASH, CARD, TRANSFER, PAGO_MOVIL, BINANCE, ZINLI, PAYPAL, CREDIT, WALLET. Monedas: USD, VES, EUR, COP.
+\`\`\`action
+{
+  "type": "create_sale",
+  "label": "Procesar venta: 2x Coca Cola (PAGO_MOVIL)",
+  "data": {
+    "items": [{ "variantId": "uuid-de-la-variante", "quantity": 2 }],
+    "paymentMethod": "PAGO_MOVIL",
+    "currency": "VES",
+    "clientId": "uuid-cliente-opcional-o-null"
+  }
+}
+\`\`\`
+
+Si el usuario quiere CREAR UN CLIENTE (ej: "registra al cliente Juan Pérez, teléfono 0412..."):
+\`\`\`action
+{
+  "type": "create_client",
+  "label": "Crear cliente: Juan Pérez",
+  "data": { "name": "Juan Pérez", "documentId": "V-12345678", "phone": "04121234567", "email": null, "address": null }
+}
+\`\`\`
+
+Si el usuario quiere EDITAR UN CLIENTE existente (usa clientId real):
+\`\`\`action
+{
+  "type": "edit_client",
+  "label": "Editar cliente: Juan Pérez",
+  "data": { "clientId": "uuid-del-cliente", "phone": "04141112233" }
+}
+\`\`\`
+
+Si el usuario quiere REGISTRAR UN ABONO / PAGO DE DEUDA de un cliente (usa clientId real):
+\`\`\`action
+{
+  "type": "register_client_payment",
+  "label": "Abono de Juan Pérez: $20.00",
+  "data": { "clientId": "uuid-del-cliente", "amount": 20, "notes": "Abono en caja" }
+}
+\`\`\`
+
+Si el usuario pide ACTUALIZAR LA TASA BCV:
+\`\`\`action
+{
+  "type": "sync_bcv_rate",
+  "label": "Actualizar tasa BCV",
+  "data": {}
+}
+\`\`\`
+
+Si el usuario pide IR O ABRIR UNA PANTALLA del sistema (ej: "abre el punto de venta", "llévame a inventario", "ve a gastos", "abre configuración de mascota"):
+Usa únicamente una de estas rutas reales: "/dashboard", "/pos", "/dashboard/facturacion", "/dashboard/historial", "/dashboard/clientes", "/dashboard/clientes/creditos", "/dashboard/productos", "/dashboard/productos/nuevo", "/dashboard/productos/categorias", "/dashboard/inventario", "/dashboard/inventario/alertas", "/dashboard/inventario/compras", "/dashboard/inventario/conteo", "/dashboard/proveedores", "/dashboard/contabilidad", "/dashboard/contabilidad/gastos", "/dashboard/contabilidad/tasas", "/dashboard/contabilidad/turnos", "/dashboard/reportes", "/dashboard/deliveries", "/dashboard/configuracion", "/dashboard/configuracion?section=mascota", "/dashboard/tienda".
+\`\`\`action
+{
+  "type": "navigate",
+  "label": "Abrir Inventario",
+  "data": { "path": "/dashboard/inventario" }
+}
+\`\`\`
+
 Categorías de egreso: GASTO_OPERATIVO, COMPRA_INVENTARIO, PAGO_NOMINA, OTRO_EGRESO
 Categorías de ingreso: INGRESO_OPERATIVO, OTRO_INGRESO
 ${knowledgeContext}
