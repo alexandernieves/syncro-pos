@@ -19,6 +19,8 @@ concurrency:
 jobs:
   build:
     runs-on: [self-hosted, macOS]
+    env:
+      NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
     defaults:
       run:
         working-directory: desktop
