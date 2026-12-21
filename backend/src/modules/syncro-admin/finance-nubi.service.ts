@@ -15,6 +15,7 @@ import { caracasIsoFromParts, describeOpsAction, FinanceNubiOpsService, shiftRem
 import { getCachedRuntimeAiKey, getRuntimeAiKeysStatus, resolveRuntimeAiKey, saveSystemAiKeys } from './ai-runtime-keys';
 import { PushService } from '../chat/push.service';
 
+const TELEGRAM_STATE_SCOPE = 'system:nubi-telegram-state';
 const minutes = (value: number) => new Date(Date.now() + value * 60_000);
 const noDraft = { pending: Prisma.DbNull, fiscalDocument: null };
 const cleared = { ...noDraft, awaiting: false, activeUntil: null, history: Prisma.DbNull };
@@ -80,6 +81,7 @@ function buildConnections(input: {
   geminiStatus: { configured: boolean; valid: boolean; activeModel: string | null; error: string | null };
   activeModel: string;
   telegram: { configured: boolean; connected: boolean; botUsername: string | null };
+  telegramPaused: boolean;
   telegramChatsCount: number;
   whatsappConnected: boolean;
   whatsappState: string;
@@ -92,7 +94,7 @@ function buildConnections(input: {
   webPushDevicesCount?: number;
 }): NubiConnection[] {
   const hasProactiveChannel =
-    (input.telegram.connected && input.telegramChatsCount > 0) ||
+    (input.telegram.connected && !input.telegramPaused && input.telegramChatsCount > 0) ||
     (input.whatsappConnected && input.whatsappPhonesCount > 0);
 
   return [
@@ -134,20 +136,26 @@ function buildConnections(input: {
       id: 'telegram',
       name: 'Telegram Bot',
       category: 'Canales',
-      status: input.telegram.connected && input.telegramChatsCount > 0
-        ? 'connected'
-        : input.telegram.connected
-          ? 'partial'
-          : 'disconnected',
-      statusLabel: input.telegram.connected && input.telegramChatsCount > 0
-        ? 'Conectado'
-        : input.telegram.connected
-          ? 'Falta autorizar Chat ID'
-          : 'Sin conectar',
+      status: input.telegramPaused
+        ? 'disconnected'
+        : input.telegram.connected && input.telegramChatsCount > 0
+          ? 'connected'
+          : input.telegram.connected
+            ? 'partial'
+            : 'disconnected',
+      statusLabel: input.telegramPaused
+        ? 'Pausado (0 consumo IA)'
+        : input.telegram.connected && input.telegramChatsCount > 0
+          ? 'Conectado'
+          : input.telegram.connected
+            ? 'Falta autorizar Chat ID'
+            : 'Sin conectar',
       account: input.telegram.botUsername ? `@${input.telegram.botUsername}` : null,
-      detail: input.telegram.connected
-        ? `${input.telegramChatsCount} ${input.telegramChatsCount === 1 ? 'chat autorizado' : 'chats autorizados'} con botones interactivos.`
-        : 'Activa el webhook y autoriza tu Chat ID de Telegram.',
+      detail: input.telegramPaused
+        ? 'Bot de Telegram pausado manualmente para ahorrar cuota de Gemini.'
+        : input.telegram.connected
+          ? `${input.telegramChatsCount} ${input.telegramChatsCount === 1 ? 'chat autorizado' : 'chats autorizados'} con botones interactivos.`
+          : 'Activa el webhook y autoriza tu Chat ID de Telegram.',
       permissions: ['Chat sin bloqueos', 'Botones rápidos ✅ Guardar / ❌ Cancelar', 'Notas de voz y documentos'],
     },
     {
@@ -281,6 +289,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(FinanceNubiService.name);
   private cleanupTimer?: ReturnType<typeof setInterval>;
   private realtimeBusy = false;
+  private telegramPausedCache: { at: number; paused: boolean } | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -301,8 +310,38 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       this.cleanup();
     }
     if (this.telegram.isConfigured()) {
-      void this.telegram.syncCommands().catch(() => {});
+      void this.isTelegramPaused()
+        .then(async (paused) => {
+          if (paused) await this.telegram.disconnect();
+          else await this.telegram.syncCommands();
+        })
+        .catch(() => {});
     }
+  }
+
+  private async isTelegramPaused(): Promise<boolean> {
+    if (this.telegramPausedCache && Date.now() - this.telegramPausedCache.at < 15_000) {
+      return this.telegramPausedCache.paused;
+    }
+    try {
+      const row = await this.prisma.centralFinancePlan.findUnique({ where: { scope: TELEGRAM_STATE_SCOPE } });
+      const data = (row?.data ?? {}) as Record<string, any>;
+      // Default to paused unless explicitly enabled (paused === false)
+      const paused = data.paused !== false;
+      this.telegramPausedCache = { at: Date.now(), paused };
+      return paused;
+    } catch {
+      return true;
+    }
+  }
+
+  private async persistTelegramPaused(paused: boolean) {
+    this.telegramPausedCache = { at: Date.now(), paused };
+    await this.prisma.centralFinancePlan.upsert({
+      where: { scope: TELEGRAM_STATE_SCOPE },
+      update: { data: { paused, updatedAt: new Date().toISOString() } },
+      create: { scope: TELEGRAM_STATE_SCOPE, data: { paused, updatedAt: new Date().toISOString() } },
+    });
   }
 
   onModuleDestroy() {
@@ -312,7 +351,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   async settings(user: any) {
     await requireFinanceScope(this.prisma, user, 'company');
     const personalScope = `personal:${user.id}`;
-    const [status, allPhones, googleCalendar, personalPlan, telegram, aiKeysStatus] = await Promise.all([
+    const [status, allPhones, googleCalendar, personalPlan, telegram, telegramPaused, aiKeysStatus] = await Promise.all([
       this.transport.status().catch(() => ({ connected: false, state: 'UNAVAILABLE' })),
       this.prisma.centralFinanceBotPhone.findMany({
         where: { userId: user.id },
@@ -322,6 +361,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       this.gcal.getStatus(user.id).catch(() => ({ configured: false, connected: false, gmailConnected: false, sheetsConnected: false, email: null })),
       this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope }, select: { data: true } }),
       this.telegram.status().catch(() => ({ configured: false, connected: false, botUsername: null, webhookUrl: null })),
+      this.isTelegramPaused(),
       getRuntimeAiKeysStatus(this.prisma),
     ]);
     const phones = allPhones
@@ -367,6 +407,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       geminiStatus,
       activeModel,
       telegram,
+      telegramPaused,
       telegramChatsCount: telegramChats.length,
       whatsappConnected: Boolean(status.connected),
       whatsappState: String(status.state ?? ''),
@@ -382,6 +423,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       ...status,
       phones,
       telegram,
+      telegramPaused,
       telegramChats,
       googleCalendar,
       openRouterKey,
@@ -814,12 +856,27 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
   async connectTelegram(user: any, publicOrigin?: string) {
     await requireFinanceScope(this.prisma, user, 'company');
+    await this.persistTelegramPaused(false);
     return this.telegram.connect(publicOrigin);
   }
 
   async disconnectTelegram(user: any) {
     await requireFinanceScope(this.prisma, user, 'company');
+    await this.persistTelegramPaused(true);
     return this.telegram.disconnect();
+  }
+
+  async setTelegramPaused(user: any, paused: boolean, publicOrigin?: string) {
+    await requireFinanceScope(this.prisma, user, 'company');
+    await this.persistTelegramPaused(paused);
+    if (this.telegram.isConfigured()) {
+      if (paused) {
+        await this.telegram.disconnect().catch(() => {});
+      } else {
+        await this.telegram.connect(publicOrigin).catch(() => {});
+      }
+    }
+    return { paused, telegram: await this.telegram.status().catch(() => null) };
   }
 
   async authorizeTelegram(user: any, input: any) {
@@ -853,6 +910,9 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     if (!this.telegram.isConfigured()) return { ok: true };
     if (typeof secretHeader !== 'string' || !equal(secretHeader, this.telegram.webhookSecret())) {
       throw new ForbiddenException();
+    }
+    if (await this.isTelegramPaused()) {
+      return { ok: true, paused: true };
     }
     const cb = update?.callback_query;
     const msg = cb?.message ?? update?.message;
@@ -1825,7 +1885,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
   @Cron('* * * * *', { timeZone: 'America/Caracas' })
   async checkRemindersAndEscalate() {
-    const hasTelegram = this.telegram.isConfigured();
+    const hasTelegram = this.telegram.isConfigured() && !(await this.isTelegramPaused());
     const hasWhatsApp = Boolean(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY);
     const hasPush = this.push.configured;
     if (!hasTelegram && !hasWhatsApp && !hasPush) return;
@@ -1957,7 +2017,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
   @Cron('*/30 * * * * *', { timeZone: 'America/Caracas' })
   async checkRealtimeSyncroAlerts() {
-    const hasTelegram = this.telegram.isConfigured();
+    const hasTelegram = this.telegram.isConfigured() && !(await this.isTelegramPaused());
     const hasPush = this.push.configured;
     if (this.realtimeBusy || (!hasTelegram && !hasPush)) return;
     this.realtimeBusy = true;
@@ -2109,7 +2169,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
 
   @Cron('0 13,18 * * *', { timeZone: 'America/Caracas' })
   async checkBusinessAnomalies() {
-    const hasTelegram = this.telegram.isConfigured();
+    const hasTelegram = this.telegram.isConfigured() && !(await this.isTelegramPaused());
     const hasPush = this.push.configured;
     if (!hasTelegram && !hasPush) return;
     const anomalies = await this.ops.getAnomaliesReport().catch(() => []);
@@ -2152,7 +2212,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   @Cron('0 8 * * *', { timeZone: 'America/Caracas' })
   async sendDailyProactiveAlerts() {
     const hasWhatsApp = Boolean(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY);
-    const hasTelegram = this.telegram.isConfigured();
+    const hasTelegram = this.telegram.isConfigured() && !(await this.isTelegramPaused());
     if (!hasWhatsApp && !hasTelegram) return;
     const today = todayKey();
     const tomorrow = new Date(Date.parse(`${today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -2233,7 +2293,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   @Cron('0 19 * * 0', { timeZone: 'America/Caracas' })
   async sendWeeklySummary() {
     const hasWhatsApp = Boolean(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY);
-    const hasTelegram = this.telegram.isConfigured();
+    const hasTelegram = this.telegram.isConfigured() && !(await this.isTelegramPaused());
     if (!hasWhatsApp && !hasTelegram) return;
     const today = todayKey();
     const weekAgo = new Date(Date.parse(`${today}T12:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);

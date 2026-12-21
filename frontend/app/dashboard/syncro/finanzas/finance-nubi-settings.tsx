@@ -110,6 +110,7 @@ type Settings = {
   state: string;
   phones: Phone[];
   telegram?: { configured: boolean; connected: boolean; botUsername: string | null; webhookUrl: string | null };
+  telegramPaused?: boolean;
   telegramChats?: TelegramChat[];
   model: string;
   availableModels?: { id: string; label: string }[];
@@ -724,11 +725,15 @@ export default function FinanceNubiSettings() {
             <Send className="size-5 text-primary" />
             <h2 className="font-semibold">Nubi en Telegram (Recomendado · Sin bloqueos)</h2>
           </div>
-          {settings.telegram?.connected && (
+          {settings.telegramPaused !== false ? (
+            <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
+              Pausado · 0 consumo IA
+            </span>
+          ) : settings.telegram?.connected ? (
             <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
               Conectado{settings.telegram.botUsername ? ` · @${settings.telegram.botUsername}` : ""}
             </span>
-          )}
+          ) : null}
         </div>
         <p className="text-sm text-muted-foreground">
           Usa la API oficial de Telegram con acceso unificado a Google Search, lectura de URLs, operaciones de Syncro Central, tus finanzas, Google Calendar, notas de voz y botones rápidos.
@@ -741,12 +746,31 @@ export default function FinanceNubiSettings() {
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              variant="outline"
+              variant={settings.telegramPaused !== false ? "default" : "outline"}
+              className={settings.telegramPaused !== false ? "" : "text-amber-700 hover:bg-amber-500/10 dark:text-amber-400"}
               disabled={busy}
-              onClick={() => void act(() => adminApi(path + "/telegram/connect", { method: "POST" }))}
+              onClick={() =>
+                void act(() =>
+                  adminApi(path + "/telegram/paused", {
+                    method: "PUT",
+                    body: JSON.stringify({ paused: settings.telegramPaused === false }),
+                  }),
+                )
+              }
             >
-              <Send className="size-4" /> {settings.telegram.connected ? "Re-vincular webhook" : "Activar bot de Telegram"}
+              <Send className="size-4" />{" "}
+              {settings.telegramPaused !== false ? "Reactivar Telegram" : "Pausar Telegram (sin consumo IA)"}
             </Button>
+            {settings.telegramPaused === false && settings.telegram.connected && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void act(() => adminApi(path + "/telegram/connect", { method: "POST" }))}
+              >
+                Re-vincular webhook
+              </Button>
+            )}
             {settings.telegram.connected && (
               <Button
                 type="button"
@@ -755,7 +779,7 @@ export default function FinanceNubiSettings() {
                 disabled={busy}
                 onClick={() => void act(() => adminApi(path + "/telegram/disconnect", { method: "POST" }))}
               >
-                <LogOut className="size-4" /> Desconectar Telegram
+                <LogOut className="size-4" /> Desconectar webhook
               </Button>
             )}
           </div>

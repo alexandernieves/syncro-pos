@@ -207,6 +207,16 @@ export class FinanceNubiController {
     return this.nubi.disconnectTelegram(req.user);
   }
 
+  @Put('telegram/paused')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard)
+  setTelegramPaused(@Req() req: any, @Body() body: { paused?: boolean }) {
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+    const origin = host ? `${proto}://${host}/api` : undefined;
+    return this.nubi.setTelegramPaused(req.user, Boolean(body?.paused), origin);
+  }
+
   @Post('telegram/chats')
   @UseGuards(JwtAuthGuard)
   authorizeTelegram(@Req() req: any, @Body() input: unknown) {
