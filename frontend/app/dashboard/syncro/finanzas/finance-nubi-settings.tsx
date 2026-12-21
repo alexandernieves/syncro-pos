@@ -116,6 +116,11 @@ type Settings = {
   aiConfigured: boolean;
   geminiConfigured?: boolean;
   openRouterConfigured?: boolean;
+  aiKeysStatus?: {
+    gemini: { configured: boolean; source: "panel" | "env" | "none" };
+    openrouter: { configured: boolean; source: "panel" | "env" | "none" };
+    fish: { configured: boolean; source: "panel" | "env" | "none" };
+  };
   googleCalendar?: { configured: boolean; connected: boolean; gmailConnected?: boolean; sheetsConnected?: boolean; email: string | null };
   aiUsage?: AiUsage | null;
   openRouterKey?: OpenRouterKeyInfo | null;
@@ -187,6 +192,11 @@ export default function FinanceNubiSettings() {
   const [confirmResetBrain, setConfirmResetBrain] = useState(false);
   const [clearRemindersOnReset, setClearRemindersOnReset] = useState(false);
   const [brainNotice, setBrainNotice] = useState("");
+  const [editingAiKeys, setEditingAiKeys] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
+  const [openrouterKeyInput, setOpenrouterKeyInput] = useState("");
+  const [fishKeyInput, setFishKeyInput] = useState("");
+  const [keysNotice, setKeysNotice] = useState("");
 
   const load = useCallback(async () => {
     const result = await adminApi<Settings>(path);
@@ -274,6 +284,27 @@ export default function FinanceNubiSettings() {
         }),
       });
       setEditingPlan(false);
+    });
+  }
+
+  function saveAiKeys(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const payload: Record<string, string> = {};
+    if (geminiKeyInput.trim()) payload.geminiApiKey = geminiKeyInput.trim();
+    if (openrouterKeyInput.trim()) payload.openrouterApiKey = openrouterKeyInput.trim();
+    if (fishKeyInput.trim()) payload.fishAudioApiKey = fishKeyInput.trim();
+    if (!Object.keys(payload).length) return;
+    setKeysNotice("");
+    void act(async () => {
+      await adminApi(path + "/ai-keys", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      setGeminiKeyInput("");
+      setOpenrouterKeyInput("");
+      setFishKeyInput("");
+      setEditingAiKeys(false);
+      setKeysNotice("Claves guardadas y cifradas en la base de datos del servidor.");
     });
   }
 
@@ -782,14 +813,68 @@ export default function FinanceNubiSettings() {
           </div>
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void act(load)}>Actualizar</Button>
         </div>
-        <div className="flex flex-wrap gap-2 text-xs">
-          <span className={`rounded-full px-2.5 py-0.5 font-medium ${settings.geminiConfigured ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
-            Google Gemini API: {settings.geminiConfigured ? "Conectado (Internet + Audio/PDF)" : "Sin GEMINI_API_KEY"}
-          </span>
-          <span className={`rounded-full px-2.5 py-0.5 font-medium ${settings.openRouterConfigured ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
-            OpenRouter: {settings.openRouterConfigured ? "Configurado" : "No configurado"}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap gap-2">
+            <span className={`rounded-full px-2.5 py-0.5 font-medium ${settings.geminiConfigured ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+              Google Gemini API: {settings.geminiConfigured ? `Conectado (${settings.aiKeysStatus?.gemini.source === "panel" ? "Panel web" : ".env"})` : "Sin GEMINI_API_KEY"}
+            </span>
+            <span className={`rounded-full px-2.5 py-0.5 font-medium ${settings.openRouterConfigured ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+              OpenRouter: {settings.openRouterConfigured ? `Configurado (${settings.aiKeysStatus?.openrouter.source === "panel" ? "Panel web" : ".env"})` : "No configurado"}
+            </span>
+            <span className={`rounded-full px-2.5 py-0.5 font-medium ${settings.aiKeysStatus?.fish.configured ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+              Fish Audio Voz: {settings.aiKeysStatus?.fish.configured ? `Activo (${settings.aiKeysStatus.fish.source === "panel" ? "Panel web" : ".env"})` : "Sin clave"}
+            </span>
+          </div>
+          <Button type="button" size="sm" variant="outline" onClick={() => setEditingAiKeys(v => !v)}>
+            {editingAiKeys ? "Cerrar claves" : "Configurar API Keys"}
+          </Button>
         </div>
+        {keysNotice && <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400" role="status">{keysNotice}</p>}
+        {editingAiKeys && (
+          <form onSubmit={saveAiKeys} className="space-y-2.5 rounded-xl border bg-muted/25 p-3 text-xs">
+            <p className="text-muted-foreground">
+              Pega solo las claves que quieras guardar o actualizar. Se cifran con AES-256 en el servidor (nunca pasan por GitHub ni quedan visibles).
+            </p>
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              <label className="space-y-1">
+                <span className="font-medium">Google Gemini API Key</span>
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  placeholder="AIza..."
+                  value={geminiKeyInput}
+                  onChange={e => setGeminiKeyInput(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">OpenRouter API Key (opcional)</span>
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  placeholder="sk-or-..."
+                  value={openrouterKeyInput}
+                  onChange={e => setOpenrouterKeyInput(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Fish Audio API Key (opcional)</span>
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  placeholder="Clave Fish Audio..."
+                  value={fishKeyInput}
+                  onChange={e => setFishKeyInput(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditingAiKeys(false)}>Cancelar</Button>
+              <Button type="submit" size="sm" disabled={busy || (!geminiKeyInput.trim() && !openrouterKeyInput.trim() && !fishKeyInput.trim())}>
+                Guardar claves cifradas
+              </Button>
+            </div>
+          </form>
+        )}
         {settings.aiConfigured && settings.availableModels && settings.availableModels.length > 0 && (
           <div className="max-w-md">
             <FinanceSelect

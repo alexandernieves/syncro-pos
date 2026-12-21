@@ -12,6 +12,7 @@ import { financeNubiSecret, FinanceNubiTransport } from './finance-nubi-transpor
 import { FinanceNubiTelegramTransport, type TelegramInlineButton } from './finance-nubi-telegram';
 import { FinanceGoogleCalendarService } from './finance-google-calendar.service';
 import { caracasIsoFromParts, describeOpsAction, FinanceNubiOpsService, shiftReminderDateTime, validateOpsActions, type NubiReminder, type PendingTelegramMedia, type SyncroOpsAction } from './finance-nubi-ops';
+import { getCachedRuntimeAiKey, getRuntimeAiKeysStatus, saveSystemAiKeys } from './ai-runtime-keys';
 import { PushService } from '../chat/push.service';
 
 const minutes = (value: number) => new Date(Date.now() + value * 60_000);
@@ -293,6 +294,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
+    void getRuntimeAiKeysStatus(this.prisma).catch(() => {});
     if (process.env.SYNCRO_FINANCE_WHATSAPP_WEBHOOK_SECRET) {
       this.cleanupTimer = setInterval(() => this.cleanup(), 5 * 60_000);
       this.cleanupTimer.unref();
@@ -310,7 +312,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
   async settings(user: any) {
     await requireFinanceScope(this.prisma, user, 'company');
     const personalScope = `personal:${user.id}`;
-    const [status, allPhones, googleCalendar, personalPlan, telegram] = await Promise.all([
+    const [status, allPhones, googleCalendar, personalPlan, telegram, aiKeysStatus] = await Promise.all([
       this.transport.status().catch(() => ({ connected: false, state: 'UNAVAILABLE' })),
       this.prisma.centralFinanceBotPhone.findMany({
         where: { userId: user.id },
@@ -320,6 +322,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       this.gcal.getStatus(user.id).catch(() => ({ configured: false, connected: false, gmailConnected: false, sheetsConnected: false, email: null })),
       this.prisma.centralFinancePlan.findUnique({ where: { scope: personalScope }, select: { data: true } }),
       this.telegram.status().catch(() => ({ configured: false, connected: false, botUsername: null, webhookUrl: null })),
+      getRuntimeAiKeysStatus(this.prisma),
     ]);
     const phones = allPhones
       .filter(p => !p.phone.startsWith('tg:'))
@@ -369,7 +372,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       whatsappState: String(status.state ?? ''),
       whatsappPhonesCount: phones.length,
       googleCalendar,
-      fishAudioConfigured: Boolean(process.env.FISH_AUDIO_API_KEY?.trim()),
+      fishAudioConfigured: Boolean(getCachedRuntimeAiKey('fish')),
       remindersCount: activeRemindersCount,
       knowledgeCount: knowledgeBase.length,
       webPushConfigured: this.push.configured,
@@ -397,6 +400,7 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       aiConfigured: this.ai.isAnyAiConfigured(),
       geminiConfigured: this.ai.isGeminiConfigured(),
       openRouterConfigured: this.ai.isOpenRouterConfigured(),
+      aiKeysStatus,
     };
   }
 
@@ -632,6 +636,30 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
       update: { data: updated as Prisma.InputJsonObject },
     });
     return { geminiPlan: updated.geminiPlan };
+  }
+
+  async setAiKeys(
+    user: any,
+    body: { geminiApiKey?: string; openrouterApiKey?: string; fishAudioApiKey?: string },
+  ) {
+    await requireFinanceScope(this.prisma, user, 'personal');
+    if (typeof body?.geminiApiKey === 'string' && body.geminiApiKey.trim()) {
+      const candidate = body.geminiApiKey.trim();
+      const check = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(candidate)}`, {
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => null);
+      if (check && !check.ok) {
+        const errBody = await check.json().catch(() => null);
+        const msg = errBody?.error?.message || `HTTP ${check.status}`;
+        throw new BadRequestException(`Google Gemini rechazó esa clave: ${msg}`);
+      }
+    }
+    const aiKeysStatus = await saveSystemAiKeys(this.prisma, {
+      geminiApiKey: body?.geminiApiKey,
+      openrouterApiKey: body?.openrouterApiKey,
+      fishAudioApiKey: body?.fishAudioApiKey,
+    });
+    return { aiKeysStatus };
   }
 
   async setModel(user: any, rawModel: unknown) {

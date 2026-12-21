@@ -77,6 +77,16 @@ export class FinanceNubiController {
     return this.nubi.setGeminiPlan(req.user, body);
   }
 
+  @Put('ai-keys')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard)
+  setAiKeys(
+    @Req() req: any,
+    @Body() body: { geminiApiKey?: string; openrouterApiKey?: string; fishAudioApiKey?: string },
+  ) {
+    return this.nubi.setAiKeys(req.user, body);
+  }
+
   @Put('persona')
   @Header('Cache-Control', 'private, no-store')
   @UseGuards(JwtAuthGuard)

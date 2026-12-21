@@ -42,6 +42,7 @@ interface AgentAction {
 
 import { NotificationsService } from '../notifications/notifications.service';
 import { PushService } from '../chat/push.service';
+import { resolveRuntimeAiKey } from '../syncro-admin/ai-runtime-keys';
 
 @Injectable()
 export class AiAgentService {
@@ -1299,8 +1300,9 @@ ${otherInfo}`;
     history: ChatMessage[],
     userMessage: string,
     onChunk: (chunk: string) => void,
-  ): Promise<string | null> {
-    if (!this.geminiApiKey) return null;
+    geminiKey: string,
+  ): Promise<{ text: string | null; error?: string }> {
+    if (!geminiKey) return { text: null };
     const contents = [
       ...history.slice(-8).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
@@ -1308,10 +1310,11 @@ ${otherInfo}`;
       })),
       { role: 'user', parts: [{ text: userMessage }] },
     ];
-    for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+    let lastError = '';
+    for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
       try {
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${this.geminiApiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(geminiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1323,7 +1326,12 @@ ${otherInfo}`;
             signal: AbortSignal.timeout(45_000),
           },
         );
-        if (!res.ok || !res.body) continue;
+        if (!res.ok || !res.body) {
+          const errText = await res.text().catch(() => '');
+          lastError = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 140)}` : ''}`;
+          this.logger.warn(`Gemini stream ${lastError}`);
+          continue;
+        }
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -1349,12 +1357,13 @@ ${otherInfo}`;
             }
           }
         }
-        if (fullText.trim()) return fullText;
+        if (fullText.trim()) return { text: fullText };
       } catch (err: any) {
-        this.logger.warn(`Gemini stream ${model} error: ${err.message}`);
+        lastError = `${model}: ${err.message}`;
+        this.logger.warn(`Gemini stream ${lastError}`);
       }
     }
-    return null;
+    return { text: null, error: lastError || undefined };
   }
 
   private async callOpenRouterStream(
@@ -1363,10 +1372,15 @@ ${otherInfo}`;
     userMessage: string,
     onChunk: (chunk: string) => void
   ): Promise<string> {
-    const geminiText = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk);
-    if (geminiText) return geminiText;
-    if (!this.openrouterApiKey) {
-      const msg = '⚠️ Configura GEMINI_API_KEY o OPENROUTER_API_KEY para activar a Nubi ARM.';
+    const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
+    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey);
+    if (geminiResult.text) return geminiResult.text;
+
+    const openrouterKey = (await resolveRuntimeAiKey(this.prisma, 'openrouter')) || this.openrouterApiKey;
+    if (!openrouterKey) {
+      const msg = geminiKey
+        ? `⚠️ Google Gemini no pudo responder (${geminiResult.error || 'error temporal'}). Verifica tu clave en Syncro Finanzas → Motor de IA.`
+        : '⚠️ Configura GEMINI_API_KEY o OPENROUTER_API_KEY en Syncro Finanzas → Motor de IA para activar a Nubi ARM.';
       onChunk(msg);
       return msg;
     }
@@ -1387,7 +1401,7 @@ ${otherInfo}`;
         const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
           method: 'POST',
           headers: {
-            'Authorization': `Bearer ${this.openrouterApiKey}`,
+            'Authorization': `Bearer ${openrouterKey}`,
             'Content-Type': 'application/json',
             'HTTP-Referer': 'https://syncropos.com',
             'X-Title': 'Syncro POS AI Agent',
@@ -1473,7 +1487,9 @@ ${otherInfo}`;
   }
 
   private async callOpenRouter(systemPrompt: string, history: ChatMessage[], userMessage: string): Promise<string> {
-    if (this.geminiApiKey) {
+    const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
+    let lastGeminiErr = '';
+    if (geminiKey) {
       const contents = [
         ...history.slice(-8).map((m) => ({
           role: m.role === 'assistant' ? 'model' : 'user',
@@ -1481,10 +1497,10 @@ ${otherInfo}`;
         })),
         { role: 'user', parts: [{ text: userMessage }] },
       ];
-      for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+      for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
         try {
           const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${this.geminiApiKey}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1496,17 +1512,24 @@ ${otherInfo}`;
               signal: AbortSignal.timeout(45_000),
             },
           );
-          if (!res.ok) continue;
+          if (!res.ok) {
+            lastGeminiErr = `HTTP ${res.status} (${model})`;
+            continue;
+          }
           const data = await res.json();
           const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('');
           if (text) return text;
         } catch (err: any) {
+          lastGeminiErr = `${model}: ${err.message}`;
           this.logger.warn(`Gemini ${model} error: ${err.message}`);
         }
       }
     }
-    if (!this.openrouterApiKey) {
-      return '⚠️ Configura GEMINI_API_KEY o OPENROUTER_API_KEY para activar a Nubi ARM.';
+    const openrouterKey = (await resolveRuntimeAiKey(this.prisma, 'openrouter')) || this.openrouterApiKey;
+    if (!openrouterKey) {
+      return geminiKey
+        ? `⚠️ Google Gemini no pudo responder (${lastGeminiErr || 'error temporal'}). Verifica tu clave en Syncro Finanzas → Motor de IA.`
+        : '⚠️ Configura GEMINI_API_KEY o OPENROUTER_API_KEY en Syncro Finanzas → Motor de IA para activar a Nubi ARM.';
     }
     const messages = [
       ...history.slice(-8).map(m => ({ role: m.role, content: m.content })),
@@ -1526,7 +1549,7 @@ ${otherInfo}`;
         const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
           method: 'POST',
           headers: {
-            'Authorization': `Bearer ${this.openrouterApiKey}`,
+            'Authorization': `Bearer ${openrouterKey}`,
             'Content-Type': 'application/json',
             'HTTP-Referer': 'https://syncropos.com',
             'X-Title': 'Syncro POS AI Agent',
@@ -1599,7 +1622,7 @@ ${otherInfo}`;
       .trim()
       .slice(0, 1200);
 
-    const fishKey = this.config.get<string>('FISH_AUDIO_API_KEY') || process.env.FISH_AUDIO_API_KEY || '';
+    const fishKey = (await resolveRuntimeAiKey(this.prisma, 'fish')) || this.config.get<string>('FISH_AUDIO_API_KEY') || process.env.FISH_AUDIO_API_KEY || '';
     if (fishKey) {
       const fishVoices: Record<string, string> = {
         verity_es: '5e503fc64ded446a9f8636b6009db547', // Verity español (amigable y segura para asistentes)

@@ -1,6 +1,7 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { nubiCategories } from './finance-nubi-drafts';
 import type { FinanceMedia } from './finance-nubi-transport';
+import { getCachedRuntimeAiKey } from './ai-runtime-keys';
 
 export type FinanceHistory = { role: 'user' | 'assistant'; content: string }[];
 export type AiCallUsage = {
@@ -282,11 +283,11 @@ export type AgentRespondResult = {
 @Injectable()
 export class FinanceNubiAi {
   isGeminiConfigured(): boolean {
-    return Boolean(process.env.GEMINI_API_KEY?.trim());
+    return Boolean(getCachedRuntimeAiKey('gemini'));
   }
 
   isOpenRouterConfigured(): boolean {
-    return Boolean(process.env.OPENROUTER_API_KEY?.trim());
+    return Boolean(getCachedRuntimeAiKey('openrouter'));
   }
 
   isAnyAiConfigured(): boolean {
@@ -354,7 +355,7 @@ export class FinanceNubiAi {
     body: Record<string, unknown>,
     timeoutMs = 85_000,
   ): Promise<{ data: any; model: string }> {
-    const key = process.env.GEMINI_API_KEY?.trim();
+    const key = getCachedRuntimeAiKey('gemini');
     if (!key) throw new ServiceUnavailableException('Falta GEMINI_API_KEY en backend.env');
 
     const normalizedPref = preferredModel.replace(/^gemini:/, '').replace(/^models\//, '').trim();
@@ -392,7 +393,7 @@ export class FinanceNubiAi {
   }
 
   async getGeminiStatus(preferredModel?: string): Promise<GeminiKeyStatus> {
-    const key = process.env.GEMINI_API_KEY?.trim();
+    const key = getCachedRuntimeAiKey('gemini');
     if (!key) {
       return {
         configured: false,
@@ -455,7 +456,7 @@ export class FinanceNubiAi {
   }
 
   async getKeyUsage(): Promise<OpenRouterKeyInfo | null> {
-    const key = process.env.OPENROUTER_API_KEY;
+    const key = getCachedRuntimeAiKey('openrouter');
     if (!key) return null;
     try {
       const response = await fetch('https://openrouter.ai/api/v1/key', {
@@ -515,7 +516,7 @@ export class FinanceNubiAi {
   }
 
   async readWebpage(url: string): Promise<{ content: string; usage: AiCallUsage }> {
-    const key = process.env.GEMINI_API_KEY?.trim();
+    const key = getCachedRuntimeAiKey('gemini');
     if (key) {
       const model = process.env.SYNCRO_FINANCE_SEARCH_MODEL?.trim() || 'gemini-3.5-flash-lite';
       try {
@@ -567,7 +568,7 @@ export class FinanceNubiAi {
   }
 
   async transcribeAudio(audio: Extract<FinanceMedia, { type: 'input_audio' }>): Promise<{ text: string; usage: AiCallUsage }> {
-    const geminiKey = process.env.GEMINI_API_KEY?.trim();
+    const geminiKey = getCachedRuntimeAiKey('gemini');
     if (geminiKey) {
       const model = process.env.SYNCRO_FINANCE_AUDIO_MODEL?.trim().replace(/^google\//, '') || 'gemini-3.5-flash-lite';
       const { data: body, model: usedModel } = await this.callGeminiGenerate(
@@ -594,7 +595,7 @@ export class FinanceNubiAi {
       return { text: transcript.slice(0, 4000), usage: extractGeminiUsage(body?.usageMetadata, usedModel) };
     }
 
-    const key = process.env.OPENROUTER_API_KEY;
+    const key = getCachedRuntimeAiKey('openrouter');
     if (!key) throw new ServiceUnavailableException('Configura GEMINI_API_KEY o OPENROUTER_API_KEY en backend.env');
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
@@ -626,7 +627,7 @@ export class FinanceNubiAi {
   }
 
   async synthesizeVoice(text: string): Promise<string | null> {
-    const key = process.env.FISH_AUDIO_API_KEY;
+    const key = getCachedRuntimeAiKey('fish');
     if (!key) return null;
     const { text: clean } = prepareVoiceScript(text, 1800);
     if (!clean) return null;
@@ -708,7 +709,7 @@ export class FinanceNubiAi {
   }
 
   async generateAiImage(prompt: string): Promise<{ buffer: Buffer; mimeType: string; textNote?: string; usage: AiCallUsage }> {
-    const key = process.env.GEMINI_API_KEY?.trim();
+    const key = getCachedRuntimeAiKey('gemini');
     if (!key) throw new ServiceUnavailableException('Configura GEMINI_API_KEY en backend.env');
     const models = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation', 'gemini-3.1-flash-image-preview'];
     let lastError = 'El modelo de generación de imágenes no está disponible en tu nivel actual de API Key.';
@@ -1066,7 +1067,7 @@ export class FinanceNubiAi {
   }
 
   private async respondGeminiAgent(params: AgentRespondParams, geminiModel: string): Promise<AgentRespondResult> {
-    const key = process.env.GEMINI_API_KEY?.trim();
+    const key = getCachedRuntimeAiKey('gemini');
     if (!key) throw new ServiceUnavailableException('Falta GEMINI_API_KEY en backend.env');
 
     const allowOps = Boolean(params.allowOps);
@@ -1253,8 +1254,8 @@ export class FinanceNubiAi {
     persona?: Partial<BotPersona> | null,
     knowledgeDocs?: KnowledgeDocSummary[] | null,
   ) {
-    const geminiKey = process.env.GEMINI_API_KEY?.trim();
-    const resolved = (!modelOverride || modelOverride.startsWith('gemini:') || !process.env.OPENROUTER_API_KEY)
+    const geminiKey = getCachedRuntimeAiKey('gemini');
+    const resolved = (!modelOverride || modelOverride.startsWith('gemini:') || !getCachedRuntimeAiKey('openrouter'))
       ? (geminiKey ? { provider: 'gemini' as const, model: modelOverride?.replace(/^gemini:/, '') || 'gemini-3.5-flash-lite' } : null)
       : null;
 
@@ -1278,7 +1279,7 @@ export class FinanceNubiAi {
       return this.parseStructuredJson(raw, { ...extractGeminiUsage(data?.usageMetadata, usedModel), provider: 'gemini' });
     }
 
-    const key = process.env.OPENROUTER_API_KEY;
+    const key = getCachedRuntimeAiKey('openrouter');
     if (!key) throw new ServiceUnavailableException('Configura GEMINI_API_KEY o OPENROUTER_API_KEY en el servidor');
     const model = modelOverride || process.env.SYNCRO_FINANCE_OPENROUTER_MODEL || defaultOpenRouterModel;
     const content = [{ type: 'text', text }, ...(media ? [media] : [])];
