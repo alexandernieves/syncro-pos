@@ -64,10 +64,20 @@ export function MascotSettingsPanel() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [preview, setPreview] = useState(false);
   const [rolledBack, setRolledBack] = useState(() => isNubiArmRolledBack());
+  const [raasUsage, setRaasUsage] = useState<{
+    monthCalls: number;
+    monthTtsCalls: number;
+    monthTtsCachedHits: number;
+    monthActionsConfirmed: number;
+    monthCostUsd: number;
+  } | null>(null);
 
   useEffect(() => {
     const onRb = (e: Event) => setRolledBack(!!(e as CustomEvent).detail?.rolledBack);
     window.addEventListener("nubi-arm:rollback-changed", onRb);
+    apiFetch("/ai-agent/raas-usage").then(async (r) => {
+      if (r.ok) setRaasUsage(await r.json());
+    }).catch(() => undefined);
     return () => window.removeEventListener("nubi-arm:rollback-changed", onRb);
   }, []);
 
@@ -137,6 +147,17 @@ export function MascotSettingsPanel() {
             }}
           />
         </Row>
+        <Row title="Al tocar a Nubi" description="En modo directo escucha tu voz al instante sin abrir ventana de chat." htmlFor="m-arm-tap">
+          <Choice
+            id="m-arm-tap"
+            value={settings.armTapMode || "direct"}
+            onChange={(v) => save({ armTapMode: v as "direct" | "chat" }, "Modo al tocar actualizado")}
+            options={[
+              { value: "direct", label: "Toque y Habla (Directo)" },
+              { value: "chat", label: "Abrir chat completo" },
+            ]}
+          />
+        </Row>
         <Row title="Voz de Nubi (Fish Audio)" description="Voz usada cuando Nubi te habla dentro del punto de venta." htmlFor="m-arm-voice">
           <Choice
             id="m-arm-voice"
@@ -145,6 +166,28 @@ export function MascotSettingsPanel() {
             options={ARM_VOICES.map((v) => ({ value: v.id, label: v.label }))}
           />
         </Row>
+        {raasUsage && (
+          <div className="grid grid-cols-2 gap-2.5 px-5 py-4 sm:grid-cols-4">
+            <div className="rounded-xl border bg-muted/25 p-2.5">
+              <p className="text-[11px] text-muted-foreground">Órdenes este mes</p>
+              <p className="text-base font-bold tabular-nums">{raasUsage.monthCalls}</p>
+            </div>
+            <div className="rounded-xl border bg-muted/25 p-2.5">
+              <p className="text-[11px] text-muted-foreground">Acciones ejecutadas</p>
+              <p className="text-base font-bold tabular-nums text-emerald-600">{raasUsage.monthActionsConfirmed}</p>
+            </div>
+            <div className="rounded-xl border bg-muted/25 p-2.5">
+              <p className="text-[11px] text-muted-foreground">Audios (caché $0)</p>
+              <p className="text-base font-bold tabular-nums">
+                {raasUsage.monthTtsCalls} <span className="text-xs font-normal text-muted-foreground">({raasUsage.monthTtsCachedHits})</span>
+              </p>
+            </div>
+            <div className="rounded-xl border bg-muted/25 p-2.5">
+              <p className="text-[11px] text-muted-foreground">Costo real estimado</p>
+              <p className="text-base font-bold tabular-nums text-primary">${raasUsage.monthCostUsd.toFixed(4)}</p>
+            </div>
+          </div>
+        )}
       </Section>
 
       <Section title="En tu pantalla">

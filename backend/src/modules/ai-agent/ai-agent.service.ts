@@ -1,8 +1,46 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmbeddingsService } from './embeddings.service';
 import { UploadsService } from '../uploads/uploads.service';
+
+const TTS_CACHE_MAX = 150;
+const TTS_CACHE_TTL_MS = 24 * 3600_000;
+const STOP_WORDS = new Set([
+  'para', 'como', 'quiero', 'dame', 'dime', 'sobre', 'esta', 'este', 'esto', 'estos', 'esas',
+  'pero', 'porque', 'cuando', 'donde', 'quien', 'nubi', 'syncro', 'favor', 'puedes', 'hacer',
+  'tengo', 'hay', 'hola', 'buenas', 'buenos', 'dias', 'tardes', 'noches', 'gracias', 'listo',
+  'necesito', 'ayuda', 'cuanto', 'cuantos', 'cuales', 'tiene', 'tienen', 'todo', 'todos',
+]);
+
+function raasDayKey() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Caracas',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function compactSpokenScript(raw: string, maxChars: number): string {
+  const cleaned = raw
+    .replace(/```action[\s\S]*?```/g, '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[\u{1F300}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1F1E6}-\u{1F1FF}\u{1F191}-\u{1F251}\u{1F004}-\u{1F0CF}\u{1F170}-\u{1F171}\u{1F17E}-\u{1F17F}\u{1F18E}\u{3030}\u{2B50}\u{2B55}\u{2934}-\u{2935}\u{2B05}-\u{2B07}\u{2b1b}\u{2b1c}\u{3297}\u{3299}\u{303d}\u{00a9}\u{00ae}\u{2122}\u{23f3}\u{24c2}\u{23e9}-\u{23ef}\u{25b6}\u{23f8}-\u{23fa}]/gu, '')
+    .replace(/\$(\d+(?:[.,]\d+)?)/g, '$1 dólares')
+    .replace(/[*_#`~>]+/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length <= maxChars) return cleaned;
+  const slice = cleaned.slice(0, maxChars);
+  const lastStop = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('? '), slice.lastIndexOf('! '));
+  if (lastStop > 45) return slice.slice(0, lastStop + 1).trim();
+  const lastSpace = slice.lastIndexOf(' ');
+  return (lastSpace > 45 ? slice.slice(0, lastSpace) : slice).trim();
+}
 
 interface BusinessContext {
   activeShift: any;
@@ -49,6 +87,7 @@ export class AiAgentService {
   private readonly logger = new Logger('AiAgentService');
   private readonly openrouterApiKey: string;
   private readonly geminiApiKey: string;
+  private readonly ttsCache = new Map<string, { buf: Buffer; at: number }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -73,6 +112,7 @@ export class AiAgentService {
     isAdsModeParam: boolean = false,
     webSearch: boolean = false,
     route?: string,
+    voiceMode: boolean = false,
   ): Promise<AgentResponse> {
     let isAdsMode = isAdsModeParam;
     if (sessionId !== 'default' && !isAdsMode) {
@@ -173,11 +213,11 @@ export class AiAgentService {
       data: { businessId, userId, sessionId, role: 'user', content: userMessage }
     });
 
-    const relevantChunks = await this.embeddingsService.searchRelevantChunks(userMessage, 3);
+    const relevantChunks = await this.embeddingsService.searchRelevantChunks(userMessage, 2);
     const context = await this.getBusinessContext(userId, businessId);
-    const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route);
+    const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route, userMessage, voiceMode);
 
-    const rawResponse = await this.callOpenRouter(systemPrompt, history, userMessage);
+    const rawResponse = await this.callOpenRouter(systemPrompt, history, userMessage, businessId);
 
     const { message, action } = this.parseResponse(rawResponse);
 
@@ -206,6 +246,7 @@ export class AiAgentService {
     onFinish: (result: AgentResponse) => void,
     route?: string,
     onPhase?: (phase: 'searching' | 'reasoning' | 'working', detail: string) => void,
+    voiceMode: boolean = false,
   ): Promise<void> {
     try {
       // 1. Get recent history, excluding Ads Mode messages
@@ -228,17 +269,17 @@ export class AiAgentService {
 
       // 3. Retrieve relevant knowledge chunks (RAG) & business data
       onPhase?.('searching', 'Consultando inventario, caja y datos del negocio...');
-      const relevantChunks = await this.embeddingsService.searchRelevantChunks(userMessage, 3);
+      const relevantChunks = await this.embeddingsService.searchRelevantChunks(userMessage, 2);
 
       // 4. Augment with real business data
       const context = await this.getBusinessContext(userId, businessId);
 
-      // 5. Build system prompt
-      const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route);
+      // 5. Build intent-scoped system prompt (optimized for low token cost)
+      const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route, userMessage, voiceMode);
 
-      // 6. Stream response (Gemini Direct first, then OpenRouter fallback)
+      // 6. Stream response (Gemini Flash-Lite first, then Flash / OpenRouter fallback)
       onPhase?.('reasoning', 'Analizando datos y preparando respuesta...');
-      const rawResponse = await this.callOpenRouterStream(systemPrompt, history, userMessage, onChunk);
+      const rawResponse = await this.callOpenRouterStream(systemPrompt, history, userMessage, onChunk, businessId);
 
       // 7. Parse action if present
       const { message, action } = this.parseResponse(rawResponse);
@@ -393,6 +434,14 @@ export class AiAgentService {
   }
 
   async confirmAction(userId: string, businessId: string, branchId: string, action: AgentAction, msgId?: string): Promise<{ success: boolean; message: string }> {
+    const res = await this.executeConfirmAction(userId, businessId, branchId, action, msgId);
+    if (res.success && businessId) {
+      void this.recordRaasUsage(businessId, { actionsConfirmed: 1 });
+    }
+    return res;
+  }
+
+  private async executeConfirmAction(userId: string, businessId: string, branchId: string, action: AgentAction, msgId?: string): Promise<{ success: boolean; message: string }> {
     try {
       switch (action.type) {
         case 'reconcile_inventory': {
@@ -1064,7 +1113,7 @@ export class AiAgentService {
         })
       })),
       categories: categories.map(c => ({ id: c.id, name: c.name })),
-      clients: clients.map(c => ({ name: c.name, document: c.documentId, phone: c.phone })),
+      clients: clients.map(c => ({ name: c.name, documentId: c.documentId, phone: c.phone, currentDebt: c.currentDebt, walletBalance: c.walletBalance })),
       suppliers: suppliers.map(s => ({ id: s.id, name: s.name, contact: s.contactName, status: s.status })),
       branches: branches.map(b => ({ name: b.name, location: b.location })),
       lowStockStats: {
@@ -1078,11 +1127,35 @@ export class AiAgentService {
     chunks: { content: string; topic: string }[],
     context: BusinessContext,
     route?: string,
+    userMessage: string = '',
+    voiceMode: boolean = false,
   ): string {
+    const q = userMessage.toLowerCase();
+    const keywords = Array.from(
+      new Set(
+        q
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3 && !STOP_WORDS.has(w)),
+      ),
+    );
+
+    const wantsInventory = /(producto|precio|costo|stock|invent|orden|compra|reponer|agot|cambi|edit|sube|baja|auditor|cont|categ|barras)/.test(q);
+    const wantsSales = /(venta|vend|factur|pago|efectivo|punto|pago movil|zelle|historial|cajero|cuanto.*hoy|ingreso)/.test(q);
+    const wantsClients = /(cliente|deud|fiado|credit|crédit|cobr|monedero|moros)/.test(q);
+    const wantsShifts = /(turno|cierre|cerrar|cuadr|caja|gaveta|fondo)/.test(q);
+
     const knowledgeContext = chunks.length > 0
       ? `\n\n## Conocimiento relevante:\n${chunks.map(c => `[${c.topic}]: ${c.content}`).join('\n\n')}`
       : '';
     const routeHint = route ? `\n## Pantalla actual del usuario en Syncro POS:\n${route}` : '';
+    const voiceHint = voiceMode
+      ? `\n## MODO VOZ DIRECTO (OBLIGATORIO):
+- El usuario te habló por micrófono y escuchará tu respuesta en voz alta.
+- Responde en máximo 1 o 2 frases cortas, naturales y directas (idealmente menos de 180 caracteres), sin listas largas ni relleno.
+- Si generas un bloque \`\`\`action\`\`\`, resume en voz qué preparaste y pídele confirmar.`
+      : '';
 
     const shiftInfo = context.activeShift
       ? `\n## Turno activo:
@@ -1092,55 +1165,75 @@ export class AiAgentService {
 - Efectivo esperado en caja: $${context.activeShift.expectedCash?.toFixed(2)}`
       : `\n## Turno: No hay turno abierto actualmente.`;
 
-    const closedShiftsInfo = context.recentClosedShifts && context.recentClosedShifts.length > 0
-      ? `\n## Historial de cierres de caja recientes (Turnos cerrados):
-${context.recentClosedShifts.map(s => `- Turno de ${s.userName} en ${s.branchName} | Abierto: ${new Date(s.openedAt).toLocaleString('es-VE')} | Cerrado: ${s.closedAt ? new Date(s.closedAt).toLocaleString('es-VE') : 'N/A'} | Fondo Inicial: $${s.openingBalance?.toFixed(2)} | Esperado: $${s.expectedBalance?.toFixed(2)} | Entregado: $${s.closingBalance?.toFixed(2)} | Diferencia: $${s.difference?.toFixed(2)} | Notas: ${s.notes || 'Sin observaciones'}`).join('\n')}`
-      : '\n## Historial de cierres de caja: No hay registros de cierres anteriores.';
+    const closedShiftsInfo = wantsShifts && context.recentClosedShifts?.length
+      ? `\n## Cierres de caja recientes:
+${context.recentClosedShifts.slice(0, 3).map(s => `- ${s.userName} (${s.branchName}) | Cerrado: ${s.closedAt ? new Date(s.closedAt).toLocaleString('es-VE') : 'N/A'} | Esperado: $${s.expectedBalance?.toFixed(2)} | Entregado: $${s.closingBalance?.toFixed(2)} | Dif: $${s.difference?.toFixed(2)}`).join('\n')}`
+      : '';
 
     const todayInfo = `\n## Ventas de hoy:
-- Número de ventas: ${context.todayStats.totalSales}
-- Total facturado: $${context.todayStats.totalRevenue?.toFixed(2)}
-- Por método de pago: ${JSON.stringify(context.todayStats.byPaymentMethod, null, 2)}`;
+- Ventas: ${context.todayStats.totalSales} | Total: $${context.todayStats.totalRevenue?.toFixed(2)} | Métodos: ${JSON.stringify(context.todayStats.byPaymentMethod)}`;
 
-    const recentSalesInfo = context.recentSales && context.recentSales.length > 0
-      ? `\n## Historial de ventas anteriores (últimas 50):
-${context.recentSales.map(s => `- Venta | Fecha: ${new Date(s.createdAt).toLocaleString('es-VE')} | Cajero: ${s.userName} | Cliente: ${s.clientName} | Total: $${s.total?.toFixed(2)} | Métodos: ${s.payments.map((p: any) => `${p.method} ($${p.amount?.toFixed(2)})`).join(', ')} | Artículos: ${s.items.map((i: any) => `${i.productName} (${i.quantity} uds)`).join(', ')}`).join('\n')}`
-      : '\n## Historial de ventas anteriores: No hay registros de ventas anteriores.';
+    const recentSalesInfo = wantsSales && context.recentSales?.length
+      ? `\n## Últimas ventas (muestra):
+${context.recentSales.slice(0, 15).map(s => `- ${new Date(s.createdAt).toLocaleString('es-VE')} | ${s.clientName} | $${s.total?.toFixed(2)} | ${s.items.map((i: any) => `${i.productName}(${i.quantity})`).join(', ')}`).join('\n')}`
+      : '';
 
-    const accountingInfo = `\n## Balance contable reciente:
+    const accountingInfo = `\n## Contabilidad reciente:
 - Balance: $${context.accountingStats.recentBalance?.toFixed(2)}
-- Últimos movimientos: ${context.accountingStats.recentEntries?.map((e: any) => `${e.type === 'INCOME' ? '+' : '-'}$${e.amount} (${e.description})`).join(', ')}`;
+- Movimientos: ${context.accountingStats.recentEntries?.slice(0, 4).map((e: any) => `${e.type === 'INCOME' ? '+' : '-'}$${e.amount} (${e.description})`).join(', ')}`;
 
-    const inventoryInfo = context.products && context.products.length > 0 
-      ? `\n## Inventario (Catálogo Completo):
-${context.products.slice(0, 400).map(p => `- ${p.name} (ID: ${p.id}, CategoryID: ${p.categoryId || 'null'}, SupplierID: ${p.supplierId || 'null'}): ${p.variants.map((v: any) => `${v.name} (ID: ${v.id}, Price: $${v.price}, Cost: $${v.cost}, Stock: ${v.stock}, Barcode: ${v.barcode || 'null'})`).join(' | ')}`).join('\n')}`
-      : '\n## Inventario: Sin productos registrados.';
+    const matchedProducts = keywords.length && context.products?.length
+      ? context.products.filter((p) => {
+          const hay = `${p.name} ${p.variants.map((v: any) => `${v.name} ${v.barcode || ''}`).join(' ')}`
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          return keywords.some((kw) => hay.includes(kw));
+        })
+      : [];
+
+    const scopedProducts = matchedProducts.length > 0
+      ? matchedProducts.slice(0, 40)
+      : wantsInventory
+        ? (context.products || []).slice(0, 30)
+        : [];
+
+    const inventoryInfo = scopedProducts.length > 0
+      ? `\n## Productos relevantes (${scopedProducts.length} de ${context.products?.length || 0}):
+${scopedProducts.map(p => `- ${p.name} (ID: ${p.id}, CatID: ${p.categoryId || 'null'}, SupID: ${p.supplierId || 'null'}): ${p.variants.map((v: any) => `${v.name} (ID: ${v.id}, $${v.price}, Costo: $${v.cost}, Stock: ${v.stock}, Bar: ${v.barcode || 'null'})`).join(' | ')}`).join('\n')}`
+      : `\n## Inventario: ${context.products?.length || 0} productos activos en catálogo.`;
 
     const lowStockInfo = context.lowStockStats && context.lowStockStats.totalLowStock > 0
-      ? `\n## Alertas de Bajo Stock (Reabastecimiento):
-- Total de productos con bajo stock en la sucursal actual: ${context.lowStockStats.totalLowStock} productos.
-- Los productos con bajo stock más críticos (prioridad alta para compras) son:
-${context.lowStockStats.criticalItems.map(item => `- ${item.productName}${item.variantName !== 'Default' && item.variantName !== 'Default variant' && item.variantName !== '' ? ` (${item.variantName})` : ''}: Stock actual: ${item.stock} | Stock mínimo requerido: ${item.minStock}`).join('\n')}`
-      : '\n## Alertas de Bajo Stock: Todos los productos de la sucursal superan el stock mínimo.';
+      ? `\n## Alertas de Bajo Stock (${context.lowStockStats.totalLowStock} en total):
+${context.lowStockStats.criticalItems.slice(0, 10).map(item => `- ${item.productName}${item.variantName !== 'Default' && item.variantName !== 'Default variant' && item.variantName !== '' ? ` (${item.variantName})` : ''}: Stock ${item.stock} / Min ${item.minStock}`).join('\n')}`
+      : `\n## Alertas de Bajo Stock: Todo sobre el mínimo.`;
 
-    const categoriesInfo = context.categories && context.categories.length > 0
-      ? `\n## Categorías (Muestra):
-${context.categories.slice(0, 40).map(c => `- ID: ${c.id} | ${c.name}`).join('\n')}`
-      : '\n## Categorías: No hay categorías registradas.';
+    const categoriesInfo = wantsInventory && context.categories?.length
+      ? `\n## Categorías:
+${context.categories.slice(0, 30).map(c => `- ID: ${c.id} | ${c.name}`).join('\n')}`
+      : '';
 
-    const clientsInfo = context.clients && context.clients.length > 0
-      ? `\n## Clientes y Cuentas por Cobrar (Saldos y Límites de Crédito):
-${context.clients.map(c => `- Cliente: ${c.name} | Cédula/RIF: ${c.documentId || 'N/A'} | Teléfono: ${c.phone || 'N/A'} | Deuda (Cuentas por Cobrar): $${c.currentDebt?.toFixed(2)} | Monedero (A favor): $${c.walletBalance?.toFixed(2)} | Límite de Crédito: $${c.creditLimit?.toFixed(2)}${c.isSuspended ? ' (SUSPENDIDO)' : ''}`).join('\n')}`
-      : '\n## Clientes: No hay clientes registrados.';
+    const matchedClients = wantsClients && context.clients?.length
+      ? (keywords.length
+          ? context.clients.filter((c) => {
+              const hay = `${c.name} ${c.documentId || ''} ${c.phone || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+              return keywords.some((kw) => hay.includes(kw));
+            })
+          : context.clients
+        ).slice(0, 15)
+      : [];
 
-    const otherInfo = `\n## Sucursales:
-${context.branches.map(b => `- ${b.name} (Ubicación: ${b.location || 'N/A'})`).join('\n')}
-## Proveedores (Muestra):
-${context.suppliers.slice(0, 15).map(s => `- ID: ${s.id} | ${s.name} (${s.status})`).join('\n')}
+    const clientsInfo = matchedClients.length > 0
+      ? `\n## Clientes relevantes:
+${matchedClients.map(c => `- ${c.name} | Tel: ${c.phone || 'N/A'} | Deuda: $${c.currentDebt?.toFixed(2) ?? '0.00'} | Monedero: $${c.walletBalance?.toFixed(2) ?? '0.00'}`).join('\n')}`
+      : '';
+
+    const otherInfo = `\n## Sucursales: ${context.branches.map(b => b.name).join(', ') || 'Principal'}
+${wantsInventory && context.suppliers?.length ? `## Proveedores:\n${context.suppliers.slice(0, 15).map(s => `- ID: ${s.id} | ${s.name}`).join('\n')}` : ''}
 ${clientsInfo}
 ${categoriesInfo}`;
 
-    return `Eres "Nubi", el agente operativo ARM (Agentic Relationship Management) de Syncro POS para negocios venezolanos.${routeHint}
+    return `Eres "Nubi", el empleado operativo ARM (Agentic Relationship Management) de Syncro POS para negocios venezolanos.${routeHint}${voiceHint}
 
 Tu misión es:
 1. Ayudar al usuario a entender y ejecutar el cuadre y cierre de caja paso a paso
@@ -1301,6 +1394,7 @@ ${otherInfo}`;
     userMessage: string,
     onChunk: (chunk: string) => void,
     geminiKey: string,
+    businessId?: string,
   ): Promise<{ text: string | null; error?: string }> {
     if (!geminiKey) return { text: null };
     const contents = [
@@ -1311,7 +1405,7 @@ ${otherInfo}`;
       { role: 'user', parts: [{ text: userMessage }] },
     ];
     let lastError = '';
-    for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
+    for (const model of ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(geminiKey)}`,
@@ -1321,7 +1415,7 @@ ${otherInfo}`;
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents,
-              generationConfig: { maxOutputTokens: 1000, temperature: 0.35 },
+              generationConfig: { maxOutputTokens: 900, temperature: 0.3 },
             }),
             signal: AbortSignal.timeout(45_000),
           },
@@ -1336,6 +1430,8 @@ ${otherInfo}`;
         const decoder = new TextDecoder();
         let buffer = '';
         let fullText = '';
+        let promptTokens = 0;
+        let outputTokens = 0;
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -1352,12 +1448,30 @@ ${otherInfo}`;
                 fullText += text;
                 onChunk(text);
               }
+              if (json?.usageMetadata) {
+                promptTokens = Number(json.usageMetadata.promptTokenCount ?? promptTokens) || promptTokens;
+                outputTokens = Number(json.usageMetadata.candidatesTokenCount ?? outputTokens) || outputTokens;
+              }
             } catch {
               // ignore partial SSE line
             }
           }
         }
-        if (fullText.trim()) return { text: fullText };
+        if (fullText.trim()) {
+          if (businessId) {
+            const inRate = model.includes('lite') ? 0.1 / 1e6 : 0.3 / 1e6;
+            const outRate = model.includes('lite') ? 0.4 / 1e6 : 2.5 / 1e6;
+            const inTok = promptTokens || Math.ceil(systemPrompt.length / 4);
+            const outTok = outputTokens || Math.ceil(fullText.length / 4);
+            void this.recordRaasUsage(businessId, {
+              geminiCalls: 1,
+              inputTokens: inTok,
+              outputTokens: outTok,
+              geminiCostUsd: inTok * inRate + outTok * outRate,
+            });
+          }
+          return { text: fullText };
+        }
       } catch (err: any) {
         lastError = `${model}: ${err.message}`;
         this.logger.warn(`Gemini stream ${lastError}`);
@@ -1370,10 +1484,11 @@ ${otherInfo}`;
     systemPrompt: string,
     history: ChatMessage[],
     userMessage: string,
-    onChunk: (chunk: string) => void
+    onChunk: (chunk: string) => void,
+    businessId?: string,
   ): Promise<string> {
     const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
-    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey);
+    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey, businessId);
     if (geminiResult.text) return geminiResult.text;
 
     const openrouterKey = (await resolveRuntimeAiKey(this.prisma, 'openrouter')) || this.openrouterApiKey;
@@ -1486,7 +1601,7 @@ ${otherInfo}`;
     return errorMessage;
   }
 
-  private async callOpenRouter(systemPrompt: string, history: ChatMessage[], userMessage: string): Promise<string> {
+  private async callOpenRouter(systemPrompt: string, history: ChatMessage[], userMessage: string, businessId?: string): Promise<string> {
     const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
     let lastGeminiErr = '';
     if (geminiKey) {
@@ -1497,7 +1612,7 @@ ${otherInfo}`;
         })),
         { role: 'user', parts: [{ text: userMessage }] },
       ];
-      for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
+      for (const model of ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
         try {
           const res = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
@@ -1507,7 +1622,7 @@ ${otherInfo}`;
               body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemPrompt }] },
                 contents,
-                generationConfig: { maxOutputTokens: 1000, temperature: 0.35 },
+                generationConfig: { maxOutputTokens: 900, temperature: 0.3 },
               }),
               signal: AbortSignal.timeout(45_000),
             },
@@ -1518,7 +1633,21 @@ ${otherInfo}`;
           }
           const data = await res.json();
           const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('');
-          if (text) return text;
+          if (text) {
+            if (businessId && data?.usageMetadata) {
+              const inRate = model.includes('lite') ? 0.1 / 1e6 : 0.3 / 1e6;
+              const outRate = model.includes('lite') ? 0.4 / 1e6 : 2.5 / 1e6;
+              const inTok = Number(data.usageMetadata.promptTokenCount ?? 0) || Math.ceil(systemPrompt.length / 4);
+              const outTok = Number(data.usageMetadata.candidatesTokenCount ?? 0) || Math.ceil(text.length / 4);
+              void this.recordRaasUsage(businessId, {
+                geminiCalls: 1,
+                inputTokens: inTok,
+                outputTokens: outTok,
+                geminiCostUsd: inTok * inRate + outTok * outRate,
+              });
+            }
+            return text;
+          }
         } catch (err: any) {
           lastGeminiErr = `${model}: ${err.message}`;
           this.logger.warn(`Gemini ${model} error: ${err.message}`);
@@ -1607,20 +1736,11 @@ ${otherInfo}`;
   }
 
   /**
-   * Generates audio from text using Fish Audio (trending Spanish assistant voices) with ElevenLabs fallback.
+   * Generates audio from text using Fish Audio (with executive length cap, LRU phrase cache & RaaS metering).
    */
-  async textToSpeech(text: string, voiceKey?: string): Promise<Buffer> {
-    const cleanedText = text
-      .replace(/```action[\s\S]*?```/g, '')
-      .replace(/```[\s\S]*?```/g, '')
-      .replace(/https?:\/\/\S+/g, '')
-      .replace(/[\u{1F300}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1F1E6}-\u{1F1FF}\u{1F191}-\u{1F251}\u{1F004}\u{1F0CF}\u{1F170}-\u{1F171}\u{1F17E}-\u{1F17F}\u{1F18E}\u{3030}\u{2B50}\u{2B55}\u{2934}-\u{2935}\u{2B05}-\u{2B07}\u{2b1b}\u{2b1c}\u{3297}\u{3299}\u{303d}\u{00a9}\u{00ae}\u{2122}\u{23f3}\u{24c2}\u{23e9}-\u{23ef}\u{25b6}\u{23f8}-\u{23fa}]/gu, '')
-      .replace(/\$(\d+(?:[.,]\d+)?)/g, '$1 dólares')
-      .replace(/[*_#`~>]+/g, '')
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 1200);
+  async textToSpeech(text: string, voiceKey?: string, businessId?: string, compact = true): Promise<Buffer> {
+    const maxChars = compact ? 220 : 600;
+    const cleanedText = compactSpokenScript(text, maxChars) || 'Listo.';
 
     const fishKey = (await resolveRuntimeAiKey(this.prisma, 'fish')) || this.config.get<string>('FISH_AUDIO_API_KEY') || process.env.FISH_AUDIO_API_KEY || '';
     if (fishKey) {
@@ -1637,6 +1757,13 @@ ${otherInfo}`;
         process.env.FISH_AUDIO_ARM_VOICE_ID ||
         fishVoices.verity_es;
 
+      const cacheKey = `${referenceId}:${cleanedText.toLowerCase()}`;
+      const cached = this.ttsCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < TTS_CACHE_TTL_MS) {
+        if (businessId) void this.recordRaasUsage(businessId, { ttsCachedHits: 1 });
+        return cached.buf;
+      }
+
       const fishRes = await fetch('https://api.fish.audio/v1/tts', {
         method: 'POST',
         headers: {
@@ -1645,7 +1772,7 @@ ${otherInfo}`;
           model: 's1',
         },
         body: JSON.stringify({
-          text: cleanedText || 'Hola, soy Nubi. ¿En qué te ayudo hoy?',
+          text: cleanedText,
           reference_id: referenceId,
           format: 'mp3',
         }),
@@ -1654,7 +1781,22 @@ ${otherInfo}`;
 
       if (fishRes.ok) {
         const buf = Buffer.from(await fishRes.arrayBuffer());
-        if (buf.length > 0) return buf;
+        if (buf.length > 0) {
+          if (this.ttsCache.size >= TTS_CACHE_MAX) {
+            const firstKey = this.ttsCache.keys().next().value;
+            if (firstKey) this.ttsCache.delete(firstKey);
+          }
+          this.ttsCache.set(cacheKey, { buf, at: Date.now() });
+          if (businessId) {
+            const bytes = Buffer.byteLength(cleanedText, 'utf8');
+            void this.recordRaasUsage(businessId, {
+              ttsCalls: 1,
+              ttsBytes: bytes,
+              ttsCostUsd: (bytes / 1_000_000) * 15,
+            });
+          }
+          return buf;
+        }
       } else {
         const errText = await fishRes.text().catch(() => '');
         this.logger.warn(`Fish Audio TTS fallback (${fishRes.status}): ${errText}`);
@@ -1690,6 +1832,131 @@ ${otherInfo}`;
 
     const arrayBuffer = await response.arrayBuffer();
     return Buffer.from(arrayBuffer);
+  }
+
+  async transcribeVoiceInput(audioBase64: string, mimeType: string = 'audio/webm', businessId?: string): Promise<string> {
+    if (!audioBase64 || audioBase64.length > 4_000_000) return '';
+    const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
+    if (!geminiKey) return '';
+    const cleanData = audioBase64.includes(',') ? audioBase64.split(',').pop() || '' : audioBase64;
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: 'Transcribe exactamente en español lo que dice este audio corto de un usuario de POS. Devuelve SOLO el texto transcrito sin comillas ni comentarios.' },
+                  { inlineData: { mimeType: mimeType.split(';')[0] || 'audio/webm', data: cleanData } },
+                ],
+              },
+            ],
+            generationConfig: { maxOutputTokens: 200, temperature: 0 },
+          }),
+          signal: AbortSignal.timeout(20_000),
+        },
+      );
+      if (!res.ok) return '';
+      const data = await res.json();
+      const transcript = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('').trim() || '';
+      if (businessId && data?.usageMetadata) {
+        const inTok = Number(data.usageMetadata.promptTokenCount ?? 200) || 200;
+        const outTok = Number(data.usageMetadata.candidatesTokenCount ?? 20) || 20;
+        void this.recordRaasUsage(businessId, {
+          geminiCalls: 1,
+          inputTokens: inTok,
+          outputTokens: outTok,
+          geminiCostUsd: inTok * (0.1 / 1e6) + outTok * (0.4 / 1e6),
+        });
+      }
+      return transcript;
+    } catch {
+      return '';
+    }
+  }
+
+  private async recordRaasUsage(
+    businessId: string,
+    delta: {
+      geminiCalls?: number;
+      inputTokens?: number;
+      outputTokens?: number;
+      geminiCostUsd?: number;
+      ttsCalls?: number;
+      ttsCachedHits?: number;
+      ttsBytes?: number;
+      ttsCostUsd?: number;
+      actionsConfirmed?: number;
+    },
+  ) {
+    if (!businessId) return;
+    try {
+      const scope = `raas-usage:${businessId}`;
+      const day = raasDayKey();
+      const month = day.slice(0, 7);
+      const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope } });
+      const prev = (existing?.data ?? {}) as Record<string, any>;
+      const sameDay = prev.day === day;
+      const sameMonth = prev.month === month;
+      const addedCost = (delta.geminiCostUsd ?? 0) + (delta.ttsCostUsd ?? 0);
+      const next = {
+        day,
+        month,
+        dayCalls: (sameDay ? Number(prev.dayCalls) || 0 : 0) + (delta.geminiCalls ?? 0),
+        dayCostUsd: (sameDay ? Number(prev.dayCostUsd) || 0 : 0) + addedCost,
+        monthCalls: (sameMonth ? Number(prev.monthCalls) || 0 : 0) + (delta.geminiCalls ?? 0),
+        monthInputTokens: (sameMonth ? Number(prev.monthInputTokens) || 0 : 0) + (delta.inputTokens ?? 0),
+        monthOutputTokens: (sameMonth ? Number(prev.monthOutputTokens) || 0 : 0) + (delta.outputTokens ?? 0),
+        monthGeminiCostUsd: (sameMonth ? Number(prev.monthGeminiCostUsd) || 0 : 0) + (delta.geminiCostUsd ?? 0),
+        monthTtsCalls: (sameMonth ? Number(prev.monthTtsCalls) || 0 : 0) + (delta.ttsCalls ?? 0),
+        monthTtsCachedHits: (sameMonth ? Number(prev.monthTtsCachedHits) || 0 : 0) + (delta.ttsCachedHits ?? 0),
+        monthTtsBytes: (sameMonth ? Number(prev.monthTtsBytes) || 0 : 0) + (delta.ttsBytes ?? 0),
+        monthTtsCostUsd: (sameMonth ? Number(prev.monthTtsCostUsd) || 0 : 0) + (delta.ttsCostUsd ?? 0),
+        monthActionsConfirmed: (sameMonth ? Number(prev.monthActionsConfirmed) || 0 : 0) + (delta.actionsConfirmed ?? 0),
+        monthCostUsd: (sameMonth ? Number(prev.monthCostUsd) || 0 : 0) + addedCost,
+        totalCostUsd: (Number(prev.totalCostUsd) || 0) + addedCost,
+        lastCallAt: new Date().toISOString(),
+      };
+      await this.prisma.centralFinancePlan.upsert({
+        where: { scope },
+        create: { scope, data: next as unknown as Prisma.InputJsonObject },
+        update: { data: next as unknown as Prisma.InputJsonObject },
+      });
+    } catch {
+      // Best-effort RaaS metering
+    }
+  }
+
+  async getRaasUsage(businessId?: string) {
+    if (!businessId) return null;
+    const day = raasDayKey();
+    const month = day.slice(0, 7);
+    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope: `raas-usage:${businessId}` } });
+    const raw = (existing?.data ?? {}) as Record<string, any>;
+    const sameDay = raw.day === day;
+    const sameMonth = raw.month === month;
+    return {
+      day,
+      month,
+      dayCalls: sameDay ? Number(raw.dayCalls) || 0 : 0,
+      dayCostUsd: sameDay ? Number(raw.dayCostUsd) || 0 : 0,
+      monthCalls: sameMonth ? Number(raw.monthCalls) || 0 : 0,
+      monthInputTokens: sameMonth ? Number(raw.monthInputTokens) || 0 : 0,
+      monthOutputTokens: sameMonth ? Number(raw.monthOutputTokens) || 0 : 0,
+      monthGeminiCostUsd: sameMonth ? Number(raw.monthGeminiCostUsd) || 0 : 0,
+      monthTtsCalls: sameMonth ? Number(raw.monthTtsCalls) || 0 : 0,
+      monthTtsCachedHits: sameMonth ? Number(raw.monthTtsCachedHits) || 0 : 0,
+      monthTtsBytes: sameMonth ? Number(raw.monthTtsBytes) || 0 : 0,
+      monthTtsCostUsd: sameMonth ? Number(raw.monthTtsCostUsd) || 0 : 0,
+      monthActionsConfirmed: sameMonth ? Number(raw.monthActionsConfirmed) || 0 : 0,
+      monthCostUsd: sameMonth ? Number(raw.monthCostUsd) || 0 : 0,
+      totalCostUsd: Number(raw.totalCostUsd) || 0,
+      lastCallAt: raw.lastCallAt || null,
+    };
   }
 
   async submitFeedback(

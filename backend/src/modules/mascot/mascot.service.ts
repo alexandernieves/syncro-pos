@@ -29,6 +29,8 @@ export const MASCOT_DEFAULTS = {
   memory: true,
   /** Nubi ARM: translucent 3D core with Thinking Orbs + interactive dashboard Copilot */
   armEnabled: true,
+  /** Tap behavior: 'direct' (Touch-to-Talk sin abrir chat) | 'chat' (abrir panel de chat) */
+  armTapMode: 'direct',
   /** Preferred Fish Audio Spanish voice preset for Nubi ARM */
   armVoice: 'verity_es',
 };
@@ -42,6 +44,7 @@ const CHOICES: Partial<Record<keyof MascotSettings, string[]>> = {
   enthusiasm: ['less', 'default', 'more'],
   emoji: ['less', 'default', 'more'],
   length: ['short', 'default', 'detailed'],
+  armTapMode: ['direct', 'chat'],
   armVoice: ['verity_es', 'verity', 'chica', 'fernando', 'adam'],
 };
 

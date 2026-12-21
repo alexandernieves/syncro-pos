@@ -92,10 +92,11 @@ export class AiAgentController {
     @Body('isAdsMode') isAdsMode?: boolean,
     @Body('webSearch') webSearch?: boolean,
     @Body('route') route?: string,
+    @Body('voiceMode') voiceMode?: boolean,
   ): Promise<any> {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
-    return this.aiAgentService.chat(userId, businessId, message, sessionId || 'default', branchId, isAdsMode, webSearch, route);
+    return this.aiAgentService.chat(userId, businessId, message, sessionId || 'default', branchId, isAdsMode, webSearch, route, !!voiceMode);
   }
 
   /**
@@ -112,6 +113,7 @@ export class AiAgentController {
     @Body('screenshot') screenshot?: string | null,
     @Body('webSearch') webSearch?: boolean,
     @Body('route') route?: string,
+    @Body('voiceMode') voiceMode?: boolean,
   ) {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
@@ -173,7 +175,8 @@ export class AiAgentController {
         route,
         (phase, detail) => {
           res.write(`data: ${JSON.stringify({ phase, detail })}\n\n`);
-        }
+        },
+        !!voiceMode
       );
     }
   }
@@ -257,17 +260,48 @@ export class AiAgentController {
   }
 
   /**
-   * Text-to-speech using Fish Audio (with trending Nubi voice presets) or ElevenLabs fallback
+   * Text-to-speech using Fish Audio (with phrase caching, executive shortening & RaaS metering)
    */
   @Post('tts')
-  async textToSpeech(@Body('text') text: string, @Body('voice') voice: string | undefined, @Res() res: any) {
+  async textToSpeech(
+    @Body('text') text: string,
+    @Body('voice') voice: string | undefined,
+    @Body('compact') compact: boolean | undefined,
+    @Req() req: any,
+    @Res() res: any,
+  ) {
     try {
-      const buffer = await this.aiAgentService.textToSpeech(text, voice);
+      const businessId = req.user?.businessId;
+      const buffer = await this.aiAgentService.textToSpeech(text, voice, businessId, compact !== false);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.send(buffer);
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
+  }
+
+  /**
+   * Fallback audio transcription via Gemini Flash-Lite when Web Speech API is unavailable
+   */
+  @Post('transcribe')
+  @HttpCode(200)
+  async transcribeVoice(
+    @Body('audio') audio: string,
+    @Body('mimeType') mimeType: string | undefined,
+    @Req() req: any,
+  ) {
+    const businessId = req.user?.businessId;
+    const text = await this.aiAgentService.transcribeVoiceInput(audio, mimeType || 'audio/webm', businessId);
+    return { text };
+  }
+
+  /**
+   * Per-business RaaS consumption & estimated USD cost telemetry
+   */
+  @Get('raas-usage')
+  async getRaasUsage(@Req() req: any) {
+    const businessId = req.user?.businessId;
+    return this.aiAgentService.getRaasUsage(businessId);
   }
 
   /**

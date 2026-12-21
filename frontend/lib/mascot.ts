@@ -31,6 +31,7 @@ export type MascotSettings = {
   aboutMe: string;
   memory: boolean;
   armEnabled: boolean;
+  armTapMode: "direct" | "chat";
   armVoice: ArmVoiceId;
 };
 
@@ -51,6 +52,7 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   aboutMe: "",
   memory: true,
   armEnabled: true,
+  armTapMode: "direct",
   armVoice: "verity_es",
 };
 
