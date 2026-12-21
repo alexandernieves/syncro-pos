@@ -36,6 +36,7 @@ import {
   IconArchive,
   IconArchiveOff,
   IconInbox,
+  IconSparkles,
 } from "@tabler/icons-react";
 import Link from "next/link";
 import { ModeSwitcher } from "@/components/mode-switcher";
@@ -2371,8 +2372,9 @@ export default function SupportChatPage() {
 
                   <AnimatePresence initial={false}>
                     {(chatType === "human" ? messages : aiMessages.filter((m) => m.role !== "screenshot")).map((msg, i) => {
+                      const isNubi = chatType === "human" && Boolean(msg.meta?.fromNubi);
                       const isMe = chatType === "human"
-                        ? (msg.sender ? msg.sender.role !== "syncropos" : msg.senderId === user?.id)
+                        ? (!isNubi && (msg.sender ? msg.sender.role !== "syncropos" : msg.senderId === user?.id))
                         : (msg.role === "user");
                       return (
                         <motion.div
@@ -2387,11 +2389,19 @@ export default function SupportChatPage() {
                             "px-4 py-2.5 rounded-2xl shadow-sm text-sm relative border",
                             isMe
                               ? "bg-card border-border text-foreground rounded-tr-none shadow-md"
-                              : chatType === "ai"
-                                ? "bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-none shadow-md backdrop-blur-xs"
-                                : "bg-primary/10 border-primary/30 text-foreground rounded-tl-none"
+                              : isNubi
+                                ? "border-violet-500/35 bg-gradient-to-br from-violet-500/12 via-cyan-500/8 to-transparent text-foreground rounded-tl-none shadow-md"
+                                : chatType === "ai"
+                                  ? "bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-none shadow-md backdrop-blur-xs"
+                                  : "bg-primary/10 border-primary/30 text-foreground rounded-tl-none"
                           )}>
-                            {chatType === "human" && !isMe && (
+                            {chatType === "human" && isNubi && (
+                              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-violet-600 dark:text-violet-400">
+                                <IconSparkles size={13} />
+                                <span>Nubi ARM · Puente IA</span>
+                              </div>
+                            )}
+                            {chatType === "human" && !isMe && !isNubi && (
                               <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-primary">
                                 <SyncroBadge size={16} />
                                 <span>Syncro · Equipo Syncro</span>

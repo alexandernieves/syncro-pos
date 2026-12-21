@@ -5,7 +5,7 @@ import { createTypingReader, createTypingSender } from "@/lib/typing";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { IconApps, IconArrowsMaximize, IconCheck, IconChecks, IconArrowLeft, IconBookmark, IconBookmarkOff, IconLoader2, IconMessageCircle, IconPaperclip, IconSend, IconX } from "@tabler/icons-react";
+import { IconApps, IconArrowsMaximize, IconCheck, IconChecks, IconArrowLeft, IconBookmark, IconBookmarkOff, IconLoader2, IconMessageCircle, IconPaperclip, IconSend, IconSparkles, IconX } from "@tabler/icons-react";
 import type { Socket } from "socket.io-client";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
@@ -318,6 +318,7 @@ export function SupportChatWidget({ placement = "right", defaultTop = 38 }: { pl
     ? { top: drag.y, left: drag.x, transform: "translate(-50%, -50%)" }
     : { top: `${dock.top}%`, [side]: 0, transform: "translateY(-50%)" };
   const fromSupport = (m: Msg) => m.sender?.role === "syncropos";
+  const fromNubi = (m: Msg) => Boolean((m.meta as Record<string, unknown> | null | undefined)?.fromNubi);
 
   return (
     <>
@@ -470,13 +471,23 @@ export function SupportChatWidget({ placement = "right", defaultTop = 38 }: { pl
             <div className="flex flex-col gap-2">
               {messages.map((m, i) => {
                 const syncro = fromSupport(m);
+                const nubi = !syncro && fromNubi(m);
+                const leftSide = syncro || nubi;
                 const newDay = i === 0 || new Date(messages[i - 1].createdAt).toDateString() !== new Date(m.createdAt).toDateString();
                 return (
                   <div key={m.id ?? i} className="contents">
                     {newDay && <span className="my-1 self-center rounded-full border bg-background px-2.5 py-0.5 text-[10px] text-muted-foreground first-letter:uppercase">{day(m.createdAt)}</span>}
-                    <div className={cn("flex max-w-[85%] flex-col", syncro ? "items-start self-start" : "items-end self-end")}>
-                      <div className={cn("rounded-2xl border px-3 py-2 text-sm", syncro ? "rounded-tl-sm border-primary/30 bg-primary/10" : "rounded-tr-sm bg-card shadow-sm")}>
+                    <div className={cn("flex max-w-[85%] flex-col", leftSide ? "items-start self-start" : "items-end self-end")}>
+                      <div className={cn(
+                        "rounded-2xl border px-3 py-2 text-sm",
+                        nubi
+                          ? "rounded-tl-sm border-violet-500/35 bg-gradient-to-br from-violet-500/12 via-cyan-500/8 to-transparent"
+                          : syncro
+                            ? "rounded-tl-sm border-primary/30 bg-primary/10"
+                            : "rounded-tr-sm bg-card shadow-sm",
+                      )}>
                         {syncro && <p className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold text-primary"><SyncroBadge size={14} /> Syncro</p>}
+                        {nubi && <p className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold text-violet-600 dark:text-violet-400"><IconSparkles size={12} /> Nubi ARM · Puente IA</p>}
                         {m.type === "CARD" && m.meta ? (
                           <ChatCard meta={m.meta} text={m.text} audience="business" />
                         ) : m.type === "IMAGE" ? (
@@ -490,7 +501,7 @@ export function SupportChatWidget({ placement = "right", defaultTop = 38 }: { pl
                         )}
                         <p className="mt-1 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
                           {time(m.createdAt)}
-                          {!syncro && <MessageTicks read={m.isRead} delivered={m.deliveredAt} />}
+                          {!leftSide && <MessageTicks read={m.isRead} delivered={m.deliveredAt} />}
                         </p>
                       </div>
                     </div>

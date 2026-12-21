@@ -41,6 +41,7 @@ export type MascotSettings = {
   armGuardIntentFilter: boolean;
   armAutoExecute: boolean;
   armProactiveVoice: boolean;
+  armWebSearch: boolean;
 };
 
 export const MASCOT_DEFAULTS: MascotSettings = {
@@ -68,6 +69,7 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   armGuardIntentFilter: true,
   armAutoExecute: true,
   armProactiveVoice: true,
+  armWebSearch: true,
 };
 
 const ARM_ROLLBACK_KEY = "syncro_nubi_arm_rollback";

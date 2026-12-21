@@ -51,6 +51,7 @@ type ArmAction = {
     | "edit_client"
     | "register_client_payment"
     | "sync_bcv_rate"
+    | "contact_support"
     | "navigate"
     | "info";
   label: string;

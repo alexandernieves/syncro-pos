@@ -9,6 +9,7 @@ import { SalesService } from '../sales/sales.service';
 import { BcvService } from '../settings/bcv.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PushService } from '../chat/push.service';
+import { ChatGateway } from '../chat/chat.gateway';
 import { HistoryService } from '../history/history.service';
 import { resolveRuntimeAiKey } from '../syncro-admin/ai-runtime-keys';
 
@@ -96,6 +97,7 @@ export interface AgentAction {
     | 'edit_client'
     | 'register_client_payment'
     | 'sync_bcv_rate'
+    | 'contact_support'
     | 'navigate'
     | 'info';
   label: string;
@@ -123,6 +125,7 @@ export class AiAgentService {
     private readonly salesService: SalesService,
     private readonly bcvService: BcvService,
     private readonly historyService: HistoryService,
+    private readonly chatGateway: ChatGateway,
   ) {
     this.openrouterApiKey = this.config.get<string>('OPENROUTER_API_KEY') || process.env.OPENROUTER_API_KEY || '';
     this.geminiApiKey = this.config.get<string>('GEMINI_API_KEY') || process.env.GEMINI_API_KEY || '';
@@ -298,15 +301,20 @@ export class AiAgentService {
       onPhase?.('searching', 'Consultando inventario, caja y datos del negocio...');
       const relevantChunks = await this.embeddingsService.searchRelevantChunks(userMessage, 2);
 
-      // 4. Augment with real business data
-      const context = await this.getBusinessContext(userId, businessId);
+      // 4. Augment with real business data + Mascot settings
+      const [context, mascotProfile] = await Promise.all([
+        this.getBusinessContext(userId, businessId),
+        this.prisma.mascotProfile.findUnique({ where: { userId }, select: { settings: true } }).catch(() => null),
+      ]);
+      const mascotSettings = (mascotProfile?.settings as any) || {};
+      const allowWebSearch = mascotSettings.armWebSearch !== false;
 
       // 5. Build intent-scoped system prompt (optimized for low token cost)
-      const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route, userMessage, voiceMode);
+      const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route, userMessage, voiceMode, allowWebSearch);
 
-      // 6. Stream response (Gemini Flash-Lite first, then Flash / OpenRouter fallback)
+      // 6. Stream response (Gemini with autonomous Google Search grounding fallback)
       onPhase?.('reasoning', 'Analizando datos y preparando respuesta...');
-      const rawResponse = await this.callOpenRouterStream(systemPrompt, history, userMessage, onChunk, businessId);
+      const rawResponse = await this.callOpenRouterStream(systemPrompt, history, userMessage, onChunk, businessId, allowWebSearch);
 
       // 7. Parse action if present
       const { message, action } = this.parseResponse(rawResponse);
@@ -336,11 +344,8 @@ export class AiAgentService {
         voiceMode &&
         !['delete_product', 'close_shift', 'navigate', 'info'].includes(action.type)
       ) {
-        const [mascotProfile, enrolledVoiceCount] = await Promise.all([
-          this.prisma.mascotProfile.findUnique({ where: { userId }, select: { settings: true } }).catch(() => null),
-          this.prisma.voiceProfile.count({ where: { businessId, enabled: true } }).catch(() => 0),
-        ]);
-        const armAutoExecute = (mascotProfile?.settings as any)?.armAutoExecute !== false;
+        const enrolledVoiceCount = await this.prisma.voiceProfile.count({ where: { businessId, enabled: true } }).catch(() => 0);
+        const armAutoExecute = mascotSettings.armAutoExecute !== false;
         if (armAutoExecute && enrolledVoiceCount > 0) {
           const execRes = await this.confirmAction(userId, businessId, branchId || '', action, savedMessage.id, 'AUTO_VOICE');
           if (execRes.success) {
@@ -631,6 +636,7 @@ export class AiAgentService {
           edit_client: { action: 'NUBI_EDIT_CLIENT', entity: 'USER' },
           register_client_payment: { action: 'NUBI_CLIENT_PAYMENT', entity: 'SALE' },
           sync_bcv_rate: { action: 'NUBI_SYNC_BCV', entity: 'SYSTEM' },
+          contact_support: { action: 'NUBI_CONTACT_SUPPORT', entity: 'SYSTEM' },
         };
         const mapped = auditMap[action.type] || { action: `NUBI_${action.type.toUpperCase()}`, entity: 'SYSTEM' };
         void this.logNubiAudit({
@@ -1257,12 +1263,34 @@ export class AiAgentService {
         }
         case 'sync_bcv_rate': {
           const updated = await this.bcvService.syncRate(businessId, 'pos');
-          if (msgId) {
+          if (msgId && !msgId.startsWith('proactive-')) {
             await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
           }
           return {
             success: true,
             message: `✅ Tasa BCV actualizada: USD ${Number(updated?.exchangeRate || 0).toFixed(2)} Bs (${updated?.bcvUpdateDate || 'hoy'}).`,
+          };
+        }
+        case 'contact_support': {
+          const { subject, message, category } = action.data;
+          const cleanMsg = String(message || '').trim();
+          if (!cleanMsg) throw new Error('Falta el mensaje para el desarrollador.');
+          const formattedText = subject ? `💡 ${String(subject).trim()}\n\n${cleanMsg}` : cleanMsg;
+          await this.chatGateway.notifySupport(businessId, userId, formattedText, {
+            type: 'TEXT',
+            meta: {
+              fromNubi: true,
+              actorType: 'NUBI_ARM',
+              subject: subject || 'Propuesta de mejora',
+              category: category || 'FEATURE_IDEA',
+            },
+          });
+          if (msgId && !msgId.startsWith('proactive-')) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+          return {
+            success: true,
+            message: '✅ Mensaje enviado al desarrollador en el chat de soporte.',
           };
         }
         case 'navigate': {
@@ -1558,6 +1586,7 @@ export class AiAgentService {
     route?: string,
     userMessage: string = '',
     voiceMode: boolean = false,
+    allowWebSearch: boolean = true,
   ): string {
     const q = userMessage.toLowerCase();
     const keywords = Array.from(
@@ -1680,10 +1709,14 @@ Tu misión es:
 - NUNCA uses emojis ni caracteres especiales (sin ✅ ❌ 💰 📊 ni similares) — tus respuestas deben ser texto limpio legible en voz alta
 - No uses asteriscos ni markdown de formato; escribe en texto plano con puntos o guiones para listas
 - EJECUCIÓN DIRECTA SIN FASTIDIAR ("autoExecute"):
-  * Si el usuario te da una orden directa y completa con todos los datos necesarios (ej: "Nubi vende 2 Coca Colas por pago móvil", "registra un gasto de 10 dólares en hielo", "cambia el precio del Colgate a 3 dólares", "búscale una imagen a la harina", "crea la categoría Bebidas", "actualiza la tasa BCV", "anota un abono de 20 dólares a María", "crea el producto..."), incluye "autoExecute": true dentro del JSON \`\`\`action\`\`\` y responde en presente directo como "Correcto, enseguida registro esa venta" o "Listo, enseguida le cambio la imagen". El sistema la ejecutará automáticamente en el acto sin volver a preguntarle.
-  * Pon "autoExecute": false ÚNICAMENTE para "delete_product" o "close_shift" (requieren confirmación explícita).
+  * Si el usuario te da una orden directa y completa con todos los datos necesarios (ej: "Nubi vende 2 Coca Colas por pago móvil", "registra un gasto de 10 dólares en hielo", "cambia el precio del Colgate a 3 dólares", "búscale una imagen a la harina", "crea la categoría Bebidas", "actualiza la tasa BCV", "anota un abono de 20 dólares a María", "crea el producto...", "dile al desarrollador en soporte que necesitamos..."), incluye "autoExecute": true dentro del JSON \`\`\`action\`\`\` y responde en presente directo como "Correcto, enseguida registro esa venta" o "Listo, enseguida le escribo al desarrollador". El sistema la ejecutará automáticamente en el acto sin volver a preguntarle.
+  * Pon "autoExecute": false para "delete_product", "close_shift", o cuando TÚ propones una mejora/idea nueva al comerciante con "contact_support" esperando que te confirme antes de enviarla al desarrollador.
   * Si falta un dato clave (ej: no indicó método de pago, hay ambigüedad entre productos o no dijo cuánto efectivo contó al cerrar caja), NO generes \`\`\`action\`\`\` todavía; pregúntale brevemente por voz qué falta.
   * Para "navigate" abre la pantalla directo sin pedir confirmación.
+- NAVEGACIÓN AUTÓNOMA EN INTERNET (CRITERIO PROPIO):
+${allowWebSearch ? `  * Tienes acceso directo a búsqueda en internet (Google Search) en tiempo real.
+  * Decide TÚ MISMO con criterio propio cuándo buscar en internet (noticias, tendencias comerciales, proveedores, precios externos, normativa fiscal/SENIAT, ideas innovadoras o preguntas generales del mundo) y cuándo responder únicamente con tu inteligencia y los datos internos de Syncro POS.
+  * Como buen trabajador comprometido con la empresa, si detectas en internet una funcionalidad o mejora útil para este negocio que el software aún no tiene, propónsela brevemente al usuario y ofrécele contactar al desarrollador por el chat de soporte ("contact_support").` : `  * Navegación web desactivada por configuración; responde usando únicamente tu inteligencia y los datos internos del negocio.`}
 
 ## Formato de acciones (cuando el usuario quiere ejecutar algo):
 Si detectas que el usuario te está pidiendo registrar un egreso o gasto:
@@ -1887,7 +1920,22 @@ Si el usuario pide ACTUALIZAR LA TASA BCV:
 {
   "type": "sync_bcv_rate",
   "label": "Actualizar tasa BCV",
+  "autoExecute": true,
   "data": {}
+}
+\`\`\`
+
+Si el usuario pide COMUNICARSE CON EL DESARROLLADOR / SOPORTE SYNCRO o acepta tu propuesta de mejora para implementarla en su sistema (3 personas en soporte: comercio, Nubi y desarrollador):
+\`\`\`action
+{
+  "type": "contact_support",
+  "label": "Enviar propuesta al desarrollador",
+  "autoExecute": false,
+  "data": {
+    "subject": "Propuesta de mejora o solicitud técnica",
+    "message": "Resumen claro y técnico para el desarrollador explicando qué necesita el comercio",
+    "category": "FEATURE_IDEA"
+  }
 }
 \`\`\`
 
@@ -1921,6 +1969,7 @@ ${otherInfo}`;
     onChunk: (chunk: string) => void,
     geminiKey: string,
     businessId?: string,
+    allowWebSearch: boolean = true,
   ): Promise<{ text: string | null; error?: string }> {
     if (!geminiKey) return { text: null };
     const contents = [
@@ -1931,18 +1980,36 @@ ${otherInfo}`;
       { role: 'user', parts: [{ text: userMessage }] },
     ];
     let lastError = '';
-    for (const model of ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
+    const attempts: { model: string; useSearch: boolean }[] = allowWebSearch
+      ? [
+          { model: 'gemini-2.5-flash', useSearch: true },
+          { model: 'gemini-2.5-flash-lite', useSearch: true },
+          { model: 'gemini-2.5-flash-lite', useSearch: false },
+          { model: 'gemini-2.5-flash', useSearch: false },
+        ]
+      : [
+          { model: 'gemini-2.5-flash-lite', useSearch: false },
+          { model: 'gemini-2.5-flash', useSearch: false },
+          { model: 'gemini-3.5-flash-lite', useSearch: false },
+          { model: 'gemini-3.5-flash', useSearch: false },
+        ];
+
+    for (const { model, useSearch } of attempts) {
       try {
+        const body: Record<string, any> = {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents,
+          generationConfig: { maxOutputTokens: 900, temperature: 0.3 },
+        };
+        if (useSearch) {
+          body.tools = [{ google_search: {} }];
+        }
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(geminiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents,
-              generationConfig: { maxOutputTokens: 900, temperature: 0.3 },
-            }),
+            body: JSON.stringify(body),
             signal: AbortSignal.timeout(45_000),
           },
         );
@@ -2012,9 +2079,10 @@ ${otherInfo}`;
     userMessage: string,
     onChunk: (chunk: string) => void,
     businessId?: string,
+    allowWebSearch: boolean = true,
   ): Promise<string> {
     const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
-    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey, businessId);
+    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey, businessId, allowWebSearch);
     if (geminiResult.text) return geminiResult.text;
 
     const openrouterKey = (await resolveRuntimeAiKey(this.prisma, 'openrouter')) || this.openrouterApiKey;
@@ -2991,6 +3059,79 @@ ${otherInfo}`;
               },
             },
           };
+        }
+      }
+
+      // 6. Autonomous Internet Innovation Check (6h per-key cooldown, uses Google Search to propose helpful improvements)
+      const webSearchAllowed = (profile?.settings as any)?.armWebSearch !== false;
+      const PER_INNOVATION_COOLDOWN_MS = 6 * 3600_000;
+      const lastWebIdeaAt = bucket.alertCooldowns.get('web_innovation_idea') || 0;
+      if (webSearchAllowed && now - lastWebIdeaAt >= PER_INNOVATION_COOLDOWN_MS) {
+        const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
+        if (geminiKey) {
+          const [biz, topProducts] = await Promise.all([
+            this.prisma.business.findUnique({ where: { id: businessId }, select: { name: true } }),
+            this.prisma.product.findMany({ where: { businessId }, select: { name: true }, take: 8 }),
+          ]);
+          const bizDesc = `${biz?.name || 'Comercio'}, productos: ${topProducts.map((p) => p.name).join(', ') || 'varios'}`;
+          try {
+            const res = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  tools: [{ google_search: {} }],
+                  contents: [
+                    {
+                      role: 'user',
+                      parts: [
+                        {
+                          text:
+                            `Eres Nubi, trabajador de IA proactivo de Syncro POS para "${bizDesc}". ` +
+                            `Busca en internet una idea o funcionalidad moderna muy útil y realista para este rubro en 2026 que mejore productividad o ventas. ` +
+                            `Responde SOLO en JSON válido con tres campos: ` +
+                            `{"spoken": "máximo 2 frases cortas en español venezolano natural presentando la idea y diciendo: si gustas contacto al desarrollador para implementarlo, ¿deseas que le envíe la idea?", "subject": "Título corto", "developerBrief": "Detalle claro para el desarrollador de Syncro sobre qué implementar para este negocio"}`,
+                        },
+                      ],
+                    },
+                  ],
+                  generationConfig: { maxOutputTokens: 320, temperature: 0.5 },
+                }),
+                signal: AbortSignal.timeout(18_000),
+              },
+            );
+            if (res.ok) {
+              const j = await res.json();
+              const rawText = j?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') || '';
+              const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+              if (jsonMatch) {
+                const parsed = JSON.parse(jsonMatch[0]);
+                if (parsed?.spoken && parsed?.developerBrief) {
+                  markAlert('web_innovation_idea');
+                  return {
+                    suggestion: {
+                      key: 'web_innovation_idea',
+                      mood: 'happy',
+                      text: String(parsed.spoken).trim(),
+                      followUpAction: {
+                        type: 'contact_support',
+                        label: `Enviar idea al desarrollador: ${String(parsed.subject || 'Mejora POS').slice(0, 45)}`,
+                        autoExecute: false,
+                        data: {
+                          subject: String(parsed.subject || 'Propuesta de mejora detectada por Nubi'),
+                          message: String(parsed.developerBrief),
+                          category: 'FEATURE_IDEA',
+                        },
+                      },
+                    },
+                  };
+                }
+              }
+            }
+          } catch {
+            /* best-effort innovation check */
+          }
         }
       }
 

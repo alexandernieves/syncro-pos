@@ -15,6 +15,7 @@ import {
   IconRefresh,
   IconSearch,
   IconSend,
+  IconSparkles,
   IconUserCircle,
   IconX,
 } from "@tabler/icons-react";
@@ -456,13 +457,39 @@ export default function SyncroAdminChatPage() {
               <div className="flex flex-col gap-2">
                 {messages.map((m, i) => {
                   const isMe = mine(m);
+                  const isNubi = !isMe && Boolean(m.meta?.fromNubi);
                   const newDay = i === 0 || new Date(messages[i - 1].createdAt).toDateString() !== new Date(m.createdAt).toDateString();
                   return (
                     <React.Fragment key={m.id ?? i}>
                       {newDay && <span className="my-2 self-center rounded-full border bg-background px-3 py-1 text-[11px] text-muted-foreground first-letter:uppercase">{dayLabel(m.createdAt)}</span>}
                       <div className={cn("flex max-w-[75%] flex-col", isMe ? "self-end items-end" : "self-start items-start")}>
-                        <span className={cn("mb-1 text-[11px]", isMe ? "mr-1 font-medium text-primary" : "ml-1 text-muted-foreground")}>{isMe ? `Equipo Syncro${m.sender?.name ? ` · ${m.sender.name}` : ""}` : m.sender?.name ?? "Cliente"}</span>
-                        <div className={cn("rounded-2xl px-4 py-2.5 text-sm shadow-sm", isMe ? "rounded-br-sm border border-primary/30 bg-primary/10" : "rounded-bl-sm border bg-card")}>
+                        <span className={cn(
+                          "mb-1 flex items-center gap-1 text-[11px]",
+                          isMe
+                            ? "mr-1 font-medium text-primary"
+                            : isNubi
+                              ? "ml-1 font-semibold text-violet-600 dark:text-violet-400"
+                              : "ml-1 text-muted-foreground",
+                        )}>
+                          {isMe ? (
+                            `Equipo Syncro${m.sender?.name ? ` · ${m.sender.name}` : ""}`
+                          ) : isNubi ? (
+                            <>
+                              <IconSparkles size={12} />
+                              <span>Nubi ARM · Vía {m.sender?.name ?? "Comercio"}</span>
+                            </>
+                          ) : (
+                            m.sender?.name ?? "Cliente"
+                          )}
+                        </span>
+                        <div className={cn(
+                          "rounded-2xl px-4 py-2.5 text-sm shadow-sm",
+                          isMe
+                            ? "rounded-br-sm border border-primary/30 bg-primary/10"
+                            : isNubi
+                              ? "rounded-bl-sm border border-violet-500/35 bg-gradient-to-br from-violet-500/12 via-cyan-500/8 to-transparent"
+                              : "rounded-bl-sm border bg-card",
+                        )}>
                           {renderContent(m, isMe)}
                           {m.type !== "AUDIO" && m.type !== "audio" && (
                             <div className={cn("mt-1 flex items-center gap-1 text-[10px]", isMe ? "justify-end text-muted-foreground" : "text-muted-foreground")}>

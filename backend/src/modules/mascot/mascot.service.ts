@@ -45,6 +45,8 @@ export const MASCOT_DEFAULTS = {
   armAutoExecute: true,
   /** Allow Nubi to speak proactive business alerts with its own judgment */
   armProactiveVoice: true,
+  /** Allow Nubi to autonomously decide when to browse Google Search in real time */
+  armWebSearch: true,
 };
 export type MascotSettings = typeof MASCOT_DEFAULTS;
 

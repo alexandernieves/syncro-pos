@@ -219,6 +219,14 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => save({ armProactiveVoice: v }, v ? "Iniciativa proactiva activada" : "Iniciativa proactiva apagada")}
           />
         </Row>
+        <Row title="Navegación autónoma en internet" description="Nubi decide por criterio propio cuándo buscar en internet en tiempo real (tendencias, precios, ideas para tu negocio) y cuándo usar solo su IA." htmlFor="m-arm-web">
+          <Switch
+            id="m-arm-web"
+            checked={settings.armWebSearch !== false}
+            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
+            onCheckedChange={(v) => save({ armWebSearch: v }, v ? "Navegación autónoma en internet activada" : "Solo IA local y datos del negocio")}
+          />
+        </Row>
         <VoiceBiometricsCard sensitivity={(settings.armVoiceSensitivity || "balanced") as VoiceSensitivity} />
         {raasUsage && (
           <div className="grid grid-cols-2 gap-2.5 px-5 py-4 sm:grid-cols-4">
