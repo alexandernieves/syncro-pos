@@ -734,25 +734,42 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
             }
           }
         }
-        const model = listed.find((n) => n.includes('2.5-flash-lite')) || listed.find((n) => n.includes('flash')) || 'gemini-2.5-flash-lite';
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: 'Responde OK' }] }],
-              generationConfig: {
-                maxOutputTokens: 16,
-                ...(model.startsWith('gemini-2.5-') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-              },
-            }),
-            signal: AbortSignal.timeout(12_000),
-          },
+        const candidates = Array.from(
+          new Set([
+            ...listed.filter((n) => n.includes('3.5-flash-lite')),
+            ...listed.filter((n) => n.includes('3.5-flash')),
+            ...listed.filter((n) => /gemini-3/.test(n) && n.includes('flash')),
+            ...listed.filter((n) => n.includes('flash-lite')),
+            ...listed.filter((n) => n.includes('flash')),
+            'gemini-3.5-flash-lite',
+            'gemini-3.5-flash',
+            'gemini-flash-latest',
+            'gemini-2.5-flash-lite',
+          ]),
         );
-        if (res.ok) return { configured: true, ok: true, detail: `OK (${model} activo)` };
-        const err = await res.json().catch(() => null);
-        return { configured: true, ok: false, detail: `HTTP ${res.status} (${model}): ${err?.error?.message || 'Error de Gemini'}` };
+        let lastErrText = '';
+        for (const model of candidates.slice(0, 6)) {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: 'Responde OK' }] }],
+                generationConfig: {
+                  maxOutputTokens: 16,
+                  ...(model.startsWith('gemini-2.5-') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+                },
+              }),
+              signal: AbortSignal.timeout(12_000),
+            },
+          );
+          if (res.ok) return { configured: true, ok: true, detail: `OK (${model} activo)` };
+          const err = await res.json().catch(() => null);
+          lastErrText = `HTTP ${res.status} (${model}): ${err?.error?.message || 'Error de Gemini'}`;
+          if (res.status !== 404) break;
+        }
+        return { configured: true, ok: false, detail: lastErrText || 'Error de Gemini' };
       } catch (e: any) {
         return { configured: true, ok: false, detail: e?.message || 'Error de red' };
       }

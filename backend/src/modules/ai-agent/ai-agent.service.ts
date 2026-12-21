@@ -114,6 +114,7 @@ export class AiAgentService {
   private readonly ttsCache = new Map<string, { buf: Buffer; at: number }>();
   private readonly proactiveVoiceCooldowns = new Map<string, { lastAt: number; alertCooldowns: Map<string, number> }>();
   private readonly geminiModelsCache = new Map<string, { at: number; models: string[] }>();
+  private readonly deprecatedGeminiModels = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -1998,15 +1999,50 @@ ${otherInfo}`;
     return contents;
   }
 
+  private markGeminiModelStatus(model: string, status: number) {
+    if (status === 404) {
+      this.deprecatedGeminiModels.add(model);
+      this.geminiModelsCache.clear();
+    }
+  }
+
+  private rankGeminiModel(name: string, preferLite: boolean): number {
+    let verScore = 12;
+    if (name.includes('3.6')) verScore = 0;
+    else if (name.includes('3.5')) verScore = 1;
+    else if (/gemini-3([.-]|$)/.test(name)) verScore = 2;
+    else if (name.endsWith('-latest')) verScore = 3;
+    else if (name.includes('2.5')) verScore = 8;
+
+    const roleScore = preferLite
+      ? name.includes('flash-lite')
+        ? 0
+        : name.includes('flash')
+          ? 0.2
+          : name.includes('pro')
+            ? 0.6
+            : 0.9
+      : name.includes('flash-lite')
+        ? 0.2
+        : name.includes('flash')
+          ? 0
+          : name.includes('pro')
+            ? 0.6
+            : 0.9;
+
+    const previewPenalty = /preview|exp/.test(name) ? 0.05 : 0;
+    return verScore + roleScore + previewPenalty;
+  }
+
   private async discoverGeminiModels(geminiKey: string): Promise<string[]> {
     const cacheKey = geminiKey.slice(-10);
     const cached = this.geminiModelsCache.get(cacheKey);
     if (cached && Date.now() - cached.at < 10 * 60_000) {
-      return cached.models;
+      return cached.models.filter((m) => !this.deprecatedGeminiModels.has(m));
     }
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(geminiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(geminiKey)}`,
         { signal: AbortSignal.timeout(8_000) },
       );
       if (!res.ok) return [];
@@ -2018,19 +2054,31 @@ ${otherInfo}`;
         .filter(
           (name) =>
             name.startsWith('gemini-') &&
-            !/embedding|tts|image|robotics|aqa|bisheng|gemini-1\.|gemini-2\.0/.test(name),
+            !this.deprecatedGeminiModels.has(name) &&
+            !/embedding|tts|image|robotics|aqa|bisheng|nano-banana|veo|lyria|gemma|gemini-1\.|gemini-2\.0/.test(name),
         )
-        .sort((a, b) => {
-          const score = (n: string) =>
-            (n.includes('flash-lite') ? 0 : n.includes('flash') ? 1 : n.includes('pro') ? 2 : 3) +
-            (n.includes('2.5') ? 0 : 10);
-          return score(a) - score(b);
-        });
+        .sort((a, b) => this.rankGeminiModel(a, false) - this.rankGeminiModel(b, false));
       this.geminiModelsCache.set(cacheKey, { at: Date.now(), models: valid });
       return valid;
     } catch {
       return [];
     }
+  }
+
+  private async getGeminiCandidateModels(geminiKey: string, preferLite: boolean = false): Promise<string[]> {
+    const discovered = await this.discoverGeminiModels(geminiKey).catch(() => [] as string[]);
+    const defaults = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash',
+      'gemini-flash-latest',
+      'gemini-flash-lite-latest',
+      'gemini-2.5-flash-lite',
+      'gemini-2.5-flash',
+    ];
+    return Array.from(new Set([...discovered, ...defaults]))
+      .filter((m) => !this.deprecatedGeminiModels.has(m))
+      .sort((a, b) => this.rankGeminiModel(a, preferLite) - this.rankGeminiModel(b, preferLite))
+      .slice(0, 8);
   }
 
   private async callGeminiStream(
@@ -2045,18 +2093,22 @@ ${otherInfo}`;
     if (!geminiKey) return { text: null };
     const contents = this.buildGeminiContents(history, userMessage);
     const errors: string[] = [];
+    const candidates = await this.getGeminiCandidateModels(geminiKey, !allowWebSearch);
+    const primaryModel = candidates[0] || 'gemini-3.5-flash';
+    const secondaryModel = candidates[1] || candidates[0] || 'gemini-3.5-flash-lite';
     const attempts: { model: string; useSearch: boolean }[] = allowWebSearch
       ? [
-          { model: 'gemini-2.5-flash', useSearch: true },
-          { model: 'gemini-2.5-flash', useSearch: false },
-          { model: 'gemini-2.5-flash-lite', useSearch: false },
+          { model: primaryModel, useSearch: true },
+          { model: primaryModel, useSearch: false },
+          ...(secondaryModel !== primaryModel ? [{ model: secondaryModel, useSearch: false }] : []),
         ]
       : [
-          { model: 'gemini-2.5-flash-lite', useSearch: false },
-          { model: 'gemini-2.5-flash', useSearch: false },
+          { model: primaryModel, useSearch: false },
+          ...(secondaryModel !== primaryModel ? [{ model: secondaryModel, useSearch: false }] : []),
         ];
 
     for (const { model, useSearch } of attempts) {
+      if (this.deprecatedGeminiModels.has(model)) continue;
       let attemptErr = '';
       try {
         const generationConfig: Record<string, any> = {
@@ -2084,6 +2136,7 @@ ${otherInfo}`;
           },
         );
         if (!res.ok || !res.body) {
+          this.markGeminiModelStatus(model, res.status);
           const errText = await res.text().catch(() => '');
           attemptErr = `HTTP ${res.status} (${model}${useSearch ? '+search' : ''})${errText ? `: ${errText.slice(0, 140)}` : ''}`;
           errors.push(attemptErr);
@@ -2158,14 +2211,12 @@ ${otherInfo}`;
       }
     }
 
-    // Dynamic model discovery + non-streaming fallback so deprecated model names never lock Nubi out
-    const discovered = await this.discoverGeminiModels(geminiKey);
-    const fallbackModels = Array.from(
-      new Set([...discovered.slice(0, 4), 'gemini-2.5-flash-lite', 'gemini-2.5-flash']),
-    );
+    // Dynamic model discovery + non-streaming fallback across all live candidates
+    const fallbackModels = await this.getGeminiCandidateModels(geminiKey, true);
     for (const model of fallbackModels) {
+      if (this.deprecatedGeminiModels.has(model)) continue;
       try {
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => setTimeout(r, 250));
         const generationConfig: Record<string, any> = { maxOutputTokens: 1000, temperature: 0.3 };
         if (model.startsWith('gemini-2.5-')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
         const res = await fetch(
@@ -2182,6 +2233,7 @@ ${otherInfo}`;
           },
         );
         if (!res.ok) {
+          this.markGeminiModelStatus(model, res.status);
           const errText = await res.text().catch(() => '');
           errors.push(`HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`);
           continue;
@@ -2197,7 +2249,7 @@ ${otherInfo}`;
       }
     }
 
-    return { text: null, error: errors[0] || undefined };
+    return { text: null, error: errors[errors.length - 1] || errors[0] || undefined };
   }
 
   private async callOpenRouterStream(
@@ -2327,10 +2379,10 @@ ${otherInfo}`;
     let lastGeminiErr = '';
     if (geminiKey) {
       const contents = this.buildGeminiContents(history, userMessage);
-      const discovered = await this.discoverGeminiModels(geminiKey).catch(() => [] as string[]);
-      const candidateModels = Array.from(new Set(['gemini-2.5-flash-lite', 'gemini-2.5-flash', ...discovered.slice(0, 3)]));
+      const candidateModels = await this.getGeminiCandidateModels(geminiKey, true);
       const errors: string[] = [];
       for (const model of candidateModels) {
+        if (this.deprecatedGeminiModels.has(model)) continue;
         try {
           const generationConfig: Record<string, any> = { maxOutputTokens: 1000, temperature: 0.3 };
           if (model.startsWith('gemini-2.5-')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -2348,6 +2400,7 @@ ${otherInfo}`;
             },
           );
           if (!res.ok) {
+            this.markGeminiModelStatus(model, res.status);
             const errText = await res.text().catch(() => '');
             errors.push(`HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`);
             if (res.status === 429 || res.status === 503) {
@@ -2619,9 +2672,9 @@ ${otherInfo}`;
         'Devuelve SOLO la transcripción limpia sin comillas ni explicaciones. Si únicamente hay ruido ambiental o televisor lejano sin una frase dirigida a Nubi, responde exactamente: SIN_VOZ';
     let lastError = '';
 
-    const discovered = await this.discoverGeminiModels(geminiKey).catch(() => [] as string[]);
-    const sttModels = Array.from(new Set(['gemini-2.5-flash-lite', 'gemini-2.5-flash', ...discovered.slice(0, 2)]));
+    const sttModels = await this.getGeminiCandidateModels(geminiKey, true);
     for (const model of sttModels) {
+      if (this.deprecatedGeminiModels.has(model)) continue;
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
@@ -2644,6 +2697,7 @@ ${otherInfo}`;
           },
         );
         if (!res.ok) {
+          this.markGeminiModelStatus(model, res.status);
           const errText = await res.text().catch(() => '');
           lastError = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`;
           this.logger.warn(`transcribeVoiceInput ${lastError}`);
@@ -3300,34 +3354,39 @@ ${otherInfo}`;
             this.prisma.product.findMany({ where: { businessId }, select: { name: true }, take: 8 }),
           ]);
           const bizDesc = `${biz?.name || 'Comercio'}, productos: ${topProducts.map((p) => p.name).join(', ') || 'varios'}`;
-          try {
-            const res = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  tools: [{ google_search: {} }],
-                  contents: [
-                    {
-                      role: 'user',
-                      parts: [
-                        {
-                          text:
-                            `Eres Nubi, trabajador de IA proactivo de Syncro POS para "${bizDesc}". ` +
-                            `Busca en internet una idea o funcionalidad moderna muy útil y realista para este rubro en 2026 que mejore productividad o ventas. ` +
-                            `Responde SOLO en JSON válido con tres campos: ` +
-                            `{"spoken": "máximo 2 frases cortas en español venezolano natural presentando la idea y diciendo: si gustas contacto al desarrollador para implementarlo, ¿deseas que le envíe la idea?", "subject": "Título corto", "developerBrief": "Detalle claro para el desarrollador de Syncro sobre qué implementar para este negocio"}`,
-                        },
-                      ],
-                    },
-                  ],
-                  generationConfig: { maxOutputTokens: 320, temperature: 0.5 },
-                }),
-                signal: AbortSignal.timeout(18_000),
-              },
-            );
-            if (res.ok) {
+          const proCandidates = await this.getGeminiCandidateModels(geminiKey, false);
+          for (const model of proCandidates.slice(0, 3)) {
+            try {
+              const res = await fetch(
+                `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    tools: [{ google_search: {} }],
+                    contents: [
+                      {
+                        role: 'user',
+                        parts: [
+                          {
+                            text:
+                              `Eres Nubi, trabajador de IA proactivo de Syncro POS para "${bizDesc}". ` +
+                              `Busca en internet una idea o funcionalidad moderna muy útil y realista para este rubro en 2026 que mejore productividad o ventas. ` +
+                              `Responde SOLO en JSON válido con tres campos: ` +
+                              `{"spoken": "máximo 2 frases cortas en español venezolano natural presentando la idea y diciendo: si gustas contacto al desarrollador para implementarlo, ¿deseas que le envíe la idea?", "subject": "Título corto", "developerBrief": "Detalle claro para el desarrollador de Syncro sobre qué implementar para este negocio"}`,
+                          },
+                        ],
+                      },
+                    ],
+                    generationConfig: { maxOutputTokens: 320, temperature: 0.5 },
+                  }),
+                  signal: AbortSignal.timeout(18_000),
+                },
+              );
+              if (!res.ok) {
+                this.markGeminiModelStatus(model, res.status);
+                continue;
+              }
               const j = await res.json();
               const rawText = j?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') || '';
               const jsonMatch = rawText.match(/\{[\s\S]*\}/);
@@ -3354,9 +3413,10 @@ ${otherInfo}`;
                   };
                 }
               }
+              break;
+            } catch {
+              /* best-effort innovation check */
             }
-          } catch {
-            /* best-effort innovation check */
           }
         }
       }
