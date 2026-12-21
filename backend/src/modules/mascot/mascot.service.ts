@@ -32,7 +32,7 @@ export const MASCOT_DEFAULTS = {
   /** Tap behavior: 'direct' (Touch-to-Talk sin abrir chat) | 'chat' (abrir panel de chat) */
   armTapMode: 'direct',
   /** Preferred Fish Audio Spanish voice preset for Nubi ARM */
-  armVoice: 'verity_es',
+  armVoice: 'custom_nubi',
   /** Continuous conversational loop after Nubi finishes speaking */
   armContinuous: true,
   /** Voice biometric guard mode: wake autonomously for enrolled voices without tapping */
@@ -53,7 +53,7 @@ const CHOICES: Partial<Record<keyof MascotSettings, string[]>> = {
   emoji: ['less', 'default', 'more'],
   length: ['short', 'default', 'detailed'],
   armTapMode: ['direct', 'chat'],
-  armVoice: ['verity_es', 'verity', 'chica', 'fernando', 'adam'],
+  armVoice: ['custom_nubi', 'verity_es', 'verity', 'chica', 'fernando', 'adam'],
   armVoiceSensitivity: ['strict', 'balanced', 'flexible'],
 };
 

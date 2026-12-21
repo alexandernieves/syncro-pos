@@ -170,7 +170,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
   const historyLoaded = useRef(false);
 
   const routeInfo = useMemo(() => routeContextInfo(pathname), [pathname]);
-  const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "verity_es";
+  const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "custom_nubi";
   const sensitivity: VoiceSensitivity = (settings?.armVoiceSensitivity as VoiceSensitivity) || "balanced";
   const name = settings?.name || "Nubi";
 

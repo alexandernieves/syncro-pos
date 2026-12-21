@@ -1745,17 +1745,20 @@ ${otherInfo}`;
     const fishKey = (await resolveRuntimeAiKey(this.prisma, 'fish')) || this.config.get<string>('FISH_AUDIO_API_KEY') || process.env.FISH_AUDIO_API_KEY || '';
     if (fishKey) {
       const fishVoices: Record<string, string> = {
+        custom_nubi: 'dc0746cd45dd40deb6bca32dc87fd7f5', // Voz seleccionada por el usuario
         verity_es: '5e503fc64ded446a9f8636b6009db547', // Verity español (amigable y segura para asistentes)
         verity: '692eb1e1023242219dc8caae8c56fb12',    // Verity (#1 conversacional en Fish Audio)
         chica: '35929683c49c4ec0bf779dc07d22620b',     // Chica (joven, clara y energética en español)
         fernando: '1fb9a295ef7047eb9ae334b779567f9d',  // Fernando Martinez (voz masculina Syncro)
         adam: '785d81f7fff943849fc0f077212f7cbd',      // Adam (voz masculina ejecutiva)
       };
+      const directId = voiceKey && /^[a-f0-9]{32}$/i.test(voiceKey.trim()) ? voiceKey.trim() : null;
       const referenceId =
+        directId ||
         (voiceKey && fishVoices[voiceKey]) ||
         this.config.get<string>('FISH_AUDIO_ARM_VOICE_ID') ||
         process.env.FISH_AUDIO_ARM_VOICE_ID ||
-        fishVoices.verity_es;
+        fishVoices.custom_nubi;
 
       const cacheKey = `${referenceId}:${cleanedText.toLowerCase()}`;
       const cached = this.ttsCache.get(cacheKey);

@@ -162,7 +162,7 @@ export function MascotSettingsPanel() {
         <Row title="Voz de Nubi (Fish Audio)" description="Voz usada cuando Nubi te habla dentro del punto de venta." htmlFor="m-arm-voice">
           <Choice
             id="m-arm-voice"
-            value={settings.armVoice || "verity_es"}
+            value={settings.armVoice || "custom_nubi"}
             onChange={(v) => save({ armVoice: v as ArmVoiceId }, "Voz de Nubi actualizada")}
             options={ARM_VOICES.map((v) => ({ value: v.id, label: v.label }))}
           />

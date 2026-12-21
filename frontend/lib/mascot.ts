@@ -4,11 +4,12 @@ import { useEffect, useSyncExternalStore } from "react";
 import { apiFetch } from "@/lib/api";
 
 /** What the merchant tunes in Configuración → Mascota (mirrors the backend defaults). */
-export type ArmVoiceId = "verity_es" | "verity" | "chica" | "fernando" | "adam";
+export type ArmVoiceId = "custom_nubi" | "verity_es" | "verity" | "chica" | "fernando" | "adam";
 export type VoiceSensitivity = "strict" | "balanced" | "flexible";
 
 export const ARM_VOICES: { id: ArmVoiceId; label: string; desc: string }[] = [
-  { id: "verity_es", label: "Verity Español (Tendencia · Recomendada)", desc: "Voz femenina amigable y segura para asistentes" },
+  { id: "custom_nubi", label: "Voz Principal Nubi (dc0746cd · Activa)", desc: "Voz personalizada seleccionada en Fish Audio" },
+  { id: "verity_es", label: "Verity Español", desc: "Voz femenina amigable y segura para asistentes" },
   { id: "verity", label: "Verity (#1 Conversacional)", desc: "Voz femenina expresiva y enérgica" },
   { id: "chica", label: "Chica (Joven y clara)", desc: "Voz española brillante y ágil" },
   { id: "fernando", label: "Fernando Martínez", desc: "Voz masculina amigable de Syncro" },
@@ -58,7 +59,7 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   memory: true,
   armEnabled: true,
   armTapMode: "direct",
-  armVoice: "verity_es",
+  armVoice: "custom_nubi",
   armContinuous: true,
   armVoiceGuard: true,
   armVoiceSensitivity: "balanced",

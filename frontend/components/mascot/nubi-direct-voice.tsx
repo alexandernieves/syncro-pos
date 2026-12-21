@@ -126,7 +126,7 @@ export function NubiDirectVoice() {
   const actionDoneRef = useRef(actionDone);
   actionDoneRef.current = actionDone;
 
-  const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "verity_es";
+  const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "custom_nubi";
   const sensitivity: VoiceSensitivity = (settings?.armVoiceSensitivity as VoiceSensitivity) || "balanced";
   const guardIntentFilter = settings?.armGuardIntentFilter !== false;
 
