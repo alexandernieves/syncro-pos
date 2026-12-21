@@ -643,7 +643,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
           style={{ width: SIZE, height: SIZE }}
         >
           <span ref={bodyRef} className="block will-change-transform" style={{ transformOrigin: "50% 60%" }}>
-            <SyncroAvatar size={SIZE} title="" emotion={mood ?? armMood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined)} outfit={outfit} orbState={armActive && outfit === "none" ? armOrbState : null} />
+            <SyncroAvatar size={SIZE} title="" emotion={mood ?? armMood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined)} outfit={outfit} orbState={armActive ? armOrbState : null} />
           </span>
           {unread > 0 && (
             <span className={cn("absolute bottom-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground ring-2 ring-background", onRight ? "left-0" : "right-0")}>

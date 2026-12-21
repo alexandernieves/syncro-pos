@@ -973,8 +973,8 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
       actor.current.visible = true;
     }
 
-    // ── Translucent Thinking Orbs core (active only while thinking/searching/working, never in idle) ──
-    const orbOn = !!orbState && orbState !== "idle" && outfit === "none";
+    // ── Translucent Thinking Orbs core (active only while thinking/searching/working; works on all outfits) ──
+    const orbOn = !!orbState && orbState !== "idle";
     const wantTrans = orbOn;
     if (mat.skin.transparent !== wantTrans) {
       mat.skin.transparent = wantTrans;
@@ -982,14 +982,25 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
       mat.skin.depthWrite = !wantTrans;
       mat.skin.needsUpdate = true;
     }
-    if (orbBackRef.current) orbBackRef.current.visible = orbOn;
-    if (orbCore.current) orbCore.current.visible = orbOn;
+    if (mat.star.transparent !== wantTrans) {
+      mat.star.transparent = wantTrans;
+      mat.star.opacity = wantTrans ? 0.56 : 1;
+      mat.star.depthWrite = !wantTrans;
+      mat.star.needsUpdate = true;
+    }
+    const isTreeStar = outfit === "tree" && morph > 0.25;
+    if (orbBackRef.current) orbBackRef.current.visible = orbOn && !isTreeStar;
+    if (orbCore.current) {
+      orbCore.current.visible = orbOn;
+      orbCore.current.scale.setScalar(isTreeStar ? 1.12 : 1);
+    }
     if (orbOn && orbDotsRef.current) {
       const pal = ORB_PALETTES[orbState || "idle"] ?? ORB_PALETTES.idle;
       orbColorA.set(pal.base);
       orbColorB.set(pal.glow);
       mat.orbBack.emissive.set(pal.shell);
       mat.skin.emissive.lerp(orbColorB, 0.12);
+      if (isTreeStar) mat.star.emissive.lerp(orbColorB, 0.22);
 
       const spinRate = orbState === "working" ? 1.9 : orbState === "searching" ? 0.85 : 0.48;
       if (orbCore.current && !still) orbCore.current.rotation.y = t * spinRate;

@@ -69,8 +69,8 @@ function getAuth() {
 
 /**
  * "Toque y Habla" directo con Nubi sin abrir una ventana de chat tradicional.
- * Al tocar a Nubi, activa micrófono automático, anima su esfera translúcida con Thinking Orbs,
- * responde con voz corta de Fish Audio y muestra una micro-tarjeta flotante para confirmar acciones.
+ * Combina Web Speech API ($0) + detección automática de fallo con MediaRecorder + VAD de silencio
+ * (para Safari / Brave / Arc / Firefox / móviles) + respuesta hablada corta de Fish Audio.
  */
 export function NubiDirectVoice() {
   const pathname = usePathname();
@@ -80,11 +80,17 @@ export function NubiDirectVoice() {
   const [statusText, setStatusText] = useState("");
   const [heardText, setHeardText] = useState("");
   const [replyText, setReplyText] = useState("");
+  const [micLevel, setMicLevel] = useState(0);
   const [pendingAction, setPendingAction] = useState<{ msgId: string; action: ArmAction } | null>(null);
   const [actionDone, setActionDone] = useState<boolean | "dismissed" | null>(null);
   const [fallbackInput, setFallbackInput] = useState("");
 
   const recRef = useRef<any>(null);
+  const silenceTimerRef = useRef<number | null>(null);
+  const watchdogRef = useRef<number | null>(null);
+  const vadTimerRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const mediaChunksRef = useRef<BlobPart[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -96,10 +102,22 @@ export function NubiDirectVoice() {
   const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "verity_es";
   const name = settings?.name || "Nubi";
 
-  const clearAutoHide = useCallback(() => {
+  const clearTimers = useCallback(() => {
     if (autoHideRef.current) {
       window.clearTimeout(autoHideRef.current);
       autoHideRef.current = null;
+    }
+    if (silenceTimerRef.current) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (watchdogRef.current) {
+      window.clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+    if (vadTimerRef.current) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
     }
   }, []);
 
@@ -116,42 +134,72 @@ export function NubiDirectVoice() {
     }
   }, []);
 
-  const stopMic = useCallback(() => {
-    try {
-      recRef.current?.stop();
-    } catch {
-      /* ignore */
+  const cleanupVad = useCallback(() => {
+    if (vadTimerRef.current) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
     }
-    recRef.current = null;
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => undefined);
+      audioCtxRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      mediaStreamRef.current = null;
+    }
+    setMicLevel(0);
+  }, []);
+
+  const stopMic = useCallback(() => {
+    if (silenceTimerRef.current) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (watchdogRef.current) {
+      window.clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+    if (recRef.current) {
+      try {
+        recRef.current.onend = null;
+        recRef.current.onerror = null;
+        recRef.current.stop();
+      } catch {
+        /* ignore */
+      }
+      recRef.current = null;
+    }
     if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
       try {
         mediaRecRef.current.stop();
       } catch {
         /* ignore */
       }
+    } else {
+      cleanupVad();
     }
-  }, []);
+  }, [cleanupVad]);
 
   const closeDirect = useCallback(() => {
-    clearAutoHide();
+    clearTimers();
     stopMic();
     stopAudio();
     setStage("closed");
     setPendingAction(null);
     setActionDone(null);
     broadcastState("idle");
-  }, [clearAutoHide, stopMic, stopAudio, broadcastState]);
+  }, [clearTimers, stopMic, stopAudio, broadcastState]);
 
   useEffect(() => () => closeDirect(), [closeDirect]);
 
   const scheduleAutoClose = useCallback(
     (delayMs = 7000) => {
-      clearAutoHide();
+      if (autoHideRef.current) window.clearTimeout(autoHideRef.current);
       autoHideRef.current = window.setTimeout(() => {
         if (stageRef.current === "ready") closeDirect();
       }, delayMs);
     },
-    [clearAutoHide, closeDirect],
+    [closeDirect],
   );
 
   const speakCompact = useCallback(
@@ -214,7 +262,7 @@ export function NubiDirectVoice() {
         return;
       }
 
-      clearAutoHide();
+      clearTimers();
       stopAudio();
       setHeardText(text);
       setReplyText("");
@@ -290,34 +338,50 @@ export function NubiDirectVoice() {
         scheduleAutoClose(4500);
       }
     },
-    [broadcastState, clearAutoHide, closeDirect, pathname, scheduleAutoClose, speakCompact, stopAudio],
+    [broadcastState, clearTimers, closeDirect, pathname, scheduleAutoClose, speakCompact, stopAudio],
   );
 
-  const startFallbackRecording = useCallback(async () => {
+  /**
+   * Grabación real por MediaRecorder + detector automático de silencio (Web Audio VAD).
+   * Funciona en todos los navegadores (Chrome, Safari, Brave, Arc, Firefox, iOS/Android).
+   */
+  const startRecorderWithVAD = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      mediaStreamRef.current = stream;
+
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "audio/mp4";
       const recorder = new MediaRecorder(stream, { mimeType });
       mediaRecRef.current = recorder;
       mediaChunksRef.current = [];
       setStage("recording");
-      setStatusText("Grabando… toca para enviar");
-      broadcastState("searching", "thinking");
+      setStatusText("Te escucho…");
+      broadcastState("searching", "happy");
 
+      let discarded = false;
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) mediaChunksRef.current.push(ev.data);
       };
+
       recorder.onstop = async () => {
-        stream.getTracks().forEach((tr) => tr.stop());
+        cleanupVad();
+        mediaRecRef.current = null;
+        if (discarded || stageRef.current === "closed") return;
         const blob = new Blob(mediaChunksRef.current, { type: mimeType });
         if (blob.size < 400) {
           setStage("typing");
-          setStatusText("Escribe tu orden rápida");
+          setStatusText("No capté audio · escribe o reintenta");
           broadcastState("idle");
           return;
         }
         setStage("transcribing");
-        setStatusText("Procesando voz...");
+        setStatusText("Entendiendo tu voz...");
         broadcastState("reasoning", "thinking");
         try {
           const { token } = getAuth();
@@ -336,25 +400,90 @@ export function NubiDirectVoice() {
             void runCommand(data.text.trim());
           } else {
             setStage("typing");
-            setStatusText("No te escuché claro, escribe aquí");
+            setStatusText("No te escuché claro · escribe o reintenta");
             broadcastState("idle");
           }
         } catch {
           setStage("typing");
-          setStatusText("Escribe tu orden rápida");
+          setStatusText("Error al procesar voz · escribe aquí");
           broadcastState("idle");
         }
       };
-      recorder.start();
-    } catch {
+
+      recorder.start(250);
+
+      // Web Audio Analyser for live mic bar + auto-stop after 1.4s of silence once spoken
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new AudioCtx();
+        audioCtxRef.current = ctx;
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const buf = new Uint8Array(analyser.frequencyBinCount);
+        const startedAt = Date.now();
+        let hasSpoken = false;
+        let lastSoundAt = Date.now();
+
+        vadTimerRef.current = window.setInterval(() => {
+          if (!mediaRecRef.current || mediaRecRef.current.state !== "recording") return;
+          analyser.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) {
+            const v = (buf[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / buf.length);
+          const pct = Math.min(100, Math.round(rms * 550));
+          setMicLevel(pct);
+          const now = Date.now();
+          if (rms > 0.025) {
+            hasSpoken = true;
+            lastSoundAt = now;
+          }
+          // Auto-stop: 1.4s silence after speech, OR 7s if no speech, OR 12s max clip
+          if ((hasSpoken && now - lastSoundAt > 1400) || (!hasSpoken && now - startedAt > 7000) || now - startedAt > 12000) {
+            if (!hasSpoken) discarded = true;
+            try {
+              mediaRecRef.current?.stop();
+            } catch {
+              /* ignore */
+            }
+            if (discarded) {
+              setStage("typing");
+              setStatusText("No detecté voz · escribe o toca el mic");
+              broadcastState("idle");
+            }
+          }
+        }, 75);
+      } catch {
+        // Fallback timeout if AudioContext is unavailable
+        watchdogRef.current = window.setTimeout(() => {
+          try {
+            mediaRecRef.current?.stop();
+          } catch {
+            /* ignore */
+          }
+        }, 6500);
+      }
+    } catch (err: any) {
+      cleanupVad();
+      const nameErr = String(err?.name || "");
       setStage("typing");
-      setStatusText("Permiso de mic bloqueado · escribe aquí");
+      setStatusText(
+        nameErr === "NotAllowedError" || nameErr === "PermissionDeniedError"
+          ? "Permiso de micrófono bloqueado"
+          : nameErr === "NotFoundError"
+            ? "No hay micrófono conectado"
+            : "No pude abrir el micrófono · escribe aquí",
+      );
       broadcastState("idle");
     }
-  }, [broadcastState, runCommand]);
+  }, [broadcastState, cleanupVad, runCommand]);
 
   const startListening = useCallback(() => {
-    clearAutoHide();
+    clearTimers();
     stopMic();
     stopAudio();
     setHeardText("");
@@ -362,13 +491,17 @@ export function NubiDirectVoice() {
     setPendingAction(null);
     setActionDone(null);
 
+    const preferRecorder =
+      typeof window !== "undefined" && sessionStorage.getItem("nubi_prefer_recorder") === "1";
+
     const SpeechRec =
+      !preferRecorder &&
       typeof window !== "undefined" &&
       ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
     if (!SpeechRec) {
       if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
-        void startFallbackRecording();
+        void startRecorderWithVAD();
       } else {
         setStage("typing");
         setStatusText("Escribe tu orden rápida");
@@ -380,34 +513,69 @@ export function NubiDirectVoice() {
     try {
       const rec = new SpeechRec();
       rec.lang = "es-VE";
+      rec.continuous = true;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
       recRef.current = rec;
 
       let latest = "";
       let handled = false;
+      let audioStarted = false;
       setStage("listening");
       setStatusText("Te escucho…");
       broadcastState("searching", "happy");
 
-      rec.onresult = (ev: any) => {
-        let interim = "";
-        let finalSeg = "";
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const r = ev.results[i];
-          if (r.isFinal) finalSeg += r[0].transcript;
-          else interim += r[0].transcript;
+      const switchToRecorder = () => {
+        if (handled) return;
+        handled = true;
+        try {
+          sessionStorage.setItem("nubi_prefer_recorder", "1");
+        } catch {
+          /* ignore */
         }
-        latest = (finalSeg || interim || latest).trim();
-        if (latest) setHeardText(latest);
-        if (finalSeg.trim() && !handled) {
-          handled = true;
-          try {
-            rec.stop();
-          } catch {
-            /* ignore */
-          }
-          void runCommand(finalSeg.trim());
+        try {
+          rec.onend = null;
+          rec.onerror = null;
+          rec.stop();
+        } catch {
+          /* ignore */
+        }
+        recRef.current = null;
+        void startRecorderWithVAD();
+      };
+
+      // If Web Speech doesn't start audio within 1.8s (Brave/Arc/blocked Google endpoint), switch automatically
+      watchdogRef.current = window.setTimeout(() => {
+        if (!audioStarted && !latest && stageRef.current === "listening") {
+          switchToRecorder();
+        }
+      }, 1800);
+
+      rec.onaudiostart = () => {
+        audioStarted = true;
+      };
+
+      rec.onresult = (ev: any) => {
+        audioStarted = true;
+        let full = "";
+        for (let i = 0; i < ev.results.length; i++) {
+          full += ev.results[i][0].transcript;
+        }
+        latest = full.trim();
+        if (latest) {
+          setHeardText(latest);
+          if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
+          silenceTimerRef.current = window.setTimeout(() => {
+            if (!handled && latest) {
+              handled = true;
+              try {
+                rec.stop();
+              } catch {
+                /* ignore */
+              }
+              void runCommand(latest);
+            }
+          }, 1500);
         }
       };
 
@@ -415,36 +583,32 @@ export function NubiDirectVoice() {
         if (handled) return;
         const err = String(ev?.error || "");
         if (err === "not-allowed" || err === "service-not-allowed") {
+          handled = true;
           setStage("typing");
-          setStatusText("Micrófono bloqueado · escribe rápido");
+          setStatusText("Permiso de micrófono bloqueado");
           broadcastState("idle");
+        } else if (err === "network" || err === "audio-capture" || err === "aborted") {
+          switchToRecorder();
         } else if (err === "no-speech") {
-          setStage("typing");
-          setStatusText("No te escuché · escribe o reintenta");
-          broadcastState("idle");
-        } else {
-          void startFallbackRecording();
+          switchToRecorder();
         }
       };
 
       rec.onend = () => {
-        if (!handled && stageRef.current === "listening") {
-          if (latest.trim()) {
-            handled = true;
-            void runCommand(latest.trim());
-          } else {
-            setStage("typing");
-            setStatusText("Toca el mic o escribe aquí");
-            broadcastState("idle");
-          }
+        if (handled) return;
+        if (latest.trim()) {
+          handled = true;
+          void runCommand(latest.trim());
+        } else if (stageRef.current === "listening") {
+          switchToRecorder();
         }
       };
 
       rec.start();
     } catch {
-      void startFallbackRecording();
+      void startRecorderWithVAD();
     }
-  }, [broadcastState, clearAutoHide, runCommand, startFallbackRecording, stopAudio, stopMic]);
+  }, [broadcastState, clearTimers, runCommand, startRecorderWithVAD, stopAudio, stopMic]);
 
   // Listen to tap trigger on MascotPet
   useEffect(() => {
@@ -455,7 +619,12 @@ export function NubiDirectVoice() {
         return;
       }
       if (stageRef.current === "recording") {
-        stopMic();
+        // Second tap sends immediately instead of discarding
+        try {
+          mediaRecRef.current?.stop();
+        } catch {
+          closeDirect();
+        }
         return;
       }
       if (stageRef.current === "speaking") {
@@ -531,7 +700,9 @@ export function NubiDirectVoice() {
     <div
       role="status"
       aria-live="polite"
-      onMouseEnter={clearAutoHide}
+      onMouseEnter={() => {
+        if (autoHideRef.current) window.clearTimeout(autoHideRef.current);
+      }}
       className="fixed bottom-28 right-5 z-[55] w-[min(340px,calc(100vw-32px))] rounded-2xl border border-border/80 bg-background/95 p-3 shadow-2xl backdrop-blur-md transition-all"
     >
       {/* Top status bar with Thinking Orb */}
@@ -569,10 +740,22 @@ export function NubiDirectVoice() {
             <button
               type="button"
               onClick={() => {
-                if (stage === "recording") stopMic();
-                else startListening();
+                if (stage === "recording") {
+                  try {
+                    mediaRecRef.current?.stop();
+                  } catch {
+                    /* ignore */
+                  }
+                } else if (stage === "listening") {
+                  stopMic();
+                  setStage("typing");
+                  setStatusText("Escribe tu orden rápida");
+                  broadcastState("idle");
+                } else {
+                  startListening();
+                }
               }}
-              title={stage === "listening" || stage === "recording" ? "Detener micrófono" : "Hablar de nuevo"}
+              title={stage === "listening" || stage === "recording" ? "Enviar / detener" : "Hablar de nuevo"}
               className={cn(
                 "flex size-7 items-center justify-center rounded-full transition",
                 stage === "listening" || stage === "recording"
@@ -622,6 +805,31 @@ export function NubiDirectVoice() {
           </button>
         </div>
       </div>
+
+      {/* Live audio level meter when recording */}
+      {stage === "recording" && (
+        <div className="mt-2 flex items-center gap-2">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-cyan-500 transition-[width] duration-75"
+              style={{ width: `${Math.max(8, micLevel)}%` }}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                mediaRecRef.current?.stop();
+              } catch {
+                /* ignore */
+              }
+            }}
+            className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/25"
+          >
+            Enviar
+          </button>
+        </div>
+      )}
 
       {/* Live transcript / reply / quick fallback input */}
       {heardText && (
