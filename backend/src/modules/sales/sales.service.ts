@@ -31,7 +31,7 @@ export class SalesService {
   ) {}
 
   async create(data: any, userId: string, skipLoanCreation = false) {
-    const { branchId, items, payments, clientId, saveChangeToWallet, generatePwaCode } = data;
+    const { branchId, items, payments, clientId, saveChangeToWallet, generatePwaCode, _actorMeta } = data;
 
     try {
       // Deduplication check: check if an identical sale was created by same user/branch/client in last 8 seconds
@@ -419,7 +419,7 @@ export class SalesService {
           action: 'PROCESS_SALE',
           entity: 'SALE',
           entityId: result.sale.id,
-          details: { total: result.total, itemsCount: items.length, clientId }
+          details: { total: result.total, itemsCount: items.length, clientId, ...(_actorMeta || {}) }
         });
       } catch (e) {
         this.logger.error('Error logging audit action:', e);

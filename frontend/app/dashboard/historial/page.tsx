@@ -6,7 +6,7 @@ import { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  IconHistory, IconUser, IconDotsVertical, IconFilter, IconCalendar, IconSearch, IconEye, IconTrash, IconDeviceDesktop, IconShieldCheck, IconPackage, IconUserCog, IconDatabase, IconReceipt, IconTrendingUp, IconCheck
+  IconHistory, IconUser, IconDotsVertical, IconFilter, IconCalendar, IconSearch, IconEye, IconTrash, IconDeviceDesktop, IconShieldCheck, IconPackage, IconUserCog, IconDatabase, IconReceipt, IconTrendingUp, IconCheck, IconSparkles
 } from "@tabler/icons-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
@@ -164,17 +164,39 @@ export default function HistorialPage() {
     {
       accessorKey: "user",
       header: "Operador",
-      cell: ({ row }) => (
-        <div className="flex items-center gap-3">
-            <div className="size-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground border">
-                <IconUser size={16} />
-            </div>
-            <div className="flex flex-col">
-                <span className="text-sm font-semibold tracking-tight leading-none mb-1">{row.original.user?.name || "Sistema"}</span>
-                <span className="text-[10px] text-muted-foreground font-medium">{row.original.user?.email || "N/A"}</span>
-            </div>
-        </div>
-      )
+      cell: ({ row }) => {
+        let isNubi = false;
+        let execSource = "";
+        try {
+          const parsed = row.original.details ? JSON.parse(row.original.details) : {};
+          isNubi = parsed?.actorType === "NUBI_ARM";
+          execSource = parsed?.executionSource === "AUTO_VOICE" ? "Voz directa" : isNubi ? "Confirmado" : "";
+        } catch {
+          /* ignore */
+        }
+        return (
+          <div className="flex items-center gap-3">
+              <div className={`size-8 rounded-full flex items-center justify-center border ${isNubi ? "bg-violet-500/15 text-violet-600 border-violet-500/30" : "bg-muted text-muted-foreground"}`}>
+                  {isNubi ? <IconSparkles size={16} /> : <IconUser size={16} />}
+              </div>
+              <div className="flex flex-col">
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <span className="text-sm font-semibold tracking-tight leading-none">{row.original.user?.name || "Sistema"}</span>
+                    {isNubi ? (
+                      <Badge variant="outline" className="h-4 px-1.5 text-[9px] font-bold border-violet-500/30 bg-violet-500/10 text-violet-600">
+                        Nubi ARM{execSource ? ` · ${execSource}` : ""}
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="h-4 px-1.5 text-[9px] font-medium border-border/60 text-muted-foreground">
+                        Humano
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-muted-foreground font-medium">{row.original.user?.email || "N/A"}</span>
+              </div>
+          </div>
+        );
+      }
     },
     {
       accessorKey: "action",
@@ -192,7 +214,7 @@ export default function HistorialPage() {
               
               if (row.original.action === 'PROCESS_SALE') {
                   actionLabel = "Venta Procesada";
-                  subDetail = details.total ? `Total: $${details.total}` : "";
+                  subDetail = details.label || (details.total ? `Total: $${details.total}` : "");
               }
               else if (row.original.action === 'SALE_RETURN') {
                   actionLabel = "Devolución de Venta";
@@ -204,7 +226,11 @@ export default function HistorialPage() {
               }
               else if (row.original.action === 'UPDATE_PRODUCT') {
                   actionLabel = "Producto Actualizado";
-                  subDetail = details.name ? `Nombre: ${details.name}` : "";
+                  subDetail = details.label || (details.name ? `Nombre: ${details.name}` : "");
+              }
+              else if (row.original.action === 'DELETE_PRODUCT') {
+                  actionLabel = "Producto Eliminado";
+                  subDetail = details.label || (details.name ? `Nombre: ${details.name}` : "");
               }
               else if (row.original.action === 'LINK_BARCODE') {
                   actionLabel = "Código de barras vinculado";
@@ -217,8 +243,52 @@ export default function HistorialPage() {
               else if (row.original.action === 'RESTOCK_PRODUCT') {
                   actionLabel = "Reabastecimiento";
                   subDetail = details.quantity ? `Cantidad: +${details.quantity}` : "";
+              }
+              else if (row.original.action === 'NUBI_EXPENSE') {
+                  actionLabel = "Gasto Registrado";
+                  subDetail = details.label || details.summary || "";
+              }
+              else if (row.original.action === 'NUBI_INCOME') {
+                  actionLabel = "Ingreso Registrado";
+                  subDetail = details.label || details.summary || "";
+              }
+              else if (row.original.action === 'NUBI_CLOSE_SHIFT') {
+                  actionLabel = "Cierre de Caja";
+                  subDetail = details.summary || details.label || "";
+              }
+              else if (row.original.action === 'NUBI_CREATE_CLIENT') {
+                  actionLabel = "Cliente Creado";
+                  subDetail = details.label || details.name || "";
+              }
+              else if (row.original.action === 'NUBI_EDIT_CLIENT') {
+                  actionLabel = "Cliente Editado";
+                  subDetail = details.label || "";
+              }
+              else if (row.original.action === 'NUBI_CLIENT_PAYMENT') {
+                  actionLabel = "Abono de Cliente";
+                  subDetail = details.summary || details.label || "";
+              }
+              else if (row.original.action === 'NUBI_PURCHASE_ORDER') {
+                  actionLabel = "Orden de Compra";
+                  subDetail = details.label || "";
+              }
+              else if (row.original.action === 'NUBI_CREATE_CATEGORY') {
+                  actionLabel = "Categoría Creada";
+                  subDetail = details.label || details.name || "";
+              }
+              else if (row.original.action === 'NUBI_CREATE_SUPPLIER') {
+                  actionLabel = "Proveedor Creado";
+                  subDetail = details.label || details.name || "";
+              }
+              else if (row.original.action === 'NUBI_RECONCILE') {
+                  actionLabel = "Auditoría de Inventario";
+                  subDetail = details.label || "";
+              }
+              else if (row.original.action === 'NUBI_SYNC_BCV') {
+                  actionLabel = "Tasa BCV Actualizada";
+                  subDetail = details.summary || "";
               } else {
-                  subDetail = row.original.details || "";
+                  subDetail = details.label || details.summary || row.original.details || "";
               }
           } catch(e) {
               subDetail = row.original.details || "";
@@ -384,6 +454,15 @@ export default function HistorialPage() {
         <div className="px-4 lg:px-6">
           <TabsList>
             <TabsTrigger value="actividad">Actividad global</TabsTrigger>
+            <TabsTrigger value="nubi" className="gap-1.5">
+              <IconSparkles size={13} className="text-violet-500" />
+              Nubi ARM
+              <Badge variant="outline" className="ml-1 h-5 px-1.5 min-w-5 border-violet-500/30 bg-violet-500/10 text-violet-600">
+                {logs.filter((l) => {
+                  try { return JSON.parse(l.details || "{}")?.actorType === "NUBI_ARM"; } catch { return false; }
+                }).length}
+              </Badge>
+            </TabsTrigger>
             <TabsTrigger value="seguridad">Seguridad <Badge variant="destructive" className="ml-2 text-white h-5 px-1 min-w-5">{stats?.criticalAlerts || 0}</Badge></TabsTrigger>
             <TabsTrigger value="mantenimiento">Logs de sistema</TabsTrigger>
           </TabsList>
@@ -398,6 +477,21 @@ export default function HistorialPage() {
                     data={logs} 
                     filterColumn="action" 
                     filterPlaceholder="Buscar por acción o usuario..." 
+                />
+            )}
+        </TabsContent>
+
+        <TabsContent value="nubi" className="px-4 lg:px-6 space-y-4">
+            {loading ? (
+                <Skeleton className="h-[500px] w-full rounded-xl" />
+            ) : (
+                <DataTable 
+                    columns={columns} 
+                    data={logs.filter((l) => {
+                      try { return JSON.parse(l.details || "{}")?.actorType === "NUBI_ARM"; } catch { return false; }
+                    })} 
+                    filterColumn="action" 
+                    filterPlaceholder="Filtrar acciones ejecutadas por Nubi ARM..." 
                 />
             )}
         </TabsContent>

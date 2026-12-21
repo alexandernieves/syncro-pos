@@ -61,7 +61,7 @@ export class ProductsService {
   }
 
   async create(data: any, userId?: string) {
-    let { variants, ...productData } = data;
+    let { variants, _actorMeta, ...productData } = data;
     
     // Parse variants if it was sent as a string (e.g. multipart/form-data)
     if (typeof variants === 'string') {
@@ -174,7 +174,7 @@ export class ProductsService {
           action: 'CREATE_PRODUCT',
           entity: 'PRODUCT',
           entityId: product.id,
-          details: { name: product.name, sku: product.variants[0]?.sku }
+          details: { name: product.name, sku: product.variants[0]?.sku, ...(_actorMeta || {}) }
         });
       } catch (historyError) {
         console.error('[ProductsService] Failed to log action CREATE_PRODUCT:', historyError);

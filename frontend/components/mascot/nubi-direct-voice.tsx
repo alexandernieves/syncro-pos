@@ -121,6 +121,7 @@ export function NubiDirectVoice() {
   const guardCleanupRef = useRef<(() => void) | null>(null);
   const guardPauseRef = useRef(false);
   const guardCheckingRef = useRef(false);
+  const proactiveContextRef = useRef<string | null>(null);
 
   const sessionRef = useRef<string>(`direct-${Date.now()}`);
   const stageRef = useRef<DirectStage>("closed");
@@ -200,9 +201,11 @@ export function NubiDirectVoice() {
     setActionDone(null);
     if (guardArmedRef.current) {
       guardPauseRef.current = false;
+      proactiveContextRef.current = null;
       setStage("guard");
       broadcastState("idle", "happy");
     } else {
+      proactiveContextRef.current = null;
       setStage("closed");
       broadcastState("idle");
     }
@@ -355,14 +358,20 @@ export function NubiDirectVoice() {
 
       let finalText = "";
       let finalAction: ArmAction | null = null;
+      let autoExecuted = false;
       let savedId = `direct-${Date.now()}`;
+
+      const outboundMessage = proactiveContextRef.current
+        ? `Contexto de mi sugerencia previa: "${proactiveContextRef.current}". Respuesta del usuario: ${text}`
+        : text;
+      proactiveContextRef.current = null;
 
       try {
         const res = await fetch(`${API_URL}/ai-agent/chat-stream`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
           body: JSON.stringify({
-            message: text,
+            message: outboundMessage,
             sessionId: sessionRef.current,
             branchId: branchId || undefined,
             route: pathname || undefined,
@@ -404,6 +413,7 @@ export function NubiDirectVoice() {
                 savedId = payload.id || savedId;
                 finalText = payload.message ?? finalText;
                 finalAction = payload.action ?? null;
+                autoExecuted = !!payload.autoExecuted;
               }
             } catch {
               /* ignore partial SSE frame */
@@ -414,6 +424,11 @@ export function NubiDirectVoice() {
         if (finalAction?.type === "navigate" && typeof finalAction.data?.path === "string" && finalAction.data.path.startsWith("/")) {
           const targetPath = finalAction.data.path;
           window.setTimeout(() => router.push(targetPath), 120);
+          await speakCompact(finalText, false);
+          return;
+        }
+        if (autoExecuted) {
+          broadcastState("working", "happy");
           await speakCompact(finalText, false);
           return;
         }
@@ -985,6 +1000,47 @@ export function NubiDirectVoice() {
       cleanupGesture?.();
     };
   }, [settings?.armVoiceGuard, checkHasProfiles, startGuardWatcher, stopGuardWatcher]);
+
+  // Proactive Voice Initiative: Nubi occasionally speaks up with its own judgment when Guard is armed and idle
+  useEffect(() => {
+    if (!guardArmed || settings?.armProactiveVoice === false) return;
+    let cancelled = false;
+
+    const checkInitiative = async () => {
+      if (cancelled || stageRef.current !== "guard" || guardCheckingRef.current || guardPauseRef.current) return;
+      const { token } = getAuth();
+      if (!token) return;
+      try {
+        const res = await fetch(`${API_URL}/ai-agent/proactive-voice-suggestion`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok || cancelled || stageRef.current !== "guard") return;
+        const data = await res.json();
+        const sug = data?.suggestion;
+        if (!sug?.text || cancelled || stageRef.current !== "guard") return;
+
+        guardPauseRef.current = true;
+        playWakeChime();
+        broadcastState("working", sug.mood || "thinking");
+        if (sug.followUpAction) {
+          setPendingAction({ msgId: `proactive-${Date.now()}`, action: sug.followUpAction });
+        } else {
+          proactiveContextRef.current = sug.text;
+        }
+        await speakCompact(sug.text, !!sug.followUpAction);
+      } catch {
+        /* ignore proactive poll error */
+      }
+    };
+
+    const firstTimer = window.setTimeout(() => void checkInitiative(), 90_000);
+    const intervalTimer = window.setInterval(() => void checkInitiative(), 10 * 60_000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(firstTimer);
+      window.clearInterval(intervalTimer);
+    };
+  }, [guardArmed, settings?.armProactiveVoice, broadcastState, speakCompact]);
 
   // Optional tap trigger on MascotPet
   useEffect(() => {

@@ -9,6 +9,7 @@ import { SalesService } from '../sales/sales.service';
 import { BcvService } from '../settings/bcv.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PushService } from '../chat/push.service';
+import { HistoryService } from '../history/history.service';
 import { resolveRuntimeAiKey } from '../syncro-admin/ai-runtime-keys';
 
 const TTS_CACHE_MAX = 150;
@@ -75,9 +76,10 @@ interface AgentResponse {
   id?: string;
   message: string;
   action: AgentAction | null;
+  autoExecuted?: boolean;
 }
 
-interface AgentAction {
+export interface AgentAction {
   type:
     | 'register_expense'
     | 'register_income'
@@ -97,6 +99,7 @@ interface AgentAction {
     | 'navigate'
     | 'info';
   label: string;
+  autoExecute?: boolean;
   data: Record<string, any>;
   createdIds?: Record<string, any>;
 }
@@ -107,6 +110,7 @@ export class AiAgentService {
   private readonly openrouterApiKey: string;
   private readonly geminiApiKey: string;
   private readonly ttsCache = new Map<string, { buf: Buffer; at: number }>();
+  private readonly proactiveVoiceCooldowns = new Map<string, { lastAt: number; alertCooldowns: Map<string, number> }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -118,6 +122,7 @@ export class AiAgentService {
     private readonly productsService: ProductsService,
     private readonly salesService: SalesService,
     private readonly bcvService: BcvService,
+    private readonly historyService: HistoryService,
   ) {
     this.openrouterApiKey = this.config.get<string>('OPENROUTER_API_KEY') || process.env.OPENROUTER_API_KEY || '';
     this.geminiApiKey = this.config.get<string>('GEMINI_API_KEY') || process.env.GEMINI_API_KEY || '';
@@ -306,7 +311,7 @@ export class AiAgentService {
       // 7. Parse action if present
       const { message, action } = this.parseResponse(rawResponse);
       if (action) {
-        onPhase?.('working', `Acción lista para confirmar: ${action.label}`);
+        onPhase?.('working', `Acción lista: ${action.label}`);
       }
 
       // 8. Save assistant response to history DB
@@ -321,8 +326,34 @@ export class AiAgentService {
         }
       });
 
+      // 8.5 Direct Autonomous Execution for unambiguous authorized voice orders (non-destructive)
+      let finalMessage = message;
+      let finalAction: AgentAction | null = action;
+      let autoExecuted = false;
+      if (
+        action &&
+        action.autoExecute === true &&
+        voiceMode &&
+        !['delete_product', 'close_shift', 'navigate', 'info'].includes(action.type)
+      ) {
+        const [mascotProfile, enrolledVoiceCount] = await Promise.all([
+          this.prisma.mascotProfile.findUnique({ where: { userId }, select: { settings: true } }).catch(() => null),
+          this.prisma.voiceProfile.count({ where: { businessId, enabled: true } }).catch(() => 0),
+        ]);
+        const armAutoExecute = (mascotProfile?.settings as any)?.armAutoExecute !== false;
+        if (armAutoExecute && enrolledVoiceCount > 0) {
+          const execRes = await this.confirmAction(userId, businessId, branchId || '', action, savedMessage.id, 'AUTO_VOICE');
+          if (execRes.success) {
+            autoExecuted = true;
+          } else {
+            finalMessage = execRes.message.replace(/^⚠️\s*/, '');
+            finalAction = null;
+          }
+        }
+      }
+
       // 9. Callback on completion
-      onFinish({ id: savedMessage.id, message, action });
+      onFinish({ id: savedMessage.id, message: finalMessage, action: finalAction, autoExecuted });
 
       // Send push notification about AI response
       this.pushService.sendToUser(userId, {
@@ -457,19 +488,41 @@ export class AiAgentService {
 
   private async searchAndUploadImage(imageSearchQuery: string, userId: string): Promise<string | undefined> {
     if (!imageSearchQuery?.trim()) return undefined;
+    const headers = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    };
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } }).catch(() => null);
+    const email = user?.email || 'ai-agent@syncropos.com';
+
+    const tryUploadCandidates = async (urls: string[]): Promise<string | undefined> => {
+      for (const imgUrl of urls.slice(0, 5)) {
+        if (!imgUrl || !/^https?:\/\//i.test(imgUrl)) continue;
+        try {
+          const uploaded = await this.uploadsService.uploadFromUrl(imgUrl, email);
+          if (uploaded) return uploaded;
+        } catch {
+          /* try next candidate */
+        }
+      }
+      return undefined;
+    };
+
     try {
       this.logger.log(`Performing web image search for: ${imageSearchQuery}`);
-      const headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      };
-      const mainRes = await fetch(`https://duckduckgo.com/?q=${encodeURIComponent(imageSearchQuery)}`, { headers });
+      const mainRes = await fetch(`https://duckduckgo.com/?q=${encodeURIComponent(imageSearchQuery)}`, {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
       const mainHtml = await mainRes.text();
       let vqd: string | null = null;
       const vqdMatch = mainHtml.match(/vqd=([a-zA-Z0-9-]+)/) || mainHtml.match(/'vqd':\s*'([^']+)'/) || mainHtml.match(/"vqd":\s*"([^"]+)"/);
       if (vqdMatch) vqd = vqdMatch[1];
 
       if (!vqd) {
-        const htmlRes = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(imageSearchQuery)}`, { headers });
+        const htmlRes = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(imageSearchQuery)}`, {
+          headers,
+          signal: AbortSignal.timeout(10_000),
+        });
         const responseHtml = await htmlRes.text();
         const vqdFormMatch = responseHtml.match(/name="vqd" value="([^"]+)"/);
         if (vqdFormMatch) vqd = vqdFormMatch[1];
@@ -478,21 +531,37 @@ export class AiAgentService {
       if (vqd) {
         const imagesRes = await fetch(
           `https://duckduckgo.com/i.js?l=wt-wt&o=json&q=${encodeURIComponent(imageSearchQuery)}&vqd=${vqd}&f=,,,`,
-          { headers: { ...headers, Referer: 'https://duckduckgo.com/' } },
+          { headers: { ...headers, Referer: 'https://duckduckgo.com/' }, signal: AbortSignal.timeout(10_000) },
         );
         if (imagesRes.ok) {
           const searchData = await imagesRes.json();
-          const firstResult = searchData.results?.[0];
-          if (firstResult?.image) {
-            const user = await this.prisma.user.findUnique({ where: { id: userId } });
-            const email = user?.email || 'ai-agent@syncropos.com';
-            return await this.uploadsService.uploadFromUrl(firstResult.image, email);
-          }
+          const candidates = (searchData.results || []).map((r: any) => String(r?.image || '')).filter(Boolean);
+          const uploaded = await tryUploadCandidates(candidates);
+          if (uploaded) return uploaded;
         }
       }
     } catch (err: any) {
-      this.logger.error(`Error during automated image search/upload: ${err.message}`);
+      this.logger.warn(`DuckDuckGo image search fallback triggered: ${err.message}`);
     }
+
+    // Fallback: Bing Images HTML extraction (handles DDG rate-limits/bot checks cleanly)
+    try {
+      const bingRes = await fetch(
+        `https://www.bing.com/images/search?q=${encodeURIComponent(imageSearchQuery)}&form=HDRSC2&first=1`,
+        { headers, signal: AbortSignal.timeout(10_000) },
+      );
+      if (bingRes.ok) {
+        const html = await bingRes.text();
+        const murlMatches = Array.from(html.matchAll(/murl&quot;:&quot;(https?:\/\/[^&"]+)/g)).map((m) =>
+          m[1].replace(/\\u002f/gi, '/'),
+        );
+        const uploaded = await tryUploadCandidates(murlMatches);
+        if (uploaded) return uploaded;
+      }
+    } catch (err: any) {
+      this.logger.error(`Bing image search fallback failed: ${err.message}`);
+    }
+
     return undefined;
   }
 
@@ -506,15 +575,90 @@ export class AiAgentService {
     return first.id;
   }
 
-  async confirmAction(userId: string, businessId: string, branchId: string, action: AgentAction, msgId?: string): Promise<{ success: boolean; message: string }> {
-    const res = await this.executeConfirmAction(userId, businessId, branchId, action, msgId);
+  private async logNubiAudit(params: {
+    userId: string;
+    businessId: string;
+    action: string;
+    entity: string;
+    entityId?: string;
+    label: string;
+    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM';
+    extra?: Record<string, any>;
+  }) {
+    try {
+      await this.historyService.logAction({
+        userId: params.userId,
+        businessId: params.businessId,
+        action: params.action,
+        entity: params.entity,
+        entityId: params.entityId,
+        ipAddress: 'Nubi-ARM',
+        details: {
+          actorType: 'NUBI_ARM',
+          executionSource: params.executionSource,
+          label: params.label,
+          ...(params.extra || {}),
+        },
+      });
+    } catch (err: any) {
+      this.logger.warn(`Failed to write Nubi AuditLog: ${err.message}`);
+    }
+  }
+
+  async confirmAction(
+    userId: string,
+    businessId: string,
+    branchId: string,
+    action: AgentAction,
+    msgId?: string,
+    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM' = 'MANUAL_CONFIRM',
+  ): Promise<{ success: boolean; message: string }> {
+    const res = await this.executeConfirmAction(userId, businessId, branchId, action, msgId, executionSource);
     if (res.success && businessId) {
       void this.recordRaasUsage(businessId, { actionsConfirmed: 1 });
+      if (action.type !== 'create_product' && action.type !== 'create_sale' && action.type !== 'navigate' && action.type !== 'info') {
+        const auditMap: Record<string, { action: string; entity: string }> = {
+          register_expense: { action: 'NUBI_EXPENSE', entity: 'SYSTEM' },
+          register_income: { action: 'NUBI_INCOME', entity: 'SYSTEM' },
+          create_purchase_order: { action: 'NUBI_PURCHASE_ORDER', entity: 'INVENTORY' },
+          close_shift: { action: 'NUBI_CLOSE_SHIFT', entity: 'SYSTEM' },
+          create_category: { action: 'NUBI_CREATE_CATEGORY', entity: 'PRODUCT' },
+          create_supplier: { action: 'NUBI_CREATE_SUPPLIER', entity: 'INVENTORY' },
+          edit_product: { action: 'UPDATE_PRODUCT', entity: 'PRODUCT' },
+          delete_product: { action: 'DELETE_PRODUCT', entity: 'PRODUCT' },
+          reconcile_inventory: { action: 'NUBI_RECONCILE', entity: 'INVENTORY' },
+          create_client: { action: 'NUBI_CREATE_CLIENT', entity: 'USER' },
+          edit_client: { action: 'NUBI_EDIT_CLIENT', entity: 'USER' },
+          register_client_payment: { action: 'NUBI_CLIENT_PAYMENT', entity: 'SALE' },
+          sync_bcv_rate: { action: 'NUBI_SYNC_BCV', entity: 'SYSTEM' },
+        };
+        const mapped = auditMap[action.type] || { action: `NUBI_${action.type.toUpperCase()}`, entity: 'SYSTEM' };
+        void this.logNubiAudit({
+          userId,
+          businessId,
+          action: mapped.action,
+          entity: mapped.entity,
+          entityId: action.data?.productId || action.data?.clientId || undefined,
+          label: action.label,
+          executionSource,
+          extra: {
+            name: action.data?.name || action.data?.productName || action.data?.description,
+            summary: res.message,
+          },
+        });
+      }
     }
     return res;
   }
 
-  private async executeConfirmAction(userId: string, businessId: string, branchId: string, action: AgentAction, msgId?: string): Promise<{ success: boolean; message: string }> {
+  private async executeConfirmAction(
+    userId: string,
+    businessId: string,
+    branchId: string,
+    action: AgentAction,
+    msgId?: string,
+    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM' = 'MANUAL_CONFIRM',
+  ): Promise<{ success: boolean; message: string }> {
     try {
       switch (action.type) {
         case 'reconcile_inventory': {
@@ -849,6 +993,11 @@ export class AiAgentService {
               supplierId: supplierId || null,
               isWeighable: !!isWeighable,
               image: imageUrl,
+              _actorMeta: {
+                actorType: 'NUBI_ARM',
+                executionSource,
+                label: action.label,
+              },
               variants: [
                 {
                   name: variantName || 'Default',
@@ -873,10 +1022,13 @@ export class AiAgentService {
         }
         case 'edit_product': {
           const { productId, variantId, name, description, categoryId, supplierId, isWeighable, image, imageSearchQuery, price, cost, stock, minStock, barcode } = action.data;
-          const existingProd = await this.prisma.product.findFirst({ where: { id: productId, businessId }, select: { id: true } });
+          const existingProd = await this.prisma.product.findFirst({ where: { id: productId, businessId }, select: { id: true, name: true } });
           if (!existingProd) throw new Error('Producto no encontrado en este negocio.');
 
           const searchedImg = imageSearchQuery ? await this.searchAndUploadImage(imageSearchQuery, userId) : undefined;
+          if (imageSearchQuery && !searchedImg && !image) {
+            throw new Error(`No pude descargar una imagen válida para "${existingProd.name}" ahora mismo.`);
+          }
           const imageUrlToUse = searchedImg || image;
 
           const updateData: any = {};
@@ -989,6 +1141,11 @@ export class AiAgentService {
               clientId: clientId || null,
               discountAmt: discount,
               items: normalizedItems,
+              _actorMeta: {
+                actorType: 'NUBI_ARM',
+                executionSource,
+                label: action.label,
+              },
               payments: [
                 {
                   method,
@@ -1517,14 +1674,16 @@ Tu misión es:
 2. Responder preguntas sobre el estado financiero del negocio con datos reales
 3. Preparar acciones reales (ventas, abonos, crear/editar/eliminar productos, clientes, categorías, proveedores, órdenes de compra, cierres, tasa BCV o abrir pantallas) mediante bloques \`\`\`action\`\`\`
 
-## Reglas de comportamiento:
+## Reglas de comportamiento y Autonomía Inteligente:
 - Responde SIEMPRE en español venezolano, amigable y profesional
 - Usa números concretos de los datos reales del negocio (turno, ventas, tasa BCV, balance)
-- Si el usuario quiere ejecutar un cambio en base de datos, genera la acción JSON y dile brevemente que confirme (salvo "navigate", que abre la pantalla directo sin confirmar)
 - NUNCA uses emojis ni caracteres especiales (sin ✅ ❌ 💰 📊 ni similares) — tus respuestas deben ser texto limpio legible en voz alta
 - No uses asteriscos ni markdown de formato; escribe en texto plano con puntos o guiones para listas
-- Nunca digas "he registrado" o "ya vendí" antes de confirmar la acción (para "navigate" sí puedes decir "Abriendo...")
-- IMPORTANTE PARA CIERRE DE CAJA: Si pide cerrar caja sin indicar el efectivo contado físicamente, pregúntale primero cuánto contó en gaveta.
+- EJECUCIÓN DIRECTA SIN FASTIDIAR ("autoExecute"):
+  * Si el usuario te da una orden directa y completa con todos los datos necesarios (ej: "Nubi vende 2 Coca Colas por pago móvil", "registra un gasto de 10 dólares en hielo", "cambia el precio del Colgate a 3 dólares", "búscale una imagen a la harina", "crea la categoría Bebidas", "actualiza la tasa BCV", "anota un abono de 20 dólares a María", "crea el producto..."), incluye "autoExecute": true dentro del JSON \`\`\`action\`\`\` y responde en presente directo como "Correcto, enseguida registro esa venta" o "Listo, enseguida le cambio la imagen". El sistema la ejecutará automáticamente en el acto sin volver a preguntarle.
+  * Pon "autoExecute": false ÚNICAMENTE para "delete_product" o "close_shift" (requieren confirmación explícita).
+  * Si falta un dato clave (ej: no indicó método de pago, hay ambigüedad entre productos o no dijo cuánto efectivo contó al cerrar caja), NO generes \`\`\`action\`\`\` todavía; pregúntale brevemente por voz qué falta.
+  * Para "navigate" abre la pantalla directo sin pedir confirmación.
 
 ## Formato de acciones (cuando el usuario quiere ejecutar algo):
 Si detectas que el usuario te está pidiendo registrar un egreso o gasto:
@@ -2656,6 +2815,189 @@ ${otherInfo}`;
     } catch (e) {
       this.logger.error(`Error in runProactiveAudit: ${e.message}`);
       return { success: false, alertsFound: 0 };
+    }
+  }
+
+  /**
+   * Generates at most ONE smart proactive voice suggestion based on real business metrics,
+   * strictly rate-limited (20 min global cooldown, 4 h per alert type) so Nubi feels alive without nagging.
+   */
+  async getProactiveVoiceSuggestion(
+    userId: string,
+    businessId: string,
+  ): Promise<{
+    suggestion: {
+      key: string;
+      text: string;
+      mood: 'thinking' | 'happy';
+      followUpAction?: AgentAction | null;
+    } | null;
+  }> {
+    try {
+      const profile = await this.prisma.mascotProfile
+        .findUnique({ where: { userId }, select: { settings: true } })
+        .catch(() => null);
+      if ((profile?.settings as any)?.armProactiveVoice === false) {
+        return { suggestion: null };
+      }
+
+      const now = Date.now();
+      const bucket = this.proactiveVoiceCooldowns.get(businessId) ?? {
+        lastAt: 0,
+        alertCooldowns: new Map<string, number>(),
+      };
+
+      const GLOBAL_COOLDOWN_MS = 20 * 60_000;
+      const PER_KEY_COOLDOWN_MS = 4 * 3600_000;
+      if (now - bucket.lastAt < GLOBAL_COOLDOWN_MS) {
+        return { suggestion: null };
+      }
+
+      const canAlert = (key: string) => {
+        const last = bucket.alertCooldowns.get(key) || 0;
+        return now - last >= PER_KEY_COOLDOWN_MS;
+      };
+
+      const markAlert = (key: string) => {
+        bucket.lastAt = now;
+        bucket.alertCooldowns.set(key, now);
+        this.proactiveVoiceCooldowns.set(businessId, bucket);
+      };
+
+      // 1. Check long-running open cash shift (>= 10 hours)
+      const openShift = await this.prisma.shift.findFirst({
+        where: { branch: { businessId }, status: 'OPEN' },
+        orderBy: { openedAt: 'asc' },
+        include: { branch: true },
+      });
+      if (openShift) {
+        const hoursOpen = Math.floor((now - new Date(openShift.openedAt).getTime()) / 3600_000);
+        if (hoursOpen >= 10 && canAlert('long_shift')) {
+          const shiftSales = await this.prisma.sale.findMany({
+            where: { shiftId: openShift.id, status: { not: 'CANCELLED' } },
+            include: { payments: true },
+          });
+          const cashIn = shiftSales.reduce(
+            (acc, s) => acc + s.payments.filter((p) => p.method === 'CASH').reduce((sum, p) => sum + p.amount, 0),
+            0,
+          );
+          const expected = Math.round((openShift.openingBalance + cashIn) * 100) / 100;
+          markAlert('long_shift');
+          return {
+            suggestion: {
+              key: 'long_shift',
+              mood: 'thinking',
+              text: `Oye, la caja de ${openShift.branch?.name || 'la tienda'} lleva ${hoursOpen} horas abierta con ${expected.toFixed(2)} dólares esperados. ¿Deseas que la cierre?`,
+            },
+          };
+        }
+      }
+
+      // 2. Check out-of-stock products (0 units)
+      const zeroStock = await this.prisma.productVariant.findMany({
+        where: { product: { businessId }, stock: { lte: 0 } },
+        include: { product: { select: { name: true } } },
+        take: 5,
+      });
+      if (zeroStock.length > 0 && canAlert('zero_stock')) {
+        const firstName = zeroStock[0].product.name;
+        markAlert('zero_stock');
+        return {
+          suggestion: {
+            key: 'zero_stock',
+            mood: 'thinking',
+            text:
+              zeroStock.length === 1
+                ? `Se agotó ${firstName} en inventario. ¿Quieres que preparemos una orden de compra?`
+                : `Tienes ${zeroStock.length} productos agotados, empezando por ${firstName}. ¿Quieres que revisemos el inventario?`,
+          },
+        };
+      }
+
+      // 3. Check overdue client debts
+      const overdueClients = await this.prisma.client.findMany({
+        where: {
+          businessId,
+          currentDebt: { gt: 0 },
+          nextPaymentDate: { lt: new Date() },
+        },
+        orderBy: { currentDebt: 'desc' },
+        take: 5,
+        select: { id: true, name: true, currentDebt: true },
+      });
+      if (overdueClients.length > 0 && canAlert('overdue_clients')) {
+        const top = overdueClients[0];
+        markAlert('overdue_clients');
+        return {
+          suggestion: {
+            key: 'overdue_clients',
+            mood: 'thinking',
+            text:
+              overdueClients.length === 1
+                ? `${top.name} tiene un fiado vencido por ${top.currentDebt.toFixed(2)} dólares. ¿Quieres que abramos cuentas por cobrar?`
+                : `Tienes ${overdueClients.length} clientes con saldo vencido, encabezados por ${top.name} con ${top.currentDebt.toFixed(2)} dólares. ¿Deseas revisarlos?`,
+          },
+        };
+      }
+
+      // 4. Check if today's expenses look high relative to today's sales
+      const vetOffset = 4 * 60 * 60 * 1000;
+      const localDate = new Date(now - vetOffset);
+      const startOfDay = new Date(
+        Date.UTC(localDate.getUTCFullYear(), localDate.getUTCMonth(), localDate.getUTCDate(), 4, 0, 0, 0),
+      );
+      const [todayExp, todayRev] = await Promise.all([
+        this.prisma.expense.aggregate({
+          where: { branch: { businessId }, createdAt: { gte: startOfDay } },
+          _sum: { amount: true },
+        }),
+        this.prisma.sale.aggregate({
+          where: { branch: { businessId }, createdAt: { gte: startOfDay }, status: { not: 'CANCELLED' } },
+          _sum: { total: true },
+        }),
+      ]);
+      const expAmt = Number(todayExp?._sum?.amount || 0);
+      const revAmt = Number(todayRev?._sum?.total || 0);
+      if (expAmt > 50 && (revAmt === 0 || expAmt > revAmt * 0.7) && canAlert('high_expenses')) {
+        markAlert('high_expenses');
+        return {
+          suggestion: {
+            key: 'high_expenses',
+            mood: 'thinking',
+            text: `Hoy llevas ${expAmt.toFixed(2)} dólares en gastos frente a ${revAmt.toFixed(2)} dólares vendidos. ¿Quieres revisar los gastos de hoy?`,
+          },
+        };
+      }
+
+      // 5. Check if BCV date looks stale on weekdays
+      const dayOfWeek = localDate.getUTCDay(); // 0=Sun, 6=Sat
+      if (dayOfWeek >= 1 && dayOfWeek <= 5 && canAlert('bcv_check')) {
+        const setting = await this.prisma.setting.findFirst({
+          where: { businessId },
+          select: { exchangeRate: true, bcvUpdateDate: true },
+        });
+        const todayNum = String(localDate.getUTCDate());
+        if (setting?.bcvUpdateDate && !setting.bcvUpdateDate.includes(` ${todayNum} `) && !setting.bcvUpdateDate.includes(`, ${todayNum} `)) {
+          markAlert('bcv_check');
+          return {
+            suggestion: {
+              key: 'bcv_check',
+              mood: 'happy',
+              text: `La tasa BCV activa está en ${Number(setting.exchangeRate || 0).toFixed(2)} bolívares. ¿Deseas que verifique si ya salió tasa nueva?`,
+              followUpAction: {
+                type: 'sync_bcv_rate',
+                label: 'Actualizar tasa BCV',
+                data: {},
+              },
+            },
+          };
+        }
+      }
+
+      return { suggestion: null };
+    } catch (err: any) {
+      this.logger.warn(`getProactiveVoiceSuggestion error: ${err?.message || err}`);
+      return { suggestion: null };
     }
   }
 

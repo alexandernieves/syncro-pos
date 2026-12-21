@@ -39,6 +39,8 @@ export type MascotSettings = {
   armVoiceGuard: boolean;
   armVoiceSensitivity: VoiceSensitivity;
   armGuardIntentFilter: boolean;
+  armAutoExecute: boolean;
+  armProactiveVoice: boolean;
 };
 
 export const MASCOT_DEFAULTS: MascotSettings = {
@@ -64,6 +66,8 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   armVoiceGuard: true,
   armVoiceSensitivity: "balanced",
   armGuardIntentFilter: true,
+  armAutoExecute: true,
+  armProactiveVoice: true,
 };
 
 const ARM_ROLLBACK_KEY = "syncro_nubi_arm_rollback";

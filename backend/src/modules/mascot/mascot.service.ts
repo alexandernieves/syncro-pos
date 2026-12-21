@@ -41,6 +41,10 @@ export const MASCOT_DEFAULTS = {
   armVoiceSensitivity: 'balanced',
   /** Filter out casual side-talk with customers when waking via Guard Mode */
   armGuardIntentFilter: true,
+  /** Auto-execute unambiguous voice commands without asking for confirmation */
+  armAutoExecute: true,
+  /** Allow Nubi to speak proactive business alerts with its own judgment */
+  armProactiveVoice: true,
 };
 export type MascotSettings = typeof MASCOT_DEFAULTS;
 

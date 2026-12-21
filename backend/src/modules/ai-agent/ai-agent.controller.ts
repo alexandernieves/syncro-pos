@@ -166,7 +166,7 @@ export class AiAgentController {
             done: true,
             id: result.id,
             message: result.message,
-            action: result.action
+            action: result.action,
           })}\n\n`);
           res.end();
         },
@@ -188,7 +188,8 @@ export class AiAgentController {
             done: true,
             id: result.id,
             message: result.message,
-            action: result.action
+            action: result.action,
+            autoExecuted: !!result.autoExecuted,
           })}\n\n`);
           res.end();
         },
@@ -225,6 +226,20 @@ export class AiAgentController {
     const businessId = req.user?.businessId;
     if (!businessId) return { success: false, alertsFound: 0 };
     return this.aiAgentService.runProactiveAudit(businessId);
+  }
+
+  /**
+   * Smart criterion-based voice initiative: inspects shift duration, critical stock, overdue clients,
+   * daily expense spikes, or stale BCV rate and returns at most one concise proactive voice prompt.
+   */
+  @Get('proactive-voice-suggestion')
+  async getProactiveVoiceSuggestion(@Req() req: any): Promise<{ suggestion: any }> {
+    const userId = req.user?.id || req.user?.sub;
+    const businessId = req.user?.businessId;
+    if (!businessId || !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
+      return { suggestion: null };
+    }
+    return this.aiAgentService.getProactiveVoiceSuggestion(userId, businessId);
   }
 
   /**

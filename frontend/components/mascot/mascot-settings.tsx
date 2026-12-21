@@ -203,6 +203,22 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => save({ armGuardIntentFilter: v }, v ? "Filtro de charla con clientes activo" : "Responderá cualquier frase tuya")}
           />
         </Row>
+        <Row title="Ejecución directa al dar orden clara" description="Con tu voz autorizada, Nubi ejecuta ventas, gastos, cambios de precio o imágenes de una vez sin preguntarte dos veces (salvo eliminaciones o cierres)." htmlFor="m-arm-autoexec">
+          <Switch
+            id="m-arm-autoexec"
+            checked={settings.armAutoExecute !== false}
+            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
+            onCheckedChange={(v) => save({ armAutoExecute: v }, v ? "Ejecución directa activada" : "Pedirá confirmación en todo")}
+          />
+        </Row>
+        <Row title="Iniciativa proactiva por voz" description="Si Nubi detecta caja abierta muchas horas, stock agotado o deudas vencidas, te avisa por voz y te pregunta si deseas actuar." htmlFor="m-arm-proactive">
+          <Switch
+            id="m-arm-proactive"
+            checked={settings.armProactiveVoice !== false}
+            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
+            onCheckedChange={(v) => save({ armProactiveVoice: v }, v ? "Iniciativa proactiva activada" : "Iniciativa proactiva apagada")}
+          />
+        </Row>
         <VoiceBiometricsCard sensitivity={(settings.armVoiceSensitivity || "balanced") as VoiceSensitivity} />
         {raasUsage && (
           <div className="grid grid-cols-2 gap-2.5 px-5 py-4 sm:grid-cols-4">
