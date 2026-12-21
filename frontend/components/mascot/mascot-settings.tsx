@@ -11,7 +11,8 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SyncroAvatar } from "@/components/syncro-avatar";
-import { ARM_VOICES, type ArmVoiceId, type MascotSettings, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
+import { ARM_VOICES, type ArmVoiceId, type MascotSettings, type VoiceSensitivity, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
+import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
 
 const LEVELS = [
   { value: "less", label: "Menos" },
@@ -166,6 +167,43 @@ export function MascotSettingsPanel() {
             options={ARM_VOICES.map((v) => ({ value: v.id, label: v.label }))}
           />
         </Row>
+        <Row title="Conversación continua (sin volver a tocarlo)" description="Al terminar de hablar, Nubi deja el micrófono abierto 6 segundos para seguir conversando o confirmar acciones por voz." htmlFor="m-arm-continuous">
+          <Switch
+            id="m-arm-continuous"
+            checked={settings.armContinuous !== false}
+            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
+            onCheckedChange={(v) => save({ armContinuous: v }, v ? "Conversación continua activada" : "Conversación continua apagada")}
+          />
+        </Row>
+        <Row title="Modo Guardia por Huella Vocal (manos libres)" description="Escucha en la sala sin tocar a Nubi y solo se activa al escuchar una voz registrada." htmlFor="m-arm-guard">
+          <Switch
+            id="m-arm-guard"
+            checked={!!settings.armVoiceGuard}
+            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
+            onCheckedChange={(v) => save({ armVoiceGuard: v }, v ? "Modo Guardia habilitado" : "Modo Guardia desactivado")}
+          />
+        </Row>
+        <Row title="Sensibilidad biométrica" description="Qué tan estricto es el reconocimiento de tu voz frente a otras personas." htmlFor="m-arm-sensitivity">
+          <Choice
+            id="m-arm-sensitivity"
+            value={settings.armVoiceSensitivity || "balanced"}
+            onChange={(v) => save({ armVoiceSensitivity: v as VoiceSensitivity }, "Sensibilidad de voz actualizada")}
+            options={[
+              { value: "balanced", label: "Balanceado (54% · Rec.)" },
+              { value: "strict", label: "Estricto (62%)" },
+              { value: "flexible", label: "Flexible (46%)" },
+            ]}
+          />
+        </Row>
+        <Row title="Ignorar charla con clientes" description="En Modo Guardia, si hablas con un cliente sobre otra cosa (bolsas, saludo casual), Nubi permanece en silencio." htmlFor="m-arm-intent">
+          <Switch
+            id="m-arm-intent"
+            checked={settings.armGuardIntentFilter !== false}
+            disabled={!settings.armVoiceGuard}
+            onCheckedChange={(v) => save({ armGuardIntentFilter: v }, v ? "Filtro de charla con clientes activo" : "Responderá cualquier frase tuya")}
+          />
+        </Row>
+        <VoiceBiometricsCard sensitivity={(settings.armVoiceSensitivity || "balanced") as VoiceSensitivity} />
         {raasUsage && (
           <div className="grid grid-cols-2 gap-2.5 px-5 py-4 sm:grid-cols-4">
             <div className="rounded-xl border bg-muted/25 p-2.5">

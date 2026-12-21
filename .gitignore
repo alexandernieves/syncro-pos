@@ -61,3 +61,6 @@ backend/backups/
 
 # Database exports with real customer data: never commit
 buckups/
+
+# Downloaded ONNX models (fetched in Dockerfile or lazily at runtime)
+backend/models/

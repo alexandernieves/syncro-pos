@@ -15,11 +15,15 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiAgentService } from './ai-agent.service';
+import { VoiceBiometricsService, type VoiceSensitivity } from './voice-biometrics.service';
 
 @Controller('ai-agent')
 @UseGuards(JwtAuthGuard)
 export class AiAgentController {
-  constructor(private readonly aiAgentService: AiAgentService) {}
+  constructor(
+    private readonly aiAgentService: AiAgentService,
+    private readonly voiceBiometrics: VoiceBiometricsService,
+  ) {}
 
   /**
    * Get all AI chat sessions for this user
@@ -292,6 +296,101 @@ export class AiAgentController {
   ) {
     const businessId = req.user?.businessId;
     return this.aiAgentService.transcribeVoiceInput(audio, mimeType || 'audio/webm', businessId);
+  }
+
+  /**
+   * Enrolled speaker voiceprints for Guard Mode (local ONNX embeddings, $0 API verification)
+   */
+  @Get('voice-profiles')
+  async listVoiceProfiles(@Req() req: any) {
+    const businessId = req.user?.businessId;
+    if (!businessId) return [];
+    return this.voiceBiometrics.listProfiles(businessId);
+  }
+
+  @Post('voice-profiles/enroll')
+  async enrollVoiceProfile(
+    @Req() req: any,
+    @Body('label') label: string,
+    @Body('clips') clips: string[],
+  ) {
+    const userId = req.user?.id || req.user?.sub;
+    const businessId = req.user?.businessId;
+    if (!businessId) throw new ForbiddenException('Negocio requerido.');
+    return this.voiceBiometrics.enrollProfile({ businessId, userId, label, clips });
+  }
+
+  @Put('voice-profiles/:id')
+  async toggleVoiceProfile(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body('enabled') enabled: boolean,
+  ) {
+    const businessId = req.user?.businessId;
+    if (!businessId) throw new ForbiddenException('Negocio requerido.');
+    return this.voiceBiometrics.toggleProfile(businessId, id, enabled);
+  }
+
+  @Delete('voice-profiles/:id')
+  async deleteVoiceProfile(@Req() req: any, @Param('id') id: string) {
+    const businessId = req.user?.businessId;
+    if (!businessId) throw new ForbiddenException('Negocio requerido.');
+    return this.voiceBiometrics.deleteProfile(businessId, id);
+  }
+
+  @Post('voice-profiles/test')
+  @HttpCode(200)
+  async testVoiceProfile(
+    @Req() req: any,
+    @Body('audio') audio: string,
+    @Body('sensitivity') sensitivity?: VoiceSensitivity,
+  ) {
+    const businessId = req.user?.businessId;
+    if (!businessId) throw new ForbiddenException('Negocio requerido.');
+    return this.voiceBiometrics.verifyAudio(businessId, audio, sensitivity || 'balanced');
+  }
+
+  /**
+   * Guard Mode gate: verifies speaker voiceprint locally at $0 cost before calling Gemini transcription.
+   */
+  @Post('voice-guard-check')
+  @HttpCode(200)
+  async voiceGuardCheck(
+    @Req() req: any,
+    @Body('audio') audio: string,
+    @Body('sensitivity') sensitivity?: VoiceSensitivity,
+    @Body('intentFilter') intentFilter?: boolean,
+  ) {
+    const businessId = req.user?.businessId;
+    if (!businessId) throw new ForbiddenException('Negocio requerido.');
+
+    const match = await this.voiceBiometrics.verifyAudio(businessId, audio, sensitivity || 'balanced');
+    if (!match.matched) {
+      return {
+        matched: false,
+        score: match.score,
+        threshold: match.threshold,
+        enrolledCount: match.enrolledCount,
+        label: match.label,
+        reason: match.reason || 'voice_mismatch',
+        text: '',
+      };
+    }
+
+    const transcript = await this.aiAgentService.transcribeVoiceInput(audio, 'audio/wav', businessId, {
+      guardMode: intentFilter !== false,
+    });
+
+    return {
+      matched: true,
+      score: match.score,
+      threshold: match.threshold,
+      enrolledCount: match.enrolledCount,
+      label: match.label,
+      text: transcript.text,
+      ignored: transcript.ignored,
+      error: transcript.error,
+    };
   }
 
   /**

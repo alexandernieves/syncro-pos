@@ -33,6 +33,14 @@ export const MASCOT_DEFAULTS = {
   armTapMode: 'direct',
   /** Preferred Fish Audio Spanish voice preset for Nubi ARM */
   armVoice: 'verity_es',
+  /** Continuous conversational loop after Nubi finishes speaking */
+  armContinuous: true,
+  /** Voice biometric guard mode: wake only for enrolled voices without tapping */
+  armVoiceGuard: false,
+  /** Speaker match sensitivity: strict | balanced | flexible */
+  armVoiceSensitivity: 'balanced',
+  /** Filter out casual side-talk with customers when waking via Guard Mode */
+  armGuardIntentFilter: true,
 };
 export type MascotSettings = typeof MASCOT_DEFAULTS;
 
@@ -46,6 +54,7 @@ const CHOICES: Partial<Record<keyof MascotSettings, string[]>> = {
   length: ['short', 'default', 'detailed'],
   armTapMode: ['direct', 'chat'],
   armVoice: ['verity_es', 'verity', 'chica', 'fernando', 'adam'],
+  armVoiceSensitivity: ['strict', 'balanced', 'flexible'],
 };
 
 /** Minimum time between two ideas, per frequency. */

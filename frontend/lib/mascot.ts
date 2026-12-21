@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api";
 
 /** What the merchant tunes in Configuración → Mascota (mirrors the backend defaults). */
 export type ArmVoiceId = "verity_es" | "verity" | "chica" | "fernando" | "adam";
+export type VoiceSensitivity = "strict" | "balanced" | "flexible";
 
 export const ARM_VOICES: { id: ArmVoiceId; label: string; desc: string }[] = [
   { id: "verity_es", label: "Verity Español (Tendencia · Recomendada)", desc: "Voz femenina amigable y segura para asistentes" },
@@ -33,6 +34,10 @@ export type MascotSettings = {
   armEnabled: boolean;
   armTapMode: "direct" | "chat";
   armVoice: ArmVoiceId;
+  armContinuous: boolean;
+  armVoiceGuard: boolean;
+  armVoiceSensitivity: VoiceSensitivity;
+  armGuardIntentFilter: boolean;
 };
 
 export const MASCOT_DEFAULTS: MascotSettings = {
@@ -54,6 +59,10 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   armEnabled: true,
   armTapMode: "direct",
   armVoice: "verity_es",
+  armContinuous: true,
+  armVoiceGuard: false,
+  armVoiceSensitivity: "balanced",
+  armGuardIntentFilter: true,
 };
 
 const ARM_ROLLBACK_KEY = "syncro_nubi_arm_rollback";

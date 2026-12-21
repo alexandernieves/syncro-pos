@@ -5,17 +5,21 @@ import { usePathname } from "next/navigation";
 import {
   IconCheck,
   IconHeadset,
+  IconInfinity,
   IconMessage,
   IconMicrophone,
   IconMicrophoneOff,
   IconPlayerStop,
   IconSend,
+  IconShieldCheck,
+  IconShieldOff,
   IconX,
 } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import { type ArmVoiceId, useMascotSettings } from "@/lib/mascot";
+import { type ArmVoiceId, type VoiceSensitivity, useMascotSettings } from "@/lib/mascot";
+import { encodePcmChunksToWavBase64 } from "@/lib/voice-wav";
 import { ThinkingOrb, type OrbState } from "@/components/ui/thinking-orb";
 import { Button } from "@/components/ui/button";
 
@@ -36,6 +40,7 @@ type ArmAction = {
 
 type DirectStage =
   | "closed"
+  | "guard"
   | "listening"
   | "recording"
   | "transcribing"
@@ -43,6 +48,9 @@ type DirectStage =
   | "speaking"
   | "ready"
   | "typing";
+
+const AFFIRMATIVE_RE = /^(s[ií]|dale|ok|vale|listo|hazlo|confirma|conf[ií]rmalo|apru[eé]balo|adelante|claro|por favor|ejec[uú]talo)[.!?\s]*$/i;
+const NEGATIVE_RE = /^(no|cancela|canc[eé]lalo|olv[ií]dalo|d[eé]jalo|mejor no)[.!?\s]*$/i;
 
 function getAuth() {
   try {
@@ -68,21 +76,27 @@ function getAuth() {
 }
 
 /**
- * "Toque y Habla" directo con Nubi sin abrir una ventana de chat tradicional.
- * Combina Web Speech API ($0) + detección automática de fallo con MediaRecorder + VAD de silencio
- * (para Safari / Brave / Arc / Firefox / móviles) + respuesta hablada corta de Fish Audio.
+ * Nubi Direct Voice + Conversación Continua + Modo Guardia por Huella Vocal.
+ * - Al terminar de hablar, Nubi mantiene el oído abierto por 5.5s para seguir conversando sin volver a tocarlo.
+ * - Si Modo Guardia está activo, escucha continuamente tras 1 clic inicial y solo despierta con voces registradas ($0 cuando hablan otras personas).
  */
 export function NubiDirectVoice() {
   const pathname = usePathname();
   const settings = useMascotSettings();
+
   const [stage, setStage] = useState<DirectStage>("closed");
   const [orbState, setOrbState] = useState<OrbState>("idle");
   const [statusText, setStatusText] = useState("");
   const [heardText, setHeardText] = useState("");
   const [replyText, setReplyText] = useState("");
+  const [speakerBadge, setSpeakerBadge] = useState<string | null>(null);
   const [micLevel, setMicLevel] = useState(0);
   const [voiceActive, setVoiceActive] = useState(false);
   const [noiseFiltered, setNoiseFiltered] = useState(false);
+  const [continuousMode, setContinuousMode] = useState(true);
+  const [guardArmed, setGuardArmed] = useState(false);
+  const [guardHint, setGuardHint] = useState("");
+  const [hasProfiles, setHasProfiles] = useState<boolean | null>(null);
   const [pendingAction, setPendingAction] = useState<{ msgId: string; action: ArmAction } | null>(null);
   const [actionDone, setActionDone] = useState<boolean | "dismissed" | null>(null);
   const [fallbackInput, setFallbackInput] = useState("");
@@ -90,19 +104,36 @@ export function NubiDirectVoice() {
   const recRef = useRef<any>(null);
   const silenceTimerRef = useRef<number | null>(null);
   const watchdogRef = useRef<number | null>(null);
-  const vadTimerRef = useRef<number | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const mediaRecRef = useRef<MediaRecorder | null>(null);
-  const mediaChunksRef = useRef<BlobPart[]>([]);
+  const followUpTimerRef = useRef<number | null>(null);
+  const activeCaptureStopRef = useRef<((send: boolean) => void) | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const autoHideRef = useRef<number | null>(null);
+  const guardCleanupRef = useRef<(() => void) | null>(null);
+  const guardPauseRef = useRef(false);
+  const guardCheckingRef = useRef(false);
+
   const sessionRef = useRef<string>(`direct-${Date.now()}`);
   const stageRef = useRef<DirectStage>("closed");
   stageRef.current = stage;
+  const continuousRef = useRef(continuousMode);
+  continuousRef.current = continuousMode;
+  const guardArmedRef = useRef(guardArmed);
+  guardArmedRef.current = guardArmed;
+  const pendingActionRef = useRef(pendingAction);
+  pendingActionRef.current = pendingAction;
+  const actionDoneRef = useRef(actionDone);
+  actionDoneRef.current = actionDone;
 
   const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "verity_es";
+  const sensitivity: VoiceSensitivity = (settings?.armVoiceSensitivity as VoiceSensitivity) || "balanced";
+  const guardIntentFilter = settings?.armGuardIntentFilter !== false;
   const name = settings?.name || "Nubi";
+
+  useEffect(() => {
+    if (settings) {
+      setContinuousMode(settings.armContinuous !== false);
+    }
+  }, [settings]);
 
   const clearTimers = useCallback(() => {
     if (autoHideRef.current) {
@@ -117,9 +148,9 @@ export function NubiDirectVoice() {
       window.clearTimeout(watchdogRef.current);
       watchdogRef.current = null;
     }
-    if (vadTimerRef.current) {
-      window.clearInterval(vadTimerRef.current);
-      vadTimerRef.current = null;
+    if (followUpTimerRef.current) {
+      window.clearTimeout(followUpTimerRef.current);
+      followUpTimerRef.current = null;
     }
   }, []);
 
@@ -128,28 +159,16 @@ export function NubiDirectVoice() {
     window.dispatchEvent(new CustomEvent("nubi-arm:state", { detail: { orbState: nextOrb, mood } }));
   }, []);
 
+  const broadcastGuardState = useCallback((armed: boolean) => {
+    window.dispatchEvent(new CustomEvent("nubi-guard:state", { detail: { armed } }));
+  }, []);
+
   const stopAudio = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.src = "";
       audioRef.current = null;
     }
-  }, []);
-
-  const cleanupVad = useCallback(() => {
-    if (vadTimerRef.current) {
-      window.clearInterval(vadTimerRef.current);
-      vadTimerRef.current = null;
-    }
-    if (audioCtxRef.current) {
-      void audioCtxRef.current.close().catch(() => undefined);
-      audioCtxRef.current = null;
-    }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
-      mediaStreamRef.current = null;
-    }
-    setMicLevel(0);
   }, []);
 
   const stopMic = useCallback(() => {
@@ -171,49 +190,106 @@ export function NubiDirectVoice() {
       }
       recRef.current = null;
     }
-    if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
-      try {
-        mediaRecRef.current.stop();
-      } catch {
-        /* ignore */
-      }
-    } else {
-      cleanupVad();
+    if (activeCaptureStopRef.current) {
+      activeCaptureStopRef.current(false);
+      activeCaptureStopRef.current = null;
     }
-  }, [cleanupVad]);
+    setMicLevel(0);
+    setVoiceActive(false);
+  }, []);
 
-  const closeDirect = useCallback(() => {
+  const finishInteraction = useCallback(() => {
     clearTimers();
     stopMic();
     stopAudio();
-    setStage("closed");
     setPendingAction(null);
     setActionDone(null);
-    broadcastState("idle");
-  }, [clearTimers, stopMic, stopAudio, broadcastState]);
+    if (guardArmedRef.current) {
+      guardPauseRef.current = false;
+      setStage("guard");
+      setGuardHint("");
+      broadcastState("idle", "happy");
+    } else {
+      setStage("closed");
+      broadcastState("idle");
+    }
+  }, [broadcastState, clearTimers, stopAudio, stopMic]);
 
-  useEffect(() => () => closeDirect(), [closeDirect]);
+  const closeDirect = useCallback(() => {
+    guardPauseRef.current = false;
+    finishInteraction();
+  }, [finishInteraction]);
+
+  useEffect(() => {
+    return () => {
+      clearTimers();
+      stopMic();
+      stopAudio();
+      guardCleanupRef.current?.();
+    };
+  }, [clearTimers, stopAudio, stopMic]);
 
   const scheduleAutoClose = useCallback(
-    (delayMs = 7000) => {
+    (delayMs = 6500) => {
       if (autoHideRef.current) window.clearTimeout(autoHideRef.current);
       autoHideRef.current = window.setTimeout(() => {
-        if (stageRef.current === "ready") closeDirect();
+        if (stageRef.current === "ready") finishInteraction();
       }, delayMs);
     },
-    [closeDirect],
+    [finishInteraction],
   );
+
+  const checkHasProfiles = useCallback(async (): Promise<boolean> => {
+    const { token } = getAuth();
+    if (!token) return false;
+    try {
+      const res = await fetch(`${API_URL}/ai-agent/voice-profiles`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return false;
+      const list = await res.json();
+      const active = Array.isArray(list) && list.some((p: any) => p.enabled);
+      setHasProfiles(active);
+      return active;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Forward declarations resolved via refs so continuous follow-up + voice confirm stay cycle-free
+  const startListeningRef = useRef<(opts?: { followUp?: boolean }) => void>(() => {});
+  const confirmActionRef = useRef<() => Promise<void>>(async () => {});
+  const dismissActionRef = useRef<() => Promise<void>>(async () => {});
 
   const speakCompact = useCallback(
     async (text: string, hasAction: boolean) => {
       const { token } = getAuth();
+      const afterSpeech = () => {
+        if (stageRef.current === "closed") return;
+        if (continuousRef.current) {
+          setStage("ready");
+          setStatusText(hasAction ? "Di 'sí' para confirmar o sigue hablando…" : "Escuchando continuación…");
+          broadcastState(hasAction ? "working" : "searching", "happy");
+          followUpTimerRef.current = window.setTimeout(() => {
+            if (stageRef.current === "ready") {
+              startListeningRef.current({ followUp: true });
+            }
+          }, 320);
+        } else {
+          setStage("ready");
+          setStatusText(hasAction ? "Confirma para ejecutar" : "Listo");
+          broadcastState(hasAction ? "working" : "idle", hasAction ? "happy" : undefined);
+          if (!hasAction) scheduleAutoClose(5500);
+        }
+      };
+
       if (!token || !text.trim()) {
-        setStage("ready");
-        broadcastState(hasAction ? "working" : "idle", hasAction ? "happy" : undefined);
-        if (!hasAction) scheduleAutoClose(6500);
+        afterSpeech();
         return;
       }
+
       try {
+        guardPauseRef.current = true;
         setStage("speaking");
         setStatusText(`${name} hablando...`);
         broadcastState("using", "happy");
@@ -230,24 +306,16 @@ export function NubiDirectVoice() {
         audio.onended = () => {
           URL.revokeObjectURL(url);
           audioRef.current = null;
-          setStage("ready");
-          setStatusText(hasAction ? "Confirma para ejecutar" : "Listo");
-          broadcastState(hasAction ? "working" : "idle", hasAction ? "happy" : undefined);
-          if (!hasAction) scheduleAutoClose(5500);
+          afterSpeech();
         };
         audio.onerror = () => {
           URL.revokeObjectURL(url);
           audioRef.current = null;
-          setStage("ready");
-          broadcastState(hasAction ? "working" : "idle");
-          if (!hasAction) scheduleAutoClose(5500);
+          afterSpeech();
         };
         await audio.play();
       } catch {
-        setStage("ready");
-        setStatusText(hasAction ? "Confirma para ejecutar" : "Listo");
-        broadcastState(hasAction ? "working" : "idle");
-        if (!hasAction) scheduleAutoClose(6000);
+        afterSpeech();
       }
     },
     [broadcastState, name, scheduleAutoClose, voiceKey],
@@ -257,6 +325,21 @@ export function NubiDirectVoice() {
     async (spoken: string) => {
       const text = spoken.trim();
       if (!text) return;
+
+      // In continuous follow-up, let user confirm or cancel a pending action just by speaking
+      if (pendingActionRef.current && actionDoneRef.current === null) {
+        if (AFFIRMATIVE_RE.test(text)) {
+          setHeardText(text);
+          await confirmActionRef.current();
+          return;
+        }
+        if (NEGATIVE_RE.test(text)) {
+          setHeardText(text);
+          await dismissActionRef.current();
+          return;
+        }
+      }
+
       const { token, branchId } = getAuth();
       if (!token) {
         toast.error("Inicia sesión nuevamente para usar a Nubi.");
@@ -266,6 +349,7 @@ export function NubiDirectVoice() {
 
       clearTimers();
       stopAudio();
+      guardPauseRef.current = true;
       setHeardText(text);
       setReplyText("");
       setPendingAction(null);
@@ -344,35 +428,26 @@ export function NubiDirectVoice() {
   );
 
   /**
-   * Grabación real por MediaRecorder + detector automático de silencio (Web Audio VAD).
-   * Funciona en todos los navegadores (Chrome, Safari, Brave, Arc, Firefox, iOS/Android).
+   * Grabación WAV 16kHz mono con filtro de banda vocal (180Hz-3800Hz) y puerta de ruido adaptativa.
    */
-  const startRecorderWithVAD = useCallback(async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      });
-      mediaStreamRef.current = stream;
+  const startWavRecorderWithVAD = useCallback(
+    async (opts?: { followUp?: boolean }) => {
+      const followUp = !!opts?.followUp;
+      guardPauseRef.current = true;
 
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-          ? "audio/webm"
-          : "audio/mp4";
-
-      // Voice-band filter (180Hz..3800Hz) + compressor cuts TV bass/rumble & stabilizes close voice
-      let recordStream: MediaStream = stream;
-      let analyser: AnalyserNode | null = null;
       try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        });
+
         const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        const ctx = new AudioCtx();
+        const ctx: AudioContext = new AudioCtx();
         if (ctx.state === "suspended") await ctx.resume();
-        audioCtxRef.current = ctx;
 
         const src = ctx.createMediaStreamSource(stream);
         const highpass = ctx.createBiquadFilter();
@@ -388,134 +463,154 @@ export function NubiDirectVoice() {
         comp.knee.value = 18;
         comp.ratio.value = 4;
 
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
+        const proc = ctx.createScriptProcessor(2048, 1, 1);
+        const zeroGain = ctx.createGain();
+        zeroGain.gain.value = 0;
 
-        const dest = ctx.createMediaStreamDestination();
         src.connect(highpass);
         highpass.connect(lowpass);
         lowpass.connect(comp);
-        comp.connect(analyser);
-        comp.connect(dest);
-        if (dest.stream.getAudioTracks().length > 0) {
-          recordStream = dest.stream;
-        }
-      } catch {
-        analyser = null;
-      }
+        comp.connect(proc);
+        proc.connect(zeroGain);
+        zeroGain.connect(ctx.destination);
 
-      let recorder: MediaRecorder;
-      try {
-        recorder = new MediaRecorder(recordStream, { mimeType });
-      } catch {
-        recorder = new MediaRecorder(stream);
-      }
-      mediaRecRef.current = recorder;
-      mediaChunksRef.current = [];
-      setVoiceActive(false);
-      setNoiseFiltered(false);
-      setStage("recording");
-      setStatusText("Calibrando ruido ambiente…");
-      broadcastState("searching", "happy");
-
-      let discarded = false;
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) mediaChunksRef.current.push(ev.data);
-      };
-
-      recorder.onstop = async () => {
-        cleanupVad();
-        setVoiceActive(false);
-        mediaRecRef.current = null;
-        if (discarded || stageRef.current === "closed") return;
-        const blob = new Blob(mediaChunksRef.current, { type: mimeType });
-        if (blob.size < 450) {
-          setStage("typing");
-          setStatusText("Audio muy corto · habla más cerca o escribe");
-          broadcastState("idle");
-          return;
-        }
-        setStage("transcribing");
-        setStatusText("Entendiendo tu voz...");
-        broadcastState("reasoning", "thinking");
-        try {
-          const { token } = getAuth();
-          const b64 = await new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(String(reader.result || ""));
-            reader.readAsDataURL(blob);
-          });
-          const res = await fetch(`${API_URL}/ai-agent/transcribe`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ audio: b64, mimeType }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            setStage("typing");
-            setStatusText(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
-            broadcastState("idle");
-            return;
-          }
-          if (data?.text?.trim()) {
-            void runCommand(data.text.trim());
-          } else {
-            setStage("typing");
-            setStatusText(
-              data?.error
-                ? `No pude procesar voz (${data.error.slice(0, 45)})`
-                : "Solo capté ruido de fondo · acércate o escribe",
-            );
-            broadcastState("idle");
-          }
-        } catch {
-          setStage("typing");
-          setStatusText("Error de red al procesar voz · escribe aquí");
-          broadcastState("idle");
-        }
-      };
-
-      recorder.start(200);
-
-      if (analyser) {
-        const activeAnalyser = analyser;
-        const buf = new Uint8Array(activeAnalyser.frequencyBinCount);
+        const chunks: Float32Array[] = [];
         const startedAt = Date.now();
         const calSamples: number[] = [];
         let calibrated = false;
-        let speechThreshold = 0.04;
+        let speechThreshold = 0.038;
         let activeFrames = 0;
         let hasSpoken = false;
-        let lastSoundAt = Date.now();
+        let lastSoundAt = startedAt;
+        let closed = false;
 
-        vadTimerRef.current = window.setInterval(() => {
-          if (!mediaRecRef.current || mediaRecRef.current.state !== "recording") return;
-          activeAnalyser.getByteTimeDomainData(buf);
-          let sum = 0;
-          for (let i = 0; i < buf.length; i++) {
-            const v = (buf[i] - 128) / 128;
-            sum += v * v;
+        setVoiceActive(false);
+        setNoiseFiltered(false);
+        setStage("recording");
+        setStatusText(followUp ? "Te escucho (seguimiento)…" : "Calibrando ruido ambiente…");
+        broadcastState("searching", "happy");
+
+        const stopCapture = async (shouldSend: boolean) => {
+          if (closed) return;
+          closed = true;
+          activeCaptureStopRef.current = null;
+          try {
+            proc.onaudioprocess = null;
+            proc.disconnect();
+            comp.disconnect();
+            lowpass.disconnect();
+            highpass.disconnect();
+            src.disconnect();
+            zeroGain.disconnect();
+          } catch {
+            /* ignore */
           }
-          const rms = Math.sqrt(sum / buf.length);
-          const now = Date.now();
+          stream.getTracks().forEach((tr) => tr.stop());
+          const sr = ctx.sampleRate;
+          void ctx.close().catch(() => undefined);
+          setMicLevel(0);
+          setVoiceActive(false);
 
-          // First 400ms: measure ambient/TV noise floor automatically
-          if (!calibrated) {
-            calSamples.push(rms);
-            if (now - startedAt >= 400) {
-              calibrated = true;
-              const avgNoise = calSamples.reduce((a, b) => a + b, 0) / Math.max(1, calSamples.length);
-              speechThreshold = Math.min(0.18, Math.max(0.036, avgNoise * 1.95 + 0.012));
-              const noisyRoom = avgNoise > 0.016;
-              setNoiseFiltered(noisyRoom);
-              setStatusText(noisyRoom ? "Te escucho (ruido filtrado)…" : "Te escucho…");
+          if (!shouldSend || stageRef.current === "closed") return;
+
+          if (!hasSpoken) {
+            if (followUp) {
+              finishInteraction();
+            } else {
+              setStage("typing");
+              setStatusText("Solo detecté ruido de fondo · acércate o escribe");
+              broadcastState("idle");
             }
-            setMicLevel(Math.min(40, Math.round(rms * 400)));
             return;
           }
 
-          const ratio = rms / speechThreshold;
-          const pct = Math.min(100, Math.round(ratio * 55));
+          const wavBase64 = encodePcmChunksToWavBase64(chunks, sr);
+          if (!wavBase64 || wavBase64.length < 3000) {
+            if (followUp) finishInteraction();
+            else {
+              setStage("typing");
+              setStatusText("Audio muy corto · habla más cerca o escribe");
+              broadcastState("idle");
+            }
+            return;
+          }
+
+          setStage("transcribing");
+          setStatusText("Entendiendo tu voz...");
+          broadcastState("reasoning", "thinking");
+
+          try {
+            const { token } = getAuth();
+            const res = await fetch(`${API_URL}/ai-agent/transcribe`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ audio: wavBase64, mimeType: "audio/wav" }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              setStage("typing");
+              setStatusText(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
+              broadcastState("idle");
+              return;
+            }
+            if (data?.text?.trim()) {
+              void runCommand(data.text.trim());
+            } else if (followUp) {
+              finishInteraction();
+            } else {
+              setStage("typing");
+              setStatusText(
+                data?.error
+                  ? `No pude procesar voz (${data.error.slice(0, 45)})`
+                  : "Solo capté ruido de fondo · acércate o escribe",
+              );
+              broadcastState("idle");
+            }
+          } catch {
+            setStage("typing");
+            setStatusText("Error de red al procesar voz · escribe aquí");
+            broadcastState("idle");
+          }
+        };
+
+        activeCaptureStopRef.current = (send: boolean) => {
+          void stopCapture(send);
+        };
+
+        const noSpeechTimeoutMs = followUp ? 5200 : 7500;
+        const maxDurationMs = 12000;
+
+        proc.onaudioprocess = (ev) => {
+          if (closed) return;
+          const input = ev.inputBuffer.getChannelData(0);
+          chunks.push(new Float32Array(input));
+
+          let sum = 0;
+          for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+          const rms = Math.sqrt(sum / Math.max(1, input.length));
+          const now = Date.now();
+
+          if (!calibrated) {
+            calSamples.push(rms);
+            if (now - startedAt >= 360) {
+              calibrated = true;
+              const avgNoise = calSamples.reduce((a, b) => a + b, 0) / Math.max(1, calSamples.length);
+              speechThreshold = Math.min(0.18, Math.max(0.034, avgNoise * 1.95 + 0.012));
+              const noisyRoom = avgNoise > 0.016;
+              setNoiseFiltered(noisyRoom);
+              setStatusText(
+                followUp
+                  ? "Sigue hablando o di 'sí'…"
+                  : noisyRoom
+                    ? "Te escucho (ruido filtrado)…"
+                    : "Te escucho…",
+              );
+            }
+            setMicLevel(Math.min(40, Math.round(rms * 380)));
+            return;
+          }
+
+          const pct = Math.min(100, Math.round((rms / speechThreshold) * 55));
           setMicLevel(pct);
 
           if (rms > speechThreshold) {
@@ -530,189 +625,457 @@ export function NubiDirectVoice() {
             setVoiceActive(false);
           }
 
-          // Auto-stop: 1.3s below adaptive noise threshold after close speech, OR 7.5s silence, OR 12s max
-          if ((hasSpoken && now - lastSoundAt > 1300) || (!hasSpoken && now - startedAt > 7500) || now - startedAt > 12000) {
-            if (!hasSpoken) discarded = true;
-            try {
-              mediaRecRef.current?.stop();
-            } catch {
-              /* ignore */
-            }
-            if (discarded) {
-              setStage("typing");
-              setStatusText("Solo detecté ruido de fondo · acércate al mic");
-              broadcastState("idle");
-            }
+          if (
+            (hasSpoken && now - lastSoundAt > 1250) ||
+            (!hasSpoken && now - startedAt > noSpeechTimeoutMs) ||
+            now - startedAt > maxDurationMs
+          ) {
+            void stopCapture(true);
           }
-        }, 70);
-      } else {
-        setStatusText("Te escucho…");
-        watchdogRef.current = window.setTimeout(() => {
+        };
+      } catch (err: any) {
+        const nameErr = String(err?.name || "");
+        setStage("typing");
+        setStatusText(
+          nameErr === "NotAllowedError" || nameErr === "PermissionDeniedError"
+            ? "Permiso de micrófono bloqueado"
+            : nameErr === "NotFoundError"
+              ? "No hay micrófono conectado"
+              : "No pude abrir el micrófono · escribe aquí",
+        );
+        broadcastState("idle");
+      }
+    },
+    [broadcastState, finishInteraction, runCommand],
+  );
+
+  const startListening = useCallback(
+    (opts?: { followUp?: boolean }) => {
+      const followUp = !!opts?.followUp;
+      clearTimers();
+      stopMic();
+      stopAudio();
+      guardPauseRef.current = true;
+
+      if (!followUp) {
+        setHeardText("");
+        setReplyText("");
+        setSpeakerBadge(null);
+        setPendingAction(null);
+        setActionDone(null);
+      }
+
+      const preferRecorder =
+        typeof window !== "undefined" && sessionStorage.getItem("nubi_prefer_recorder") === "1";
+      const SpeechRec =
+        !preferRecorder &&
+        typeof window !== "undefined" &&
+        ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+
+      if (!SpeechRec) {
+        if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
+          void startWavRecorderWithVAD({ followUp });
+        } else if (followUp) {
+          finishInteraction();
+        } else {
+          setStage("typing");
+          setStatusText("Escribe tu orden rápida");
+          broadcastState("idle");
+        }
+        return;
+      }
+
+      try {
+        const rec = new SpeechRec();
+        rec.lang = "es-VE";
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        recRef.current = rec;
+
+        let latest = "";
+        let handled = false;
+        let audioStarted = false;
+        setStage("listening");
+        setStatusText(followUp ? "Sigue hablando…" : "Te escucho…");
+        broadcastState("searching", "happy");
+
+        const switchToRecorder = () => {
+          if (handled) return;
+          handled = true;
           try {
-            mediaRecRef.current?.stop();
+            sessionStorage.setItem("nubi_prefer_recorder", "1");
           } catch {
             /* ignore */
           }
-        }, 6500);
+          try {
+            rec.onend = null;
+            rec.onerror = null;
+            rec.stop();
+          } catch {
+            /* ignore */
+          }
+          recRef.current = null;
+          void startWavRecorderWithVAD({ followUp });
+        };
+
+        watchdogRef.current = window.setTimeout(() => {
+          if (!audioStarted && !latest && stageRef.current === "listening") {
+            switchToRecorder();
+          } else if (followUp && !latest && stageRef.current === "listening") {
+            handled = true;
+            try {
+              rec.stop();
+            } catch {
+              /* ignore */
+            }
+            finishInteraction();
+          }
+        }, followUp ? 5000 : 1800);
+
+        rec.onaudiostart = () => {
+          audioStarted = true;
+        };
+
+        rec.onresult = (ev: any) => {
+          audioStarted = true;
+          let full = "";
+          for (let i = 0; i < ev.results.length; i++) {
+            full += ev.results[i][0].transcript;
+          }
+          latest = full.trim();
+          if (latest) {
+            setHeardText(latest);
+            if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
+            silenceTimerRef.current = window.setTimeout(() => {
+              if (!handled && latest) {
+                handled = true;
+                try {
+                  rec.stop();
+                } catch {
+                  /* ignore */
+                }
+                void runCommand(latest);
+              }
+            }, 1350);
+          }
+        };
+
+        rec.onerror = (ev: any) => {
+          if (handled) return;
+          const err = String(ev?.error || "");
+          if (err === "not-allowed" || err === "service-not-allowed") {
+            handled = true;
+            setStage("typing");
+            setStatusText("Permiso de micrófono bloqueado");
+            broadcastState("idle");
+          } else {
+            switchToRecorder();
+          }
+        };
+
+        rec.onend = () => {
+          if (handled) return;
+          if (latest.trim()) {
+            handled = true;
+            void runCommand(latest.trim());
+          } else if (followUp) {
+            finishInteraction();
+          } else if (stageRef.current === "listening") {
+            switchToRecorder();
+          }
+        };
+
+        rec.start();
+      } catch {
+        void startWavRecorderWithVAD({ followUp });
       }
-    } catch (err: any) {
-      cleanupVad();
-      const nameErr = String(err?.name || "");
-      setStage("typing");
-      setStatusText(
-        nameErr === "NotAllowedError" || nameErr === "PermissionDeniedError"
-          ? "Permiso de micrófono bloqueado"
-          : nameErr === "NotFoundError"
-            ? "No hay micrófono conectado"
-            : "No pude abrir el micrófono · escribe aquí",
-      );
+    },
+    [broadcastState, clearTimers, finishInteraction, runCommand, startWavRecorderWithVAD, stopAudio, stopMic],
+  );
+
+  startListeningRef.current = startListening;
+
+  // ── Voice Biometric Guard Watcher (hands-free continuous room listening) ──
+  const stopGuardWatcher = useCallback(() => {
+    guardCleanupRef.current?.();
+    guardCleanupRef.current = null;
+    guardPauseRef.current = false;
+    setGuardArmed(false);
+    setGuardHint("");
+    broadcastGuardState(false);
+    if (stageRef.current === "guard") {
+      setStage("closed");
       broadcastState("idle");
     }
-  }, [broadcastState, cleanupVad, runCommand]);
+  }, [broadcastGuardState, broadcastState]);
 
-  const startListening = useCallback(() => {
-    clearTimers();
-    stopMic();
-    stopAudio();
-    setHeardText("");
-    setReplyText("");
-    setPendingAction(null);
-    setActionDone(null);
-
-    const preferRecorder =
-      typeof window !== "undefined" && sessionStorage.getItem("nubi_prefer_recorder") === "1";
-
-    const SpeechRec =
-      !preferRecorder &&
-      typeof window !== "undefined" &&
-      ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
-
-    if (!SpeechRec) {
-      if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
-        void startRecorderWithVAD();
-      } else {
-        setStage("typing");
-        setStatusText("Escribe tu orden rápida");
-        broadcastState("idle");
-      }
+  const startGuardWatcher = useCallback(async () => {
+    if (guardCleanupRef.current) return;
+    const enrolled = await checkHasProfiles();
+    if (!enrolled) {
+      toast.error("Primero registra tu huella vocal en Configuración → Mascota.", {
+        action: {
+          label: "Ir",
+          onClick: () => {
+            window.location.href = "/dashboard/configuracion";
+          },
+        },
+      });
       return;
     }
 
     try {
-      const rec = new SpeechRec();
-      rec.lang = "es-VE";
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      recRef.current = rec;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
 
-      let latest = "";
-      let handled = false;
-      let audioStarted = false;
-      setStage("listening");
-      setStatusText("Te escucho…");
-      broadcastState("searching", "happy");
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx: AudioContext = new AudioCtx();
+      if (ctx.state === "suspended") await ctx.resume();
 
-      const switchToRecorder = () => {
-        if (handled) return;
-        handled = true;
+      const src = ctx.createMediaStreamSource(stream);
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = "highpass";
+      highpass.frequency.value = 180;
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 3800;
+
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -28;
+      comp.knee.value = 18;
+      comp.ratio.value = 4;
+
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const zeroGain = ctx.createGain();
+      zeroGain.gain.value = 0;
+
+      src.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(comp);
+      comp.connect(proc);
+      proc.connect(zeroGain);
+      zeroGain.connect(ctx.destination);
+
+      let disposed = false;
+      const preRoll: Float32Array[] = [];
+      let utterance: Float32Array[] = [];
+      let capturing = false;
+      let capStart = 0;
+      let lastSpeechAt = 0;
+      let activeFrames = 0;
+      let calSamples: number[] = [];
+      let noiseFloor = 0.015;
+      let calibrated = false;
+      const mountedAt = Date.now();
+
+      const sendSegment = async (chunksToVerify: Float32Array[]) => {
+        if (disposed || guardCheckingRef.current || guardPauseRef.current) return;
+        const { token } = getAuth();
+        if (!token) return;
+        const wavBase64 = encodePcmChunksToWavBase64(chunksToVerify, ctx.sampleRate);
+        if (!wavBase64 || wavBase64.length < 4000) return;
+
+        guardCheckingRef.current = true;
+        setGuardHint("Verificando huella vocal…");
+        broadcastState("reasoning", "thinking");
+
         try {
-          sessionStorage.setItem("nubi_prefer_recorder", "1");
+          const res = await fetch(`${API_URL}/ai-agent/voice-guard-check`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              audio: wavBase64,
+              sensitivity,
+              intentFilter: guardIntentFilter,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (disposed) return;
+
+          if (!res.ok) {
+            setGuardHint("");
+            broadcastState("idle");
+            return;
+          }
+
+          if (!data.matched) {
+            const pctScore = Math.round((Number(data.score) || 0) * 100);
+            setGuardHint(`Otra voz ignorada (${pctScore}%)`);
+            broadcastState("idle");
+            window.setTimeout(() => {
+              if (stageRef.current === "guard") setGuardHint("");
+            }, 2200);
+            return;
+          }
+
+          if (data.ignored === "external_chatter" || !data.text?.trim()) {
+            setGuardHint(
+              data.ignored === "external_chatter"
+                ? `${data.label}: charla externa ignorada`
+                : "Sin orden clara para Nubi",
+            );
+            broadcastState("idle");
+            window.setTimeout(() => {
+              if (stageRef.current === "guard") setGuardHint("");
+            }, 2200);
+            return;
+          }
+
+          const pctScore = Math.round((Number(data.score) || 0) * 100);
+          setSpeakerBadge(`${data.label || "Voz verificada"} · ${pctScore}%`);
+          setGuardHint("");
+          void runCommand(data.text.trim());
         } catch {
-          /* ignore */
-        }
-        try {
-          rec.onend = null;
-          rec.onerror = null;
-          rec.stop();
-        } catch {
-          /* ignore */
-        }
-        recRef.current = null;
-        void startRecorderWithVAD();
-      };
-
-      // If Web Speech doesn't start audio within 1.8s (Brave/Arc/blocked Google endpoint), switch automatically
-      watchdogRef.current = window.setTimeout(() => {
-        if (!audioStarted && !latest && stageRef.current === "listening") {
-          switchToRecorder();
-        }
-      }, 1800);
-
-      rec.onaudiostart = () => {
-        audioStarted = true;
-      };
-
-      rec.onresult = (ev: any) => {
-        audioStarted = true;
-        let full = "";
-        for (let i = 0; i < ev.results.length; i++) {
-          full += ev.results[i][0].transcript;
-        }
-        latest = full.trim();
-        if (latest) {
-          setHeardText(latest);
-          if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
-          silenceTimerRef.current = window.setTimeout(() => {
-            if (!handled && latest) {
-              handled = true;
-              try {
-                rec.stop();
-              } catch {
-                /* ignore */
-              }
-              void runCommand(latest);
-            }
-          }, 1500);
-        }
-      };
-
-      rec.onerror = (ev: any) => {
-        if (handled) return;
-        const err = String(ev?.error || "");
-        if (err === "not-allowed" || err === "service-not-allowed") {
-          handled = true;
-          setStage("typing");
-          setStatusText("Permiso de micrófono bloqueado");
+          setGuardHint("");
           broadcastState("idle");
-        } else if (err === "network" || err === "audio-capture" || err === "aborted") {
-          switchToRecorder();
-        } else if (err === "no-speech") {
-          switchToRecorder();
+        } finally {
+          guardCheckingRef.current = false;
         }
       };
 
-      rec.onend = () => {
-        if (handled) return;
-        if (latest.trim()) {
-          handled = true;
-          void runCommand(latest.trim());
-        } else if (stageRef.current === "listening") {
-          switchToRecorder();
+      proc.onaudioprocess = (ev) => {
+        if (disposed) return;
+        const frame = new Float32Array(ev.inputBuffer.getChannelData(0));
+
+        // Do not listen while Nubi is speaking, thinking or actively recording a manual turn
+        if (guardPauseRef.current || guardCheckingRef.current || stageRef.current !== "guard") {
+          capturing = false;
+          utterance = [];
+          preRoll.length = 0;
+          return;
+        }
+
+        let sum = 0;
+        for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
+        const rms = Math.sqrt(sum / Math.max(1, frame.length));
+        const now = Date.now();
+
+        if (!calibrated) {
+          calSamples.push(rms);
+          if (now - mountedAt >= 500) {
+            noiseFloor = calSamples.reduce((a, b) => a + b, 0) / Math.max(1, calSamples.length);
+            calibrated = true;
+            calSamples = [];
+          }
+          return;
+        }
+
+        const threshold = Math.min(0.16, Math.max(0.032, noiseFloor * 2.0 + 0.012));
+
+        if (!capturing) {
+          preRoll.push(frame);
+          if (preRoll.length > 4) preRoll.shift();
+
+          if (rms > threshold) {
+            activeFrames += 1;
+            if (activeFrames >= 2) {
+              capturing = true;
+              capStart = now;
+              lastSpeechAt = now;
+              utterance = [...preRoll];
+              preRoll.length = 0;
+              activeFrames = 0;
+            }
+          } else {
+            activeFrames = 0;
+            // Slowly adapt room/TV baseline noise while quiet
+            noiseFloor = noiseFloor * 0.992 + rms * 0.008;
+          }
+          return;
+        }
+
+        utterance.push(frame);
+        if (rms > threshold) {
+          lastSpeechAt = now;
+        }
+
+        if (now - lastSpeechAt >= 950 || now - capStart >= 8000) {
+          const captured = utterance;
+          const durMs = now - capStart;
+          capturing = false;
+          utterance = [];
+          if (durMs >= 650) {
+            void sendSegment(captured);
+          }
         }
       };
 
-      rec.start();
-    } catch {
-      void startRecorderWithVAD();
+      guardCleanupRef.current = () => {
+        disposed = true;
+        try {
+          proc.onaudioprocess = null;
+          proc.disconnect();
+          comp.disconnect();
+          lowpass.disconnect();
+          highpass.disconnect();
+          src.disconnect();
+          zeroGain.disconnect();
+        } catch {
+          /* ignore */
+        }
+        stream.getTracks().forEach((tr) => tr.stop());
+        void ctx.close().catch(() => undefined);
+      };
+
+      guardPauseRef.current = false;
+      setGuardArmed(true);
+      broadcastGuardState(true);
+      setStage("guard");
+      setGuardHint("");
+      broadcastState("idle", "happy");
+    } catch (err: any) {
+      const nameErr = String(err?.name || "");
+      toast.error(
+        nameErr === "NotAllowedError"
+          ? "Permite acceso al micrófono para activar Modo Guardia."
+          : "No se pudo iniciar el micrófono para Modo Guardia.",
+      );
+      stopGuardWatcher();
     }
-  }, [broadcastState, clearTimers, runCommand, startRecorderWithVAD, stopAudio, stopMic]);
+  }, [broadcastGuardState, broadcastState, checkHasProfiles, guardIntentFilter, runCommand, sensitivity, stopGuardWatcher]);
 
-  // Listen to tap trigger on MascotPet
+  // Check if user has enrolled profiles + optionally auto-arm Guard Mode if mic permission is already granted
+  useEffect(() => {
+    if (!settings?.armVoiceGuard) {
+      if (guardArmedRef.current) stopGuardWatcher();
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const has = await checkHasProfiles();
+      if (!has || cancelled || guardCleanupRef.current) return;
+      try {
+        const perm = await navigator.permissions?.query({ name: "microphone" as PermissionName });
+        if (perm?.state === "granted" && !cancelled && !guardCleanupRef.current) {
+          void startGuardWatcher();
+        }
+      } catch {
+        /* Safari doesn't support permissions.query('microphone') cleanly; 1-tap pill will arm it */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [settings?.armVoiceGuard, checkHasProfiles, startGuardWatcher, stopGuardWatcher]);
+
+  // Listen to tap trigger on MascotPet + Guard pill toggle
   useEffect(() => {
     const onToggle = () => {
       if (stageRef.current === "listening") {
         stopMic();
-        closeDirect();
+        finishInteraction();
         return;
       }
       if (stageRef.current === "recording") {
-        // Second tap sends immediately instead of discarding
-        try {
-          mediaRecRef.current?.stop();
-        } catch {
-          closeDirect();
-        }
+        activeCaptureStopRef.current?.(true);
         return;
       }
       if (stageRef.current === "speaking") {
@@ -722,24 +1085,33 @@ export function NubiDirectVoice() {
       }
       startListening();
     };
+    const onGuardToggle = () => {
+      if (guardArmedRef.current) stopGuardWatcher();
+      else void startGuardWatcher();
+    };
     window.addEventListener("nubi-direct:toggle", onToggle);
-    return () => window.removeEventListener("nubi-direct:toggle", onToggle);
-  }, [closeDirect, startListening, stopAudio, stopMic]);
+    window.addEventListener("nubi-guard:toggle", onGuardToggle);
+    return () => {
+      window.removeEventListener("nubi-direct:toggle", onToggle);
+      window.removeEventListener("nubi-guard:toggle", onGuardToggle);
+    };
+  }, [finishInteraction, startGuardWatcher, startListening, stopAudio, stopGuardWatcher, stopMic]);
 
-  const handleConfirm = async () => {
-    if (!pendingAction) return;
+  const handleConfirm = useCallback(async () => {
+    const active = pendingActionRef.current;
+    if (!active) return;
     const { token, branchId } = getAuth();
     if (!token) return;
     broadcastState("working", "thinking");
-    setStatusText(`Ejecutando: ${pendingAction.action.label}`);
+    setStatusText(`Ejecutando: ${active.action.label}`);
     try {
       const res = await fetch(`${API_URL}/ai-agent/confirm-action`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          action: pendingAction.action,
+          action: active.action,
           branchId: branchId || "",
-          msgId: pendingAction.msgId,
+          msgId: active.msgId,
         }),
       });
       const data = await res.json();
@@ -755,21 +1127,53 @@ export function NubiDirectVoice() {
       toast.error("Error de conexión al confirmar");
       broadcastState("idle");
     }
-  };
+  }, [broadcastState, speakCompact]);
 
-  const handleDismiss = async () => {
-    if (!pendingAction) return;
+  const handleDismiss = useCallback(async () => {
+    const active = pendingActionRef.current;
+    if (!active) return;
     const { token } = getAuth();
     setActionDone("dismissed");
     if (token) {
       await fetch(`${API_URL}/ai-agent/dismiss-action`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ msgId: pendingAction.msgId }),
+        body: JSON.stringify({ msgId: active.msgId }),
       }).catch(() => undefined);
     }
-    scheduleAutoClose(2000);
-  };
+    scheduleAutoClose(1800);
+  }, [scheduleAutoClose]);
+
+  confirmActionRef.current = handleConfirm;
+  dismissActionRef.current = handleDismiss;
+
+  // Compact non-intrusive pill while passively guarding the room
+  if (stage === "guard") {
+    return (
+      <div className="fixed bottom-5 right-28 z-[54] flex items-center gap-2 rounded-full border border-emerald-500/35 bg-background/90 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md">
+        <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
+        <span className="max-w-[200px] truncate font-medium text-foreground">
+          {guardHint || "Guardia vocal activa"}
+        </span>
+        <button
+          type="button"
+          onClick={() => startListening()}
+          title="Hablar ya"
+          className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <IconMicrophone size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={stopGuardWatcher}
+          title="Pausar Guardia vocal"
+          className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <IconX size={13} />
+        </button>
+      </div>
+    );
+  }
 
   if (stage === "closed") return null;
 
@@ -791,7 +1195,7 @@ export function NubiDirectVoice() {
       onMouseEnter={() => {
         if (autoHideRef.current) window.clearTimeout(autoHideRef.current);
       }}
-      className="fixed bottom-28 right-5 z-[55] w-[min(340px,calc(100vw-32px))] rounded-2xl border border-border/80 bg-background/95 p-3 shadow-2xl backdrop-blur-md transition-all"
+      className="fixed bottom-28 right-5 z-[55] w-[min(350px,calc(100vw-32px))] rounded-2xl border border-border/80 bg-background/95 p-3 shadow-2xl backdrop-blur-md transition-all"
     >
       {/* Top status bar with Thinking Orb */}
       <div className="flex items-center justify-between gap-2">
@@ -810,7 +1214,39 @@ export function NubiDirectVoice() {
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
+          {/* Toggle Continuous Conversation */}
+          <button
+            type="button"
+            onClick={() => setContinuousMode((c) => !c)}
+            title={continuousMode ? "Conversación continua: ON" : "Conversación continua: OFF"}
+            className={cn(
+              "flex size-7 items-center justify-center rounded-full transition",
+              continuousMode
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <IconInfinity size={14} />
+          </button>
+
+          {/* Toggle Biometric Guard Mode */}
+          {hasProfiles !== false && (
+            <button
+              type="button"
+              onClick={() => (guardArmed ? stopGuardWatcher() : void startGuardWatcher())}
+              title={guardArmed ? "Guardia por huella vocal: ON" : "Activar Guardia por huella vocal"}
+              className={cn(
+                "flex size-7 items-center justify-center rounded-full transition",
+                guardArmed
+                  ? "bg-emerald-500/15 text-emerald-600"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {guardArmed ? <IconShieldCheck size={14} /> : <IconShieldOff size={14} />}
+            </button>
+          )}
+
           {stage === "speaking" ? (
             <button
               type="button"
@@ -829,11 +1265,7 @@ export function NubiDirectVoice() {
               type="button"
               onClick={() => {
                 if (stage === "recording") {
-                  try {
-                    mediaRecRef.current?.stop();
-                  } catch {
-                    /* ignore */
-                  }
+                  activeCaptureStopRef.current?.(true);
                 } else if (stage === "listening") {
                   stopMic();
                   setStage("typing");
@@ -906,18 +1338,11 @@ export function NubiDirectVoice() {
                 )}
                 style={{ width: `${Math.max(8, micLevel)}%` }}
               />
-              {/* Adaptive speech threshold marker at 55% */}
               <span className="pointer-events-none absolute bottom-0 left-[55%] top-0 w-0.5 bg-foreground/30" />
             </div>
             <button
               type="button"
-              onClick={() => {
-                try {
-                  mediaRecRef.current?.stop();
-                } catch {
-                  /* ignore */
-                }
-              }}
+              onClick={() => activeCaptureStopRef.current?.(true)}
               className="rounded-full bg-primary/15 px-2.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/25"
             >
               Enviar
@@ -931,18 +1356,19 @@ export function NubiDirectVoice() {
         </div>
       )}
 
-      {/* Live transcript / reply / quick fallback input */}
+      {speakerBadge && (
+        <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+          <IconShieldCheck size={12} /> {speakerBadge}
+        </div>
+      )}
+
       {heardText && (
         <p className="mt-2 truncate rounded-lg bg-muted/60 px-2.5 py-1 text-[11px] italic text-muted-foreground">
           “{heardText}”
         </p>
       )}
 
-      {replyText && (
-        <p className="mt-2 text-xs leading-relaxed text-foreground">
-          {replyText}
-        </p>
-      )}
+      {replyText && <p className="mt-2 text-xs leading-relaxed text-foreground">{replyText}</p>}
 
       {pendingAction && (
         <div className="mt-2.5 space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-2.5 text-xs">

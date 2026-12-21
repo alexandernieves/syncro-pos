@@ -2600,3 +2600,20 @@ model ExchangeRateHistory {
 
   @@index([detectedAt(sort: Desc)])
 }
+
+/// Enrolled speaker voiceprints for hands-free Nubi ARM Guard Mode (local ONNX cosine verification)
+model VoiceProfile {
+  id          String   @id @default(uuid())
+  businessId  String
+  userId      String?
+  label       String
+  samples     Json     @default("[]")
+  centroid    Json     @default("[]")
+  sampleCount Int      @default(0)
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([businessId, enabled])
+  @@index([userId])
+}

@@ -1838,7 +1838,8 @@ ${otherInfo}`;
     audioBase64: string,
     mimeType: string = 'audio/webm',
     businessId?: string,
-  ): Promise<{ text: string; error?: string }> {
+    options?: { guardMode?: boolean },
+  ): Promise<{ text: string; error?: string; ignored?: string }> {
     if (!audioBase64) return { text: '', error: 'Audio vacío' };
     if (audioBase64.length > 6_000_000) return { text: '', error: 'Audio demasiado largo' };
     const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
@@ -1846,6 +1847,18 @@ ${otherInfo}`;
     const cleanData = audioBase64.includes(',') ? audioBase64.split(',').pop() || '' : audioBase64;
     if (!cleanData) return { text: '', error: 'Audio inválido' };
     const cleanMime = (mimeType.split(';')[0] || 'audio/webm').trim();
+    const guardMode = !!options?.guardMode;
+    const prompt = guardMode
+      ? 'Este audio proviene de un usuario verificado por huella vocal frente a Syncro POS. ' +
+        '1) Ignora voces lejanas de televisor, radio o música de fondo. ' +
+        '2) Decide si la persona cercana está hablándole a Nubi / al sistema POS (ventas, caja, inventario, precios, gastos, ingresos, compras, tasa BCV, reportes, turnos, saludos o confirmaciones como sí/dale/confirma/cancela). ' +
+        '3) Si claramente le está hablando a un cliente o a otra persona en la tienda sobre otra cosa (ej. "lleva bolsa?", "pásame la llave", charla casual) sin dirigirse a Nubi ni al sistema, responde exactamente: CHARLA_EXTERNA. ' +
+        '4) Si únicamente hay ruido ambiental sin palabras claras, responde exactamente: SIN_VOZ. ' +
+        '5) En caso contrario, devuelve SOLO la transcripción limpia en español sin comillas ni explicaciones.'
+      : 'Escucha este audio de un usuario frente al micrófono de Syncro POS. ' +
+        'Transcribe ÚNICAMENTE lo que habla la persona cercana al micrófono en español (órdenes de caja, ventas, gastos, productos, preguntas para Nubi o saludos). ' +
+        'Ignora por completo voces lejanas de televisor, radio o música de fondo. ' +
+        'Devuelve SOLO la transcripción limpia sin comillas ni explicaciones. Si únicamente hay ruido ambiental o televisor lejano sin una frase dirigida a Nubi, responde exactamente: SIN_VOZ';
     let lastError = '';
 
     for (const model of ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
@@ -1860,13 +1873,7 @@ ${otherInfo}`;
                 {
                   role: 'user',
                   parts: [
-                    {
-                      text:
-                        'Escucha este audio de un usuario frente al micrófono de Syncro POS. ' +
-                        'Transcribe ÚNICAMENTE lo que habla la persona cercana al micrófono en español (órdenes de caja, ventas, gastos, productos, preguntas para Nubi o saludos). ' +
-                        'Ignora por completo voces lejanas de televisor, radio o música de fondo. ' +
-                        'Devuelve SOLO la transcripción limpia sin comillas ni explicaciones. Si únicamente hay ruido ambiental o televisor lejano sin una frase dirigida a Nubi, responde exactamente: SIN_VOZ',
-                    },
+                    { text: prompt },
                     { inlineData: { mimeType: cleanMime, data: cleanData } },
                   ],
                 },
@@ -1896,8 +1903,11 @@ ${otherInfo}`;
             geminiCostUsd: inTok * inRate + outTok * outRate,
           });
         }
+        if (/^charla[_\s-]?externa$/i.test(raw)) {
+          return { text: '', ignored: 'external_chatter' };
+        }
         if (!raw || raw === 'SIN_VOZ' || /^sin[_\s-]?voz$/i.test(raw)) {
-          return { text: '' };
+          return { text: '', ignored: 'no_speech' };
         }
         return { text: raw.replace(/^["'«]|["'»]$/g, '').trim() };
       } catch (err: any) {
