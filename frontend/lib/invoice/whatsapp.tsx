@@ -1,7 +1,6 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { toPng } from "html-to-image";
-import { API_URL } from "@/lib/constants";
 import { InvoiceDocument } from "@/components/invoice/invoice-document";
 import type { InvoiceDesign } from "./design";
 import { type InvoiceBusiness, type InvoiceData, PAYMENT_LABELS, invoiceNumber, paymentAmountLabel } from "./types";
@@ -64,10 +63,29 @@ export function invoiceCaption(data: InvoiceData, design: InvoiceDesign, busines
   return lines.join("\n");
 }
 
-/** Opens WhatsApp with the invoice as text, for when the business number isn't connected. */
+/** Opens WhatsApp Desktop (or wa.me fallback) with the invoice text. */
 export function openInvoiceInWhatsApp(phone: string, data: InvoiceData, design: InvoiceDesign, business: InvoiceBusiness) {
+  const cleanPhone = phone.replace(/\D/g, "");
   const text = invoiceCaption(data, design, business, true);
-  window.open(`https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+  if (typeof window !== "undefined") {
+    const waDesktop = (window as any).electron?.nubiDesktop;
+    if (waDesktop?.sendWhatsAppInvoice) {
+      void renderInvoiceImage(data, design, business)
+        .then((imageDataUrl) =>
+          waDesktop.sendWhatsAppInvoice({
+            phone: cleanPhone,
+            clientName: data.clientName,
+            caption: invoiceCaption(data, design, business),
+            imageDataUrl,
+          }),
+        )
+        .catch(() => {
+          window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+        });
+      return;
+    }
+    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+  }
 }
 
 export type WhatsAppInvoiceResult = {
@@ -75,6 +93,8 @@ export type WhatsAppInvoiceResult = {
   whatsappInvoiceTo: string | null;
   whatsappInvoiceSentAt: string | null;
   whatsappInvoiceError: string | null;
+  deliveryMode?: "desktop-auto" | "desktop-paste" | "browser";
+  needsAccessibility?: boolean;
 };
 
 export class WhatsAppInvoiceError extends Error {
@@ -86,24 +106,76 @@ export class WhatsAppInvoiceError extends Error {
   }
 }
 
-/** Renders the invoice and sends it from the business's WhatsApp (Evolution API). */
-export async function sendInvoiceWhatsApp(saleId: string, phone: string, data: InvoiceData, design: InvoiceDesign, business: InvoiceBusiness): Promise<WhatsAppInvoiceResult> {
-  const image = await renderInvoiceImage(data, design, business);
-  const res = await fetch(`${API_URL}/whatsapp/invoices/${saleId}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token")}` },
-    body: JSON.stringify({
-      image,
-      phone,
-      caption: invoiceCaption(data, design, business),
-      fileName: `${design.documentTitle.toLowerCase().replace(/\s+/g, "-")}-${invoiceNumber(data)}.png`,
-    }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new WhatsAppInvoiceError(err.message || "No se pudo enviar la factura por WhatsApp", res.status === 409);
+async function copyImageDataUrlToBrowserClipboard(dataUrl: string): Promise<boolean> {
+  try {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+      return false;
+    }
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+    return true;
+  } catch {
+    return false;
   }
-  return res.json();
+}
+
+/**
+ * Renders the invoice PNG and delivers it safely through the local official WhatsApp Desktop app
+ * (via Nubi Desktop IPC when running inside Syncro POS Desktop, or clipboard + WhatsApp link in browser).
+ * Zero unofficial API usage — zero ban risk.
+ */
+export async function sendInvoiceWhatsApp(
+  _saleId: string,
+  phone: string,
+  data: InvoiceData,
+  design: InvoiceDesign,
+  business: InvoiceBusiness,
+): Promise<WhatsAppInvoiceResult> {
+  const cleanPhone = phone.replace(/\D/g, "");
+  if (!cleanPhone || cleanPhone.length < 7) {
+    throw new WhatsAppInvoiceError("Número de WhatsApp inválido", false);
+  }
+
+  const image = await renderInvoiceImage(data, design, business);
+  const caption = invoiceCaption(data, design, business);
+  const nubiDesktop = typeof window !== "undefined" ? (window as any).electron?.nubiDesktop : null;
+
+  if (nubiDesktop?.sendWhatsAppInvoice) {
+    const res = await nubiDesktop.sendWhatsAppInvoice({
+      phone: cleanPhone,
+      clientName: data.clientName,
+      caption,
+      imageDataUrl: image,
+    });
+    return {
+      whatsappInvoiceStatus: "SENT",
+      whatsappInvoiceTo: `+${cleanPhone}`,
+      whatsappInvoiceSentAt: new Date().toISOString(),
+      whatsappInvoiceError: null,
+      deliveryMode: res?.autoPasted ? "desktop-auto" : "desktop-paste",
+      needsAccessibility: !!res?.needsAccessibility,
+    };
+  }
+
+  await copyImageDataUrlToBrowserClipboard(image);
+  const fullText = invoiceCaption(data, design, business, true);
+  if (typeof window !== "undefined") {
+    window.location.href = `whatsapp://send?phone=${cleanPhone}&text=${encodeURIComponent(caption)}`;
+    window.setTimeout(() => {
+      if (!document.hidden) {
+        window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(fullText)}`, "_blank", "noopener");
+      }
+    }, 650);
+  }
+
+  return {
+    whatsappInvoiceStatus: "SENT",
+    whatsappInvoiceTo: `+${cleanPhone}`,
+    whatsappInvoiceSentAt: new Date().toISOString(),
+    whatsappInvoiceError: null,
+    deliveryMode: "browser",
+  };
 }
 
 /** Invoice data rebuilt from a sale saved on the server (for resending from the history). */

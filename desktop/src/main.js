@@ -8,6 +8,7 @@ const pkg = require('../package.json');
 const gymBridge = require('./gym-bridge-host');
 const biometric = require('./biometric');
 const remoteDesktop = require('./remote-desktop');
+const nubiDesktop = require('./nubi-desktop');
 
 /**
  * The desktop app is a window on the business's Syncro server: screens update with the web,
@@ -437,6 +438,15 @@ async function buildMenu() {
           ],
         },
         {
+          label: 'Nubi flotante en el escritorio',
+          type: 'checkbox',
+          checked: nubiDesktop.isEnabled(),
+          click: (item) => {
+            nubiDesktop.setEnabled(item.checked);
+            buildMenu();
+          },
+        },
+        {
           label: 'Abrir al encender la computadora',
           type: 'checkbox',
           checked: app.getLoginItemSettings().openAtLogin,
@@ -531,7 +541,7 @@ if (!app.requestSingleInstanceLock()) {
   // Windows only shows an app's notifications when it knows the app's id
   if (process.platform === 'win32') app.setAppUserModelId('com.syncro.pos');
 
-  app.on('before-quit', () => { quitting = true; remoteDesktop.stop(); });
+  app.on('before-quit', () => { quitting = true; remoteDesktop.stop(); nubiDesktop.stop(); });
 
   app.whenReady().then(() => {
     allowOwnWindowCapture();
@@ -541,6 +551,7 @@ if (!app.requestSingleInstanceLock()) {
     updateTray();
     biometric.init(isServer);
     remoteDesktop.init(isServer, () => win);
+    nubiDesktop.init(isServer, () => win, readConfig, writeConfig);
     buildMenu();
     checkUpdates(false);
     setInterval(() => checkUpdates(false), UPDATE_EVERY_MS);

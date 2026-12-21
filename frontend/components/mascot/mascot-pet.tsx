@@ -133,12 +133,24 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       const detail = (e as CustomEvent).detail;
       if (detail?.orbState) setArmOrbState(detail.orbState);
       setArmMood(detail?.mood);
+      const desktopBridge = (window as any).electron?.nubiDesktop;
+      desktopBridge?.setState?.({
+        active: Boolean(detail?.orbState && detail.orbState !== "idle"),
+        mood: detail?.mood === "happy" ? "happy" : detail?.mood === "thinking" ? "surprised" : "normal",
+      });
     };
     window.addEventListener("nubi-arm:rollback-changed", onRb);
     window.addEventListener("nubi-arm:state", onState);
+
+    const nubiDesktop = (window as any).electron?.nubiDesktop;
+    const unsubTap = nubiDesktop?.onTapped?.(() => {
+      window.dispatchEvent(new Event("nubi-direct:toggle"));
+    });
+
     return () => {
       window.removeEventListener("nubi-arm:rollback-changed", onRb);
       window.removeEventListener("nubi-arm:state", onState);
+      unsubTap?.();
     };
   }, []);
 

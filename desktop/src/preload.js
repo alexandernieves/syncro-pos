@@ -64,4 +64,17 @@ contextBridge.exposeInMainWorld('electron', {
   // Only for the server setup page
   saveServer: (url) => ipcRenderer.invoke('save-server', url),
   retry: () => ipcRenderer.invoke('retry'),
+  // Nubi Escritorio: mascota flotante sobre todo el SO + entrega segura por WhatsApp Desktop
+  nubiDesktop: {
+    status: () => ipcRenderer.invoke('nubi-desktop:status'),
+    setEnabled: (enabled) => ipcRenderer.invoke('nubi-desktop:set-enabled', enabled),
+    setState: (payload) => ipcRenderer.send('nubi-desktop:state', payload),
+    sendWhatsAppInvoice: (payload) => ipcRenderer.invoke('nubi-desktop:send-whatsapp', payload),
+    requestAccessibility: () => ipcRenderer.send('nubi-desktop:request-accessibility'),
+    onTapped: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on('nubi-desktop:tapped', listener);
+      return () => ipcRenderer.removeListener('nubi-desktop:tapped', listener);
+    },
+  },
 });
