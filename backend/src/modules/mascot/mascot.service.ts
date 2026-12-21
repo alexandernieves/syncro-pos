@@ -35,8 +35,8 @@ export const MASCOT_DEFAULTS = {
   armVoice: 'verity_es',
   /** Continuous conversational loop after Nubi finishes speaking */
   armContinuous: true,
-  /** Voice biometric guard mode: wake only for enrolled voices without tapping */
-  armVoiceGuard: false,
+  /** Voice biometric guard mode: wake autonomously for enrolled voices without tapping */
+  armVoiceGuard: true,
   /** Speaker match sensitivity: strict | balanced | flexible */
   armVoiceSensitivity: 'balanced',
   /** Filter out casual side-talk with customers when waking via Guard Mode */

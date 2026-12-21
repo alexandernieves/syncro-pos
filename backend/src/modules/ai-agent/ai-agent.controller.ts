@@ -442,6 +442,7 @@ export class AiAgentController {
       enrolledCount: match.enrolledCount,
       label: match.label,
       text: transcript.text,
+      wakeOnly: !!transcript.wakeOnly,
       ignored: transcript.ignored,
       error: transcript.error,
     };

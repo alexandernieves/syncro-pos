@@ -54,6 +54,32 @@ type DirectStage =
 const AFFIRMATIVE_RE = /^(s[ií]|dale|ok|vale|listo|hazlo|confirma|conf[ií]rmalo|apru[eé]balo|adelante|claro|por favor|ejec[uú]talo)[.!?\s]*$/i;
 const NEGATIVE_RE = /^(no|cancela|canc[eé]lalo|olv[ií]dalo|d[eé]jalo|mejor no)[.!?\s]*$/i;
 
+/** Soft 2-tone wake chime when Nubi hears the authorized voice summon it autonomously. */
+function playWakeChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx: AudioContext = new AudioCtx();
+    const now = ctx.currentTime;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    g.connect(ctx.destination);
+
+    const o1 = ctx.createOscillator();
+    o1.type = "sine";
+    o1.frequency.setValueAtTime(587.33, now); // D5
+    o1.frequency.setValueAtTime(880, now + 0.085); // A5
+    o1.connect(g);
+    o1.start(now);
+    o1.stop(now + 0.25);
+    window.setTimeout(() => void ctx.close().catch(() => undefined), 350);
+  } catch {
+    /* ignore */
+  }
+}
+
 function getAuth() {
   try {
     const pwa = typeof window !== "undefined" && window.matchMedia("(display-mode: standalone)").matches;
@@ -260,7 +286,7 @@ export function NubiDirectVoice() {
   }, []);
 
   // Forward declarations resolved via refs so continuous follow-up + voice confirm stay cycle-free
-  const startListeningRef = useRef<(opts?: { followUp?: boolean }) => void>(() => {});
+  const startListeningRef = useRef<(opts?: { followUp?: boolean; keepBadge?: boolean }) => void>(() => {});
   const confirmActionRef = useRef<() => Promise<void>>(async () => {});
   const dismissActionRef = useRef<() => Promise<void>>(async () => {});
 
@@ -688,8 +714,9 @@ export function NubiDirectVoice() {
   );
 
   const startListening = useCallback(
-    async (opts?: { followUp?: boolean }) => {
+    async (opts?: { followUp?: boolean; keepBadge?: boolean }) => {
       const followUp = !!opts?.followUp;
+      const keepBadge = !!opts?.keepBadge;
       clearTimers();
       stopMic();
       stopAudio();
@@ -706,7 +733,7 @@ export function NubiDirectVoice() {
       if (!followUp) {
         setHeardText("");
         setReplyText("");
-        setSpeakerBadge(null);
+        if (!keepBadge) setSpeakerBadge(null);
         setPendingAction(null);
         setActionDone(null);
       }
@@ -798,17 +825,49 @@ export function NubiDirectVoice() {
       let capStart = 0;
       let lastSpeechAt = 0;
       let activeFrames = 0;
+      let peekSent = false;
+      let peekRejected = false;
       let calSamples: number[] = [];
       let noiseFloor = 0.015;
       let calibrated = false;
       const mountedAt = Date.now();
+
+      const peekSpeaker = async (chunksSnapshot: Float32Array[]) => {
+        if (disposed || guardCheckingRef.current || guardPauseRef.current) return;
+        const { token } = getAuth();
+        if (!token) return;
+        const wavBase64 = encodePcmChunksToWavBase64(chunksSnapshot, ctx.sampleRate);
+        if (!wavBase64 || wavBase64.length < 3000) return;
+
+        try {
+          const res = await fetch(`${API_URL}/ai-agent/voice-profiles/test`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ audio: wavBase64, sensitivity }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (disposed || !capturing) return;
+          if (data?.matched) {
+            // Instant visual wake-up while the authorized user is still speaking!
+            broadcastState("searching", "happy");
+          } else {
+            peekRejected = true;
+            broadcastState("idle");
+          }
+        } catch {
+          /* ignore peek network blip; full verification handles it */
+        }
+      };
 
       const sendSegment = async (chunksToVerify: Float32Array[]) => {
         if (disposed || guardCheckingRef.current || guardPauseRef.current) return;
         const { token } = getAuth();
         if (!token) return;
         const wavBase64 = encodePcmChunksToWavBase64(chunksToVerify, ctx.sampleRate);
-        if (!wavBase64 || wavBase64.length < 4000) return;
+        if (!wavBase64 || wavBase64.length < 4000) {
+          broadcastState("idle");
+          return;
+        }
 
         guardCheckingRef.current = true;
         setGuardHint("Verificando huella vocal…");
@@ -843,6 +902,16 @@ export function NubiDirectVoice() {
             return;
           }
 
+          const pctScore = Math.round((Number(data.score) || 0) * 100);
+          if (data.wakeOnly) {
+            // User called Nubi ("Nubi", "Oye Nubi"): chime + open active listening automatically!
+            setSpeakerBadge(`${data.label || "Voz verificada"} · ${pctScore}%`);
+            setGuardHint("");
+            playWakeChime();
+            void startListeningRef.current({ followUp: false, keepBadge: true });
+            return;
+          }
+
           if (data.ignored === "external_chatter" || !data.text?.trim()) {
             setGuardHint(
               data.ignored === "external_chatter"
@@ -856,7 +925,6 @@ export function NubiDirectVoice() {
             return;
           }
 
-          const pctScore = Math.round((Number(data.score) || 0) * 100);
           setSpeakerBadge(`${data.label || "Voz verificada"} · ${pctScore}%`);
           setGuardHint("");
           void runCommand(data.text.trim());
@@ -875,6 +943,8 @@ export function NubiDirectVoice() {
         // Do not listen while Nubi is speaking, thinking or actively recording a manual turn
         if (guardPauseRef.current || guardCheckingRef.current || stageRef.current !== "guard") {
           capturing = false;
+          peekSent = false;
+          peekRejected = false;
           utterance = [];
           preRoll.length = 0;
           return;
@@ -905,6 +975,8 @@ export function NubiDirectVoice() {
             activeFrames += 1;
             if (activeFrames >= 2) {
               capturing = true;
+              peekSent = false;
+              peekRejected = false;
               capStart = now;
               lastSpeechAt = now;
               utterance = [...preRoll];
@@ -924,13 +996,28 @@ export function NubiDirectVoice() {
           lastSpeechAt = now;
         }
 
-        if (now - lastSpeechAt >= 950 || now - capStart >= 8000) {
+        // At 1.15s of speech, run a $0 local ONNX peek while user keeps speaking so Nubi wakes visually in real time
+        if (!peekSent && now - capStart >= 1150) {
+          peekSent = true;
+          void peekSpeaker([...utterance]);
+        }
+
+        if (now - lastSpeechAt >= 950 || now - capStart >= 8500) {
           const captured = utterance;
           const durMs = now - capStart;
+          const wasRejected = peekRejected;
           capturing = false;
+          peekSent = false;
+          peekRejected = false;
           utterance = [];
+          if (wasRejected) {
+            broadcastState("idle");
+            return;
+          }
           if (durMs >= 650) {
             void sendSegment(captured);
+          } else {
+            broadcastState("idle");
           }
         }
       };
@@ -979,15 +1066,18 @@ export function NubiDirectVoice() {
     const onChanged = () => {
       void checkHasProfiles().then((has) => {
         if (!has && guardArmedRef.current) stopGuardWatcher();
+        else if (has && settings?.armVoiceGuard !== false && !guardCleanupRef.current) {
+          void startGuardWatcher({ silent: true });
+        }
       });
     };
     window.addEventListener("nubi-voice:profiles-changed", onChanged);
     return () => window.removeEventListener("nubi-voice:profiles-changed", onChanged);
-  }, [checkHasProfiles, stopGuardWatcher]);
+  }, [checkHasProfiles, settings?.armVoiceGuard, startGuardWatcher, stopGuardWatcher]);
 
   // Autonomous Guard Mode: arm on load if permitted, or silently on the user's first interaction anywhere on screen
   useEffect(() => {
-    if (!settings?.armVoiceGuard) {
+    if (settings?.armVoiceGuard === false) {
       if (guardArmedRef.current) stopGuardWatcher();
       return;
     }

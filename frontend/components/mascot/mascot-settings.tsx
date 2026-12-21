@@ -148,13 +148,13 @@ export function MascotSettingsPanel() {
             }}
           />
         </Row>
-        <Row title="Al tocar a Nubi" description="En modo directo escucha tu voz al instante sin abrir ventana de chat." htmlFor="m-arm-tap">
+        <Row title="Al tocar a Nubi" description="Habla directo o abre el chat completo (también escucha autónomo sin tocarlo)." htmlFor="m-arm-tap">
           <Choice
             id="m-arm-tap"
             value={settings.armTapMode || "direct"}
             onChange={(v) => save({ armTapMode: v as "direct" | "chat" }, "Modo al tocar actualizado")}
             options={[
-              { value: "direct", label: "Toque y Habla (Directo)" },
+              { value: "direct", label: "Voz directa (Autónomo + toque)" },
               { value: "chat", label: "Abrir chat completo" },
             ]}
           />
@@ -175,12 +175,12 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => save({ armContinuous: v }, v ? "Conversación continua activada" : "Conversación continua apagada")}
           />
         </Row>
-        <Row title="Modo Guardia por Huella Vocal (manos libres)" description="Escucha en la sala sin tocar a Nubi y solo se activa al escuchar una voz registrada." htmlFor="m-arm-guard">
+        <Row title="Escucha autónoma por Huella Vocal (sin tocar)" description="Nubi detecta automáticamente cuando tu voz autorizada le habla y se activa sin tocar nada (\$0 en otras voces)." htmlFor="m-arm-guard">
           <Switch
             id="m-arm-guard"
-            checked={!!settings.armVoiceGuard}
+            checked={settings.armVoiceGuard !== false}
             disabled={!settings.visible || settings.armEnabled === false || rolledBack}
-            onCheckedChange={(v) => save({ armVoiceGuard: v }, v ? "Modo Guardia habilitado" : "Modo Guardia desactivado")}
+            onCheckedChange={(v) => save({ armVoiceGuard: v }, v ? "Escucha autónoma activada" : "Escucha autónoma apagada")}
           />
         </Row>
         <Row title="Sensibilidad biométrica" description="Qué tan estricto es el reconocimiento de tu voz frente a otras personas." htmlFor="m-arm-sensitivity">

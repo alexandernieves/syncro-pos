@@ -60,7 +60,7 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   armTapMode: "direct",
   armVoice: "verity_es",
   armContinuous: true,
-  armVoiceGuard: false,
+  armVoiceGuard: true,
   armVoiceSensitivity: "balanced",
   armGuardIntentFilter: true,
 };
