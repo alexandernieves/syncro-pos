@@ -715,21 +715,44 @@ export class FinanceNubiService implements OnModuleInit, OnModuleDestroy {
     const testGemini = async () => {
       if (!geminiKey) return { configured: false, ok: false, detail: 'Sin clave configurada' };
       try {
+        const listRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(geminiKey)}`,
+          { signal: AbortSignal.timeout(8_000) },
+        ).catch(() => null);
+        const listed: string[] = [];
+        if (listRes?.ok) {
+          const j = await listRes.json().catch(() => null);
+          for (const m of Array.isArray(j?.models) ? j.models : []) {
+            const name = String(m?.name || '').replace(/^models\//, '');
+            if (
+              Array.isArray(m?.supportedGenerationMethods) &&
+              m.supportedGenerationMethods.includes('generateContent') &&
+              name.startsWith('gemini-') &&
+              !/embedding|tts|image|robotics|2\.0/.test(name)
+            ) {
+              listed.push(name);
+            }
+          }
+        }
+        const model = listed.find((n) => n.includes('2.5-flash-lite')) || listed.find((n) => n.includes('flash')) || 'gemini-2.5-flash-lite';
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               contents: [{ role: 'user', parts: [{ text: 'Responde OK' }] }],
-              generationConfig: { maxOutputTokens: 16, thinkingConfig: { thinkingBudget: 0 } },
+              generationConfig: {
+                maxOutputTokens: 16,
+                ...(model.startsWith('gemini-2.5-') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+              },
             }),
             signal: AbortSignal.timeout(12_000),
           },
         );
-        if (res.ok) return { configured: true, ok: true, detail: 'OK (gemini-2.5-flash-lite activo)' };
+        if (res.ok) return { configured: true, ok: true, detail: `OK (${model} activo)` };
         const err = await res.json().catch(() => null);
-        return { configured: true, ok: false, detail: `HTTP ${res.status}: ${err?.error?.message || 'Error de Gemini'}` };
+        return { configured: true, ok: false, detail: `HTTP ${res.status} (${model}): ${err?.error?.message || 'Error de Gemini'}` };
       } catch (e: any) {
         return { configured: true, ok: false, detail: e?.message || 'Error de red' };
       }

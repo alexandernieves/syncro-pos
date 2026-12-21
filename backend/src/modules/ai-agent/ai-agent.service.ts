@@ -113,6 +113,7 @@ export class AiAgentService {
   private readonly geminiApiKey: string;
   private readonly ttsCache = new Map<string, { buf: Buffer; at: number }>();
   private readonly proactiveVoiceCooldowns = new Map<string, { lastAt: number; alertCooldowns: Map<string, number> }>();
+  private readonly geminiModelsCache = new Map<string, { at: number; models: string[] }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -1997,6 +1998,41 @@ ${otherInfo}`;
     return contents;
   }
 
+  private async discoverGeminiModels(geminiKey: string): Promise<string[]> {
+    const cacheKey = geminiKey.slice(-10);
+    const cached = this.geminiModelsCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 10 * 60_000) {
+      return cached.models;
+    }
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(geminiKey)}`,
+        { signal: AbortSignal.timeout(8_000) },
+      );
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => null);
+      const raw: any[] = Array.isArray(data?.models) ? data.models : [];
+      const valid = raw
+        .filter((m) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+        .map((m) => String(m?.name || '').replace(/^models\//, ''))
+        .filter(
+          (name) =>
+            name.startsWith('gemini-') &&
+            !/embedding|tts|image|robotics|aqa|bisheng|gemini-1\.|gemini-2\.0/.test(name),
+        )
+        .sort((a, b) => {
+          const score = (n: string) =>
+            (n.includes('flash-lite') ? 0 : n.includes('flash') ? 1 : n.includes('pro') ? 2 : 3) +
+            (n.includes('2.5') ? 0 : 10);
+          return score(a) - score(b);
+        });
+      this.geminiModelsCache.set(cacheKey, { at: Date.now(), models: valid });
+      return valid;
+    } catch {
+      return [];
+    }
+  }
+
   private async callGeminiStream(
     systemPrompt: string,
     history: ChatMessage[],
@@ -2008,21 +2044,20 @@ ${otherInfo}`;
   ): Promise<{ text: string | null; error?: string }> {
     if (!geminiKey) return { text: null };
     const contents = this.buildGeminiContents(history, userMessage);
-    let lastError = '';
+    const errors: string[] = [];
     const attempts: { model: string; useSearch: boolean }[] = allowWebSearch
       ? [
           { model: 'gemini-2.5-flash', useSearch: true },
           { model: 'gemini-2.5-flash', useSearch: false },
           { model: 'gemini-2.5-flash-lite', useSearch: false },
-          { model: 'gemini-2.0-flash', useSearch: false },
         ]
       : [
           { model: 'gemini-2.5-flash-lite', useSearch: false },
           { model: 'gemini-2.5-flash', useSearch: false },
-          { model: 'gemini-2.0-flash', useSearch: false },
         ];
 
     for (const { model, useSearch } of attempts) {
+      let attemptErr = '';
       try {
         const generationConfig: Record<string, any> = {
           maxOutputTokens: useSearch ? 1600 : 1000,
@@ -2050,8 +2085,9 @@ ${otherInfo}`;
         );
         if (!res.ok || !res.body) {
           const errText = await res.text().catch(() => '');
-          lastError = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 140)}` : ''}`;
-          this.logger.warn(`Gemini stream ${lastError}`);
+          attemptErr = `HTTP ${res.status} (${model}${useSearch ? '+search' : ''})${errText ? `: ${errText.slice(0, 140)}` : ''}`;
+          errors.push(attemptErr);
+          this.logger.warn(`Gemini stream ${attemptErr}`);
           if (res.status === 429 || res.status === 503) {
             await new Promise((r) => setTimeout(r, 700));
           }
@@ -2069,7 +2105,7 @@ ${otherInfo}`;
           try {
             const json = JSON.parse(trimmed.slice(6));
             if (json?.error?.message) {
-              lastError = `${model}: ${String(json.error.message).slice(0, 140)}`;
+              attemptErr = `${model}: ${String(json.error.message).slice(0, 140)}`;
               return;
             }
             const text = json?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') || '';
@@ -2113,20 +2149,23 @@ ${otherInfo}`;
           }
           return { text: fullText };
         }
-        if (!lastError) {
-          lastError = `empty stream (${model}${useSearch ? '+search' : ''})`;
-        }
+        errors.push(attemptErr || `empty stream (${model}${useSearch ? '+search' : ''})`);
         this.logger.warn(`Gemini stream empty output on ${model} (search=${useSearch})`);
       } catch (err: any) {
-        lastError = `${model}: ${err.message}`;
-        this.logger.warn(`Gemini stream ${lastError}`);
+        attemptErr = `${model}: ${err.message}`;
+        errors.push(attemptErr);
+        this.logger.warn(`Gemini stream ${attemptErr}`);
       }
     }
 
-    // Last-resort non-streaming call in case SSE was blocked or rate-limited briefly
-    for (const model of ['gemini-2.5-flash-lite', 'gemini-2.0-flash']) {
+    // Dynamic model discovery + non-streaming fallback so deprecated model names never lock Nubi out
+    const discovered = await this.discoverGeminiModels(geminiKey);
+    const fallbackModels = Array.from(
+      new Set([...discovered.slice(0, 4), 'gemini-2.5-flash-lite', 'gemini-2.5-flash']),
+    );
+    for (const model of fallbackModels) {
       try {
-        await new Promise((r) => setTimeout(r, 600));
+        await new Promise((r) => setTimeout(r, 500));
         const generationConfig: Record<string, any> = { maxOutputTokens: 1000, temperature: 0.3 };
         if (model.startsWith('gemini-2.5-')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
         const res = await fetch(
@@ -2144,7 +2183,7 @@ ${otherInfo}`;
         );
         if (!res.ok) {
           const errText = await res.text().catch(() => '');
-          lastError = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 140)}` : ''}`;
+          errors.push(`HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`);
           continue;
         }
         const data = await res.json();
@@ -2154,11 +2193,11 @@ ${otherInfo}`;
           return { text };
         }
       } catch (err: any) {
-        lastError = `${model}: ${err.message}`;
+        errors.push(`${model}: ${err.message}`);
       }
     }
 
-    return { text: null, error: lastError || undefined };
+    return { text: null, error: errors[0] || undefined };
   }
 
   private async callOpenRouterStream(
@@ -2288,7 +2327,10 @@ ${otherInfo}`;
     let lastGeminiErr = '';
     if (geminiKey) {
       const contents = this.buildGeminiContents(history, userMessage);
-      for (const model of ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash']) {
+      const discovered = await this.discoverGeminiModels(geminiKey).catch(() => [] as string[]);
+      const candidateModels = Array.from(new Set(['gemini-2.5-flash-lite', 'gemini-2.5-flash', ...discovered.slice(0, 3)]));
+      const errors: string[] = [];
+      for (const model of candidateModels) {
         try {
           const generationConfig: Record<string, any> = { maxOutputTokens: 1000, temperature: 0.3 };
           if (model.startsWith('gemini-2.5-')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -2307,7 +2349,7 @@ ${otherInfo}`;
           );
           if (!res.ok) {
             const errText = await res.text().catch(() => '');
-            lastGeminiErr = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`;
+            errors.push(`HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`);
             if (res.status === 429 || res.status === 503) {
               await new Promise((r) => setTimeout(r, 700));
             }
@@ -2331,10 +2373,11 @@ ${otherInfo}`;
             return text;
           }
         } catch (err: any) {
-          lastGeminiErr = `${model}: ${err.message}`;
+          errors.push(`${model}: ${err.message}`);
           this.logger.warn(`Gemini ${model} error: ${err.message}`);
         }
       }
+      lastGeminiErr = errors[0] || '';
     }
     const openrouterKey = (await resolveRuntimeAiKey(this.prisma, 'openrouter')) || this.openrouterApiKey;
     if (!openrouterKey) {
@@ -2535,18 +2578,21 @@ ${otherInfo}`;
     const guardMode = !!options?.guardMode;
     const prompt = guardMode
       ? 'Este audio proviene de un usuario autorizado por huella vocal frente a Syncro POS. ' +
+        'El usuario autorizado puede hablar EN VOZ BAJA (bajito o susurrando) cerca del micrófono: presta máxima atención a palabras suaves del hablante principal. ' +
         '1) Ignora voces lejanas de televisor, radio o música de fondo. ' +
         '2) Si el usuario únicamente está llamando o despertando a Nubi sin dar todavía una orden ni pregunta concreta (ej. "Nubi", "Oye Nubi", "Hola Nubi", "¿Me escuchas?", "Nubi ven", "Escúchame"), responde exactamente: DESPERTAR_NUBI. ' +
         '3) Si claramente le está hablando a un cliente o a otra persona en la tienda sobre otra cosa (ej. "¿lleva bolsa?", "pásame la llave", "buenos días señora", "son 15 dólares") sin dirigirse a Nubi ni al sistema POS, responde exactamente: CHARLA_EXTERNA. ' +
         '4) Si únicamente hay ruido ambiental sin palabras claras, responde exactamente: SIN_VOZ. ' +
-        '5) En cambio, si el usuario está pidiendo o preguntando algo para Nubi o el negocio (ventas, caja, inventario, precios, gastos, ingresos, compras, tasa BCV, reportes, turnos, o confirmaciones sí/dale/confirma/cancela), devuelve SOLO la transcripción limpia en español sin comillas ni explicaciones.'
-      : 'Escucha este audio de un usuario frente al micrófono de Syncro POS. ' +
-        'Transcribe ÚNICAMENTE lo que habla la persona cercana al micrófono en español (órdenes de caja, ventas, gastos, productos, preguntas para Nubi o saludos). ' +
+        '5) En cambio, si el usuario está pidiendo o preguntando algo para Nubi o el negocio (ventas, caja, inventario, precios, gastos, ingresos, compras, tasa BCV, reportes, turnos, soporte, o confirmaciones sí/dale/confirma/cancela), devuelve SOLO la transcripción limpia en español sin comillas ni explicaciones.'
+      : 'Escucha este audio de un usuario frente al micrófono de Syncro POS (puede hablar en voz baja o normal). ' +
+        'Transcribe ÚNICAMENTE lo que habla la persona cercana al micrófono en español (órdenes de caja, ventas, gastos, productos, soporte, preguntas para Nubi o saludos). ' +
         'Ignora por completo voces lejanas de televisor, radio o música de fondo. ' +
         'Devuelve SOLO la transcripción limpia sin comillas ni explicaciones. Si únicamente hay ruido ambiental o televisor lejano sin una frase dirigida a Nubi, responde exactamente: SIN_VOZ';
     let lastError = '';
 
-    for (const model of ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
+    const discovered = await this.discoverGeminiModels(geminiKey).catch(() => [] as string[]);
+    const sttModels = Array.from(new Set(['gemini-2.5-flash-lite', 'gemini-2.5-flash', ...discovered.slice(0, 2)]));
+    for (const model of sttModels) {
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
@@ -2662,10 +2708,62 @@ ${otherInfo}`;
     if (!businessId) return null;
     const day = raasDayKey();
     const month = day.slice(0, 7);
-    const existing = await this.prisma.centralFinancePlan.findUnique({ where: { scope: `raas-usage:${businessId}` } });
+    const [yearNum, monthNum] = month.split('-').map((n) => Number(n));
+    const startOfMonthVet = new Date(Date.UTC(yearNum, monthNum - 1, 1, 4, 0, 0, 0));
+
+    const [existing, nubiLogs] = await Promise.all([
+      this.prisma.centralFinancePlan.findUnique({ where: { scope: `raas-usage:${businessId}` } }),
+      this.prisma.auditLog
+        .findMany({
+          where: {
+            businessId,
+            createdAt: { gte: startOfMonthVet },
+            details: { contains: 'NUBI_ARM' },
+          },
+          select: { action: true, createdAt: true },
+        })
+        .catch(() => [] as { action: string; createdAt: Date }[]),
+    ]);
+
     const raw = (existing?.data ?? {}) as Record<string, any>;
     const sameDay = raw.day === day;
     const sameMonth = raw.month === month;
+
+    let todayTasks = 0;
+    let sales = 0;
+    let expensesAndIncome = 0;
+    let inventoryAndProducts = 0;
+    let clientsAndCredits = 0;
+    let bcvAndOps = 0;
+    let supportBridges = 0;
+    const vetOffset = 4 * 60 * 60 * 1000;
+
+    for (const log of nubiLogs) {
+      const logDay = new Date(new Date(log.createdAt).getTime() - vetOffset).toISOString().slice(0, 10);
+      if (logDay === day) todayTasks += 1;
+      const a = log.action;
+      if (a === 'PROCESS_SALE') sales += 1;
+      else if (a === 'NUBI_EXPENSE' || a === 'NUBI_INCOME') expensesAndIncome += 1;
+      else if (
+        a === 'CREATE_PRODUCT' ||
+        a === 'UPDATE_PRODUCT' ||
+        a === 'DELETE_PRODUCT' ||
+        a === 'NUBI_CREATE_CATEGORY' ||
+        a === 'NUBI_CREATE_SUPPLIER' ||
+        a === 'NUBI_PURCHASE_ORDER' ||
+        a === 'NUBI_RECONCILE'
+      ) {
+        inventoryAndProducts += 1;
+      } else if (a === 'NUBI_CREATE_CLIENT' || a === 'NUBI_EDIT_CLIENT' || a === 'NUBI_CLIENT_PAYMENT') {
+        clientsAndCredits += 1;
+      } else if (a === 'NUBI_CONTACT_SUPPORT') {
+        supportBridges += 1;
+      } else {
+        bcvAndOps += 1;
+      }
+    }
+    const monthTotalTasks = nubiLogs.length;
+
     return {
       day,
       month,
@@ -2679,10 +2777,21 @@ ${otherInfo}`;
       monthTtsCachedHits: sameMonth ? Number(raw.monthTtsCachedHits) || 0 : 0,
       monthTtsBytes: sameMonth ? Number(raw.monthTtsBytes) || 0 : 0,
       monthTtsCostUsd: sameMonth ? Number(raw.monthTtsCostUsd) || 0 : 0,
-      monthActionsConfirmed: sameMonth ? Number(raw.monthActionsConfirmed) || 0 : 0,
+      monthActionsConfirmed: Math.max(sameMonth ? Number(raw.monthActionsConfirmed) || 0 : 0, monthTotalTasks),
       monthCostUsd: sameMonth ? Number(raw.monthCostUsd) || 0 : 0,
       totalCostUsd: Number(raw.totalCostUsd) || 0,
       lastCallAt: raw.lastCallAt || null,
+      workReport: {
+        monthTotalTasks,
+        todayTasks,
+        sales,
+        expensesAndIncome,
+        inventoryAndProducts,
+        clientsAndCredits,
+        bcvAndOps,
+        supportBridges,
+        estimatedMinutesSaved: Math.round(monthTotalTasks * 2.5),
+      },
     };
   }
 

@@ -99,6 +99,13 @@ export function SupportNotifier() {
       // It reached this screen: the sender sees the gray double check
       if (n.messageId) socket.emit("delivered", { messageId: n.messageId });
       refresh();
+      if (!isSupport && n.fromSupport) {
+        window.dispatchEvent(
+          new CustomEvent("nubi:support-reply", {
+            detail: { text: n.text, conversationId: n.conversationId, businessName: n.businessName },
+          }),
+        );
+      }
       const onChat = pathRef.current?.replace(/\/+$/, "") === chatPath;
       const widgetOpen = !!(window as unknown as Record<string, boolean>).__syncroChatWidgetOpen;
       if ((onChat || widgetOpen) && !document.hidden) return; // the chat itself shows it

@@ -484,16 +484,16 @@ export function NubiDirectVoice() {
         const src = ctx.createMediaStreamSource(stream);
         const highpass = ctx.createBiquadFilter();
         highpass.type = "highpass";
-        highpass.frequency.value = 180;
+        highpass.frequency.value = 100;
 
         const lowpass = ctx.createBiquadFilter();
         lowpass.type = "lowpass";
         lowpass.frequency.value = 3800;
 
         const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -28;
-        comp.knee.value = 18;
-        comp.ratio.value = 4;
+        comp.threshold.value = -36;
+        comp.knee.value = 20;
+        comp.ratio.value = 5;
 
         const proc = ctx.createScriptProcessor(2048, 1, 1);
         const zeroGain = ctx.createGain();
@@ -547,7 +547,7 @@ export function NubiDirectVoice() {
           }
 
           const wavBase64 = encodePcmChunksToWavBase64(chunks, sr);
-          if (!wavBase64 || wavBase64.length < 3000) {
+          if (!wavBase64 || wavBase64.length < 2200) {
             finishInteraction();
             return;
           }
@@ -607,17 +607,21 @@ export function NubiDirectVoice() {
 
           if (!calibrated) {
             calSamples.push(rms);
-            if (now - startedAt >= 360) {
+            if (now - startedAt >= 320) {
               calibrated = true;
               const avgNoise = calSamples.reduce((a, b) => a + b, 0) / Math.max(1, calSamples.length);
-              speechThreshold = Math.min(0.18, Math.max(0.034, avgNoise * 1.95 + 0.012));
+              const floorMin = sensitivity === "strict" ? 0.022 : sensitivity === "flexible" ? 0.008 : 0.012;
+              const mult = sensitivity === "strict" ? 2.1 : sensitivity === "flexible" ? 1.5 : 1.75;
+              const pad = sensitivity === "strict" ? 0.011 : sensitivity === "flexible" ? 0.004 : 0.007;
+              speechThreshold = Math.min(0.16, Math.max(floorMin, avgNoise * mult + pad));
             }
             return;
           }
 
           if (rms > speechThreshold) {
             activeFrames += 1;
-            if (activeFrames >= 2) {
+            const reqFrames = sensitivity === "flexible" ? 1 : 2;
+            if (activeFrames >= reqFrames) {
               hasSpoken = true;
               lastSoundAt = now;
             }
@@ -626,7 +630,7 @@ export function NubiDirectVoice() {
           }
 
           if (
-            (hasSpoken && now - lastSoundAt > 1250) ||
+            (hasSpoken && now - lastSoundAt > 1350) ||
             (!hasSpoken && now - startedAt > noSpeechTimeoutMs) ||
             now - startedAt > maxDurationMs
           ) {
@@ -720,16 +724,16 @@ export function NubiDirectVoice() {
         const src = ctx.createMediaStreamSource(stream);
         const highpass = ctx.createBiquadFilter();
         highpass.type = "highpass";
-        highpass.frequency.value = 180;
+        highpass.frequency.value = 100;
 
         const lowpass = ctx.createBiquadFilter();
         lowpass.type = "lowpass";
         lowpass.frequency.value = 3800;
 
         const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -28;
-        comp.knee.value = 18;
-        comp.ratio.value = 4;
+        comp.threshold.value = -36;
+        comp.knee.value = 20;
+        comp.ratio.value = 5;
 
         const proc = ctx.createScriptProcessor(2048, 1, 1);
         const zeroGain = ctx.createGain();
@@ -761,7 +765,7 @@ export function NubiDirectVoice() {
           const { token } = getAuth();
           if (!token) return;
           const wavBase64 = encodePcmChunksToWavBase64(chunksSnapshot, ctx.sampleRate);
-          if (!wavBase64 || wavBase64.length < 3000) return;
+          if (!wavBase64 || wavBase64.length < 2200) return;
 
           try {
             const res = await fetch(`${API_URL}/ai-agent/voice-profiles/test`, {
@@ -787,7 +791,7 @@ export function NubiDirectVoice() {
           const { token } = getAuth();
           if (!token) return;
           const wavBase64 = encodePcmChunksToWavBase64(chunksToVerify, ctx.sampleRate);
-          if (!wavBase64 || wavBase64.length < 4000) {
+          if (!wavBase64 || wavBase64.length < 2400) {
             broadcastState("idle");
             return;
           }
@@ -860,15 +864,19 @@ export function NubiDirectVoice() {
             return;
           }
 
-          const threshold = Math.min(0.16, Math.max(0.032, noiseFloor * 2.0 + 0.012));
+          const floorMin = sensitivity === "strict" ? 0.022 : sensitivity === "flexible" ? 0.008 : 0.012;
+          const mult = sensitivity === "strict" ? 2.1 : sensitivity === "flexible" ? 1.5 : 1.75;
+          const pad = sensitivity === "strict" ? 0.011 : sensitivity === "flexible" ? 0.004 : 0.007;
+          const threshold = Math.min(0.16, Math.max(floorMin, noiseFloor * mult + pad));
+          const reqFrames = sensitivity === "flexible" ? 1 : 2;
 
           if (!capturing) {
             preRoll.push(frame);
-            if (preRoll.length > 4) preRoll.shift();
+            if (preRoll.length > 6) preRoll.shift();
 
             if (rms > threshold) {
               activeFrames += 1;
-              if (activeFrames >= 2) {
+              if (activeFrames >= reqFrames) {
                 capturing = true;
                 peekSent = false;
                 peekRejected = false;
@@ -893,7 +901,7 @@ export function NubiDirectVoice() {
             void peekSpeaker([...utterance]);
           }
 
-          if (now - lastSpeechAt >= 950 || now - capStart >= 8500) {
+          if (now - lastSpeechAt >= 1150 || now - capStart >= 8500) {
             const captured = utterance;
             const durMs = now - capStart;
             const wasRejected = peekRejected;
@@ -905,7 +913,7 @@ export function NubiDirectVoice() {
               broadcastState("idle");
               return;
             }
-            if (durMs >= 650) {
+            if (durMs >= 480) {
               void sendSegment(captured);
             } else {
               broadcastState("idle");
@@ -1045,6 +1053,38 @@ export function NubiDirectVoice() {
       window.clearInterval(intervalTimer);
     };
   }, [guardArmed, settings?.armProactiveVoice, broadcastState, speakCompact]);
+
+  // Return channel: announce developer replies from Support Chat through Nubi voice in POS
+  useEffect(() => {
+    const onSupportReply = async (ev: Event) => {
+      if (settings?.armEnabled === false || settings?.armProactiveVoice === false) return;
+      if (stageRef.current === "recording" || stageRef.current === "thinking" || stageRef.current === "speaking") {
+        return;
+      }
+      const onSupportPage = pathname?.replace(/\/+$/, "") === "/dashboard/soporte";
+      const widgetOpen = !!(window as any).__syncroChatWidgetOpen;
+      if ((onSupportPage || widgetOpen) && typeof document !== "undefined" && !document.hidden) {
+        return;
+      }
+      const raw = String((ev as CustomEvent)?.detail?.text || "").replace(/[*_`#[\]()]/g, "").trim();
+      if (!raw) return;
+      const snippet = raw.length > 140 ? `${raw.slice(0, 140)}...` : raw;
+      const announcement = `El desarrollador de Syncro respondió en soporte: ${snippet}. ¿Quieres que abra el chat?`;
+
+      guardPauseRef.current = true;
+      playWakeChime();
+      broadcastState("working", "happy");
+      proactiveContextRef.current = `Respuesta de Equipo Syncro en soporte: ${raw}`;
+      setPendingAction({
+        msgId: `support-${Date.now()}`,
+        action: { type: "navigate", label: "Abrir chat de soporte", data: { path: "/dashboard/soporte" } },
+      });
+      await speakCompact(announcement, true);
+    };
+
+    window.addEventListener("nubi:support-reply", onSupportReply);
+    return () => window.removeEventListener("nubi:support-reply", onSupportReply);
+  }, [broadcastState, pathname, settings?.armEnabled, settings?.armProactiveVoice, speakCompact]);
 
   // Optional tap trigger on MascotPet
   useEffect(() => {

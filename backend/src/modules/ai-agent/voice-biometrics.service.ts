@@ -203,17 +203,32 @@ export class VoiceBiometricsService {
 
   async extractEmbeddingFromWav(audioInput: string | Buffer): Promise<{ embedding: number[]; durationSec: number; rms: number }> {
     const { samples, sampleRate, durationSec, rms } = parseWavToMono16k(audioInput);
-    if (durationSec < 0.55) {
-      throw new BadRequestException('Habla un poco más largo (al menos 0.6 segundos).');
+    if (durationSec < 0.48) {
+      throw new BadRequestException('Habla un poco más largo (al menos 0.5 segundos).');
     }
-    if (rms < 0.004) {
+    if (rms < 0.002) {
       throw new BadRequestException('Audio demasiado bajo o sin voz detectable.');
+    }
+
+    // Lift quiet authorized speech smoothly toward -3.5 dBFS before WeSpeaker embedding
+    let peak = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > peak) peak = a;
+    }
+    let normalized = samples;
+    if (peak > 0.003 && peak < 0.58) {
+      const gain = Math.min(8, 0.65 / peak);
+      normalized = new Float32Array(samples.length);
+      for (let i = 0; i < samples.length; i++) {
+        normalized[i] = Math.tanh(samples[i] * gain);
+      }
     }
 
     return this.runSerialized(async () => {
       const extractor = await this.getExtractor();
       const stream = extractor.createStream();
-      stream.acceptWaveform({ sampleRate, samples });
+      stream.acceptWaveform({ sampleRate, samples: normalized });
       stream.inputFinished();
       if (!extractor.isReady(stream)) {
         throw new BadRequestException('El fragmento de voz es muy corto para extraer huella biométrica.');

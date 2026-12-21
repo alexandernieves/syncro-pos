@@ -54,9 +54,18 @@ export function encodePcmChunksToWavBase64(chunks: Float32Array[], sourceSampleR
   writeStr(36, "data");
   view.setUint32(40, dataByteLength, true);
 
+  // Soft-voice adaptive preamp so quiet spoken instructions reach biometrics and STT clearly
+  let peak = 0;
+  for (let i = 0; i < pcm16k.length; i++) {
+    const a = Math.abs(pcm16k[i]);
+    if (a > peak) peak = a;
+  }
+  const gain = peak > 0.003 && peak < 0.65 ? Math.min(8, 0.72 / peak) : 1;
+
   let offset = 44;
   for (let i = 0; i < pcm16k.length; i++) {
-    const s = Math.max(-1, Math.min(1, pcm16k[i]));
+    const boosted = gain > 1 ? Math.tanh(pcm16k[i] * gain) : pcm16k[i];
+    const s = Math.max(-1, Math.min(1, boosted));
     view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
     offset += 2;
   }

@@ -71,6 +71,17 @@ export function MascotSettingsPanel() {
     monthTtsCachedHits: number;
     monthActionsConfirmed: number;
     monthCostUsd: number;
+    workReport?: {
+      monthTotalTasks: number;
+      todayTasks: number;
+      sales: number;
+      expensesAndIncome: number;
+      inventoryAndProducts: number;
+      clientsAndCredits: number;
+      bcvAndOps: number;
+      supportBridges: number;
+      estimatedMinutesSaved: number;
+    };
   } | null>(null);
 
   useEffect(() => {
@@ -183,15 +194,15 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => save({ armVoiceGuard: v }, v ? "Escucha autónoma activada" : "Escucha autónoma apagada")}
           />
         </Row>
-        <Row title="Sensibilidad biométrica" description="Qué tan estricto es el reconocimiento de tu voz frente a otras personas." htmlFor="m-arm-sensitivity">
+        <Row title="Oído y sensibilidad en mostrador" description="Calibración entre voz bajita cercana y rechazo de ruido o voces ajenas en caja." htmlFor="m-arm-sensitivity">
           <Choice
             id="m-arm-sensitivity"
             value={settings.armVoiceSensitivity || "balanced"}
             onChange={(v) => save({ armVoiceSensitivity: v as VoiceSensitivity }, "Sensibilidad de voz actualizada")}
             options={[
               { value: "balanced", label: "Balanceado (54% · Rec.)" },
-              { value: "strict", label: "Estricto (62%)" },
-              { value: "flexible", label: "Flexible (46%)" },
+              { value: "flexible", label: "Oído potente / Voz baja (46%)" },
+              { value: "strict", label: "Caja ruidosa / Estricto (62%)" },
             ]}
           />
         </Row>
@@ -229,24 +240,72 @@ export function MascotSettingsPanel() {
         </Row>
         <VoiceBiometricsCard sensitivity={(settings.armVoiceSensitivity || "balanced") as VoiceSensitivity} />
         {raasUsage && (
-          <div className="grid grid-cols-2 gap-2.5 px-5 py-4 sm:grid-cols-4">
-            <div className="rounded-xl border bg-muted/25 p-2.5">
-              <p className="text-[11px] text-muted-foreground">Órdenes este mes</p>
-              <p className="text-base font-bold tabular-nums">{raasUsage.monthCalls}</p>
+          <div className="space-y-3 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold">Trabajo hecho por {name} (Reporte RaaS · Mes actual)</p>
+                <p className="text-xs text-muted-foreground">
+                  Acciones ejecutadas con firma biométrica <code className="rounded bg-muted px-1">NUBI_ARM</code> en auditoría
+                </p>
+              </div>
+              {raasUsage.workReport && (
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  ~{raasUsage.workReport.estimatedMinutesSaved} min operativos ahorrados
+                </span>
+              )}
             </div>
-            <div className="rounded-xl border bg-muted/25 p-2.5">
-              <p className="text-[11px] text-muted-foreground">Acciones ejecutadas</p>
-              <p className="text-base font-bold tabular-nums text-emerald-600">{raasUsage.monthActionsConfirmed}</p>
-            </div>
-            <div className="rounded-xl border bg-muted/25 p-2.5">
-              <p className="text-[11px] text-muted-foreground">Audios (caché $0)</p>
-              <p className="text-base font-bold tabular-nums">
-                {raasUsage.monthTtsCalls} <span className="text-xs font-normal text-muted-foreground">({raasUsage.monthTtsCachedHits})</span>
-              </p>
-            </div>
-            <div className="rounded-xl border bg-muted/25 p-2.5">
-              <p className="text-[11px] text-muted-foreground">Costo real estimado</p>
-              <p className="text-base font-bold tabular-nums text-primary">${raasUsage.monthCostUsd.toFixed(4)}</p>
+            {raasUsage.workReport && (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="rounded-xl border bg-emerald-500/5 p-2.5">
+                  <p className="text-[11px] text-muted-foreground">Tareas totales (hoy)</p>
+                  <p className="text-base font-bold tabular-nums text-emerald-600">
+                    {raasUsage.workReport.monthTotalTasks}{" "}
+                    <span className="text-xs font-normal text-muted-foreground">({raasUsage.workReport.todayTasks} hoy)</span>
+                  </p>
+                </div>
+                <div className="rounded-xl border bg-muted/25 p-2.5">
+                  <p className="text-[11px] text-muted-foreground">Ventas procesadas</p>
+                  <p className="text-base font-bold tabular-nums">{raasUsage.workReport.sales}</p>
+                </div>
+                <div className="rounded-xl border bg-muted/25 p-2.5">
+                  <p className="text-[11px] text-muted-foreground">Gastos e ingresos</p>
+                  <p className="text-base font-bold tabular-nums">{raasUsage.workReport.expensesAndIncome}</p>
+                </div>
+                <div className="rounded-xl border bg-muted/25 p-2.5">
+                  <p className="text-[11px] text-muted-foreground">Productos y compras</p>
+                  <p className="text-base font-bold tabular-nums">{raasUsage.workReport.inventoryAndProducts}</p>
+                </div>
+                <div className="rounded-xl border bg-muted/25 p-2.5">
+                  <p className="text-[11px] text-muted-foreground">Clientes y cobros</p>
+                  <p className="text-base font-bold tabular-nums">{raasUsage.workReport.clientsAndCredits}</p>
+                </div>
+                <div className="rounded-xl border bg-muted/25 p-2.5">
+                  <p className="text-[11px] text-muted-foreground">BCV / Caja / Soporte</p>
+                  <p className="text-base font-bold tabular-nums">
+                    {raasUsage.workReport.bcvAndOps + raasUsage.workReport.supportBridges}
+                  </p>
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded-xl border bg-muted/15 p-2">
+                <p className="text-[10px] text-muted-foreground">Consultas IA (mes)</p>
+                <p className="text-sm font-semibold tabular-nums">{raasUsage.monthCalls}</p>
+              </div>
+              <div className="rounded-xl border bg-muted/15 p-2">
+                <p className="text-[10px] text-muted-foreground">Acciones registradas</p>
+                <p className="text-sm font-semibold tabular-nums">{raasUsage.monthActionsConfirmed}</p>
+              </div>
+              <div className="rounded-xl border bg-muted/15 p-2">
+                <p className="text-[10px] text-muted-foreground">Audios (caché $0)</p>
+                <p className="text-sm font-semibold tabular-nums">
+                  {raasUsage.monthTtsCalls} <span className="text-[11px] font-normal text-muted-foreground">({raasUsage.monthTtsCachedHits})</span>
+                </p>
+              </div>
+              <div className="rounded-xl border bg-muted/15 p-2">
+                <p className="text-[10px] text-muted-foreground">Costo IA real</p>
+                <p className="text-sm font-semibold tabular-nums text-primary">${raasUsage.monthCostUsd.toFixed(4)}</p>
+              </div>
             </div>
           </div>
         )}
