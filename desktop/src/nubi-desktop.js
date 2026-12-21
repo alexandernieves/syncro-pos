@@ -3,8 +3,8 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 /**
- * Nubi Escritorio: carga la misma ruta /nubi-widget/ (SyncroMascot3D + Thinking Orbs + disfraces)
- * en una ventana transparente y click-through que solo aparece tras iniciar sesión en la cuenta.
+ * Nubi Escritorio: carga /nubi-widget/ (SyncroMascot3D + Thinking Orbs + disfraces + SleepZ)
+ * con física real de agarre, lanzamiento, rebote contra bordes del monitor y mirada global al cursor.
  */
 let isServer = () => false;
 let getMainWin = () => null;
@@ -17,16 +17,32 @@ let enabled = true;
 let sessionActive = false;
 let windowX = 120;
 let windowY = 120;
-let busy = false;
-let roamTimer = null;
+let vel = { x: 0, y: 0 };
+let mode = 'rest'; // 'rest' | 'drag' | 'fly' | 'busy'
+let grabOffset = { dx: 0, dy: 0 };
+let dragTrail = [];
+let tickTimer = null;
+let lastCursor = { x: -1, y: -1 };
 let lastUiState = { outfit: 'none', orbState: 'idle', emotion: undefined, bubble: '' };
 
-const PET_W = 240;
-const PET_H = 220;
+const PET_W = 280;
+const PET_H = 260;
 
 function widgetUrl() {
   const base = typeof getServerUrl === 'function' ? getServerUrl() : null;
   return base ? `${base.replace(/\/$/, '')}/nubi-widget/` : null;
+}
+
+function workAreaBounds() {
+  const display = screen.getDisplayNearestPoint({ x: Math.round(windowX + PET_W / 2), y: Math.round(windowY + PET_H / 2) });
+  const area = (display && display.workArea) || screen.getPrimaryDisplay().workArea;
+  return {
+    minX: area.x - 40,
+    maxX: area.x + area.width - PET_W + 40,
+    minY: area.y - 60,
+    maxY: area.y + area.height - PET_H + 16,
+    area,
+  };
 }
 
 function ensurePetWindow() {
@@ -35,8 +51,8 @@ function ensurePetWindow() {
   if (!targetUrl) return null;
 
   const area = screen.getPrimaryDisplay().workArea;
-  windowX = Math.max(area.x + 24, Math.min(area.x + area.width - PET_W - 24, windowX || area.x + area.width - PET_W - 28));
-  windowY = Math.max(area.y + 24, Math.min(area.y + area.height - PET_H - 24, windowY || area.y + area.height - PET_H - 28));
+  windowX = Math.max(area.x, Math.min(area.x + area.width - PET_W, area.x + area.width - PET_W - 24));
+  windowY = Math.max(area.y, Math.min(area.y + area.height - PET_H, area.y + area.height - PET_H - 24));
 
   petWin = new BrowserWindow({
     width: PET_W,
@@ -86,7 +102,13 @@ function pushUi(patch) {
   }
 }
 
-function flyTo(targetX, targetY, durationMs = 750) {
+function sendEphemeralUi(payload) {
+  if (petWin && !petWin.isDestroyed()) {
+    petWin.webContents.send('nubi-desktop:ui-state', payload);
+  }
+}
+
+function flyTo(targetX, targetY, durationMs = 700) {
   return new Promise((resolve) => {
     if (!petWin || petWin.isDestroyed()) return resolve();
     const startX = windowX;
@@ -99,7 +121,7 @@ function flyTo(targetX, targetY, durationMs = 750) {
       }
       const t = Math.min(1, (Date.now() - started) / Math.max(120, durationMs));
       const ease = 1 - Math.pow(1 - t, 3);
-      const arcY = Math.sin(t * Math.PI) * -36;
+      const arcY = Math.sin(t * Math.PI) * -38;
       windowX = startX + (targetX - startX) * ease;
       windowY = startY + (targetY - startY) * ease + arcY;
       petWin.setPosition(Math.round(windowX), Math.round(windowY), false);
@@ -111,19 +133,80 @@ function flyTo(targetX, targetY, durationMs = 750) {
   });
 }
 
-function startRoamLoop() {
-  if (roamTimer) clearInterval(roamTimer);
-  roamTimer = setInterval(() => {
-    if (!enabled || !sessionActive || busy || !petWin || petWin.isDestroyed() || !petWin.isVisible()) return;
-    const area = screen.getPrimaryDisplay().workArea;
-    const minX = area.x + 16;
-    const maxX = Math.max(minX + 10, area.x + area.width - PET_W - 16);
-    const minY = area.y + 16;
-    const maxY = Math.max(minY + 10, area.y + area.height - PET_H - 16);
-    const tx = minX + Math.random() * (maxX - minX);
-    const ty = minY + Math.random() * (maxY - minY);
-    void flyTo(tx, ty, 1400);
-  }, 9000);
+function startPhysicsAndCursorLoop() {
+  if (tickTimer) clearInterval(tickTimer);
+  let lastTick = Date.now();
+  let cursorFrame = 0;
+
+  tickTimer = setInterval(() => {
+    const now = Date.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+    lastTick = now;
+
+    if (!enabled || !sessionActive || !petWin || petWin.isDestroyed() || !petWin.isVisible()) return;
+
+    const c = screen.getCursorScreenPoint();
+
+    // Dragging: follow OS cursor smoothly and track release velocity over last 90ms
+    if (mode === 'drag') {
+      const bounds = workAreaBounds();
+      windowX = Math.max(bounds.minX, Math.min(bounds.maxX, c.x - grabOffset.dx));
+      windowY = Math.max(bounds.minY, Math.min(bounds.maxY, c.y - grabOffset.dy));
+      petWin.setPosition(Math.round(windowX), Math.round(windowY), false);
+
+      dragTrail.push({ x: c.x, y: c.y, t: now });
+      while (dragTrail.length > 2 && now - dragTrail[0].t > 90) dragTrail.shift();
+    } else if (mode === 'fly') {
+      // Thrown: exact MascotPet rubber-ball bounce physics across entire monitor
+      windowX += vel.x * dt;
+      windowY += vel.y * dt;
+      const friction = Math.pow(0.55, dt);
+      vel.x *= friction;
+      vel.y *= friction;
+
+      const bounds = workAreaBounds();
+      if (windowX < bounds.minX) {
+        windowX = bounds.minX;
+        sendEphemeralUi({ bounce: { axis: 'x', speed: vel.x } });
+        vel.x = Math.abs(vel.x) * 0.82;
+      }
+      if (windowX > bounds.maxX) {
+        windowX = bounds.maxX;
+        sendEphemeralUi({ bounce: { axis: 'x', speed: vel.x } });
+        vel.x = -Math.abs(vel.x) * 0.82;
+      }
+      if (windowY < bounds.minY) {
+        windowY = bounds.minY;
+        sendEphemeralUi({ bounce: { axis: 'y', speed: vel.y } });
+        vel.y = Math.abs(vel.y) * 0.82;
+      }
+      if (windowY > bounds.maxY) {
+        windowY = bounds.maxY;
+        sendEphemeralUi({ bounce: { axis: 'y', speed: vel.y } });
+        vel.y = -Math.abs(vel.y) * 0.82;
+      }
+
+      petWin.setPosition(Math.round(windowX), Math.round(windowY), false);
+      if (Math.hypot(vel.x, vel.y) < 45) {
+        mode = 'rest';
+        vel = { x: 0, y: 0 };
+      }
+    }
+
+    // Forward global cursor position at ~30Hz only when pointer moves so eyes track cursor across entire desktop
+    // and stop updating when idle so Nubi falls asleep after 30s with Zzz
+    cursorFrame = (cursorFrame + 1) % 2;
+    if (cursorFrame === 0 && (c.x !== lastCursor.x || c.y !== lastCursor.y)) {
+      lastCursor = { x: c.x, y: c.y };
+      sendEphemeralUi({
+        cursor: {
+          x: c.x - Math.round(windowX),
+          y: c.y - Math.round(windowY),
+          moved: true,
+        },
+      });
+    }
+  }, 16);
 }
 
 function syncVisibility() {
@@ -133,9 +216,7 @@ function syncVisibility() {
   }
   const mw = getMainWin();
   const mainFocused = Boolean(mw && !mw.isDestroyed() && mw.isVisible() && mw.isFocused());
-  // Inside Syncro when focused and idle, the web MascotPet handles interaction;
-  // outside Syncro (or while carrying a desktop invoice), Nubi jumps out onto the OS desktop.
-  if (mainFocused && !busy) {
+  if (mainFocused && mode !== 'busy') {
     if (petWin && !petWin.isDestroyed()) petWin.hide();
     return;
   }
@@ -148,6 +229,8 @@ function setSessionActive(active) {
   if (next === sessionActive) return;
   sessionActive = next;
   if (!sessionActive && petWin && !petWin.isDestroyed()) {
+    mode = 'rest';
+    vel = { x: 0, y: 0 };
     petWin.hide();
   } else {
     syncVisibility();
@@ -206,7 +289,8 @@ async function sendWhatsAppInvoice({ phone, clientName, caption, imageDataUrl })
   }
   const displayTarget = clientName ? String(clientName).trim() : `+${cleanPhone}`;
 
-  busy = true;
+  mode = 'busy';
+  vel = { x: 0, y: 0 };
   sessionActive = true;
   const w = ensurePetWindow();
   if (w && !w.isVisible()) w.showInactive();
@@ -237,7 +321,7 @@ async function sendWhatsAppInvoice({ phone, clientName, caption, imageDataUrl })
     pushUi({ orbState: 'idle', emotion: undefined, bubble: '' });
     return { ok: true, ...pasteRes };
   } finally {
-    busy = false;
+    mode = 'rest';
     syncVisibility();
   }
 }
@@ -273,7 +357,7 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
     mw.on('show', syncVisibility);
   };
   setTimeout(attachMainEvents, 600);
-  startRoamLoop();
+  startPhysicsAndCursorLoop();
 
   ipcMain.handle('nubi-desktop:status', (e) => {
     if (!isServer(e.senderFrame.url)) return null;
@@ -305,15 +389,61 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
 
   ipcMain.on('nubi-desktop:interactive', (e, on) => {
     if (!petWin || petWin.isDestroyed() || e.sender !== petWin.webContents) return;
+    if (mode === 'drag' && !on) return;
     petWin.setIgnoreMouseEvents(!on, on ? undefined : { forward: true });
   });
 
-  ipcMain.on('nubi-desktop:move', (e, { dx, dy }) => {
+  ipcMain.on('nubi-desktop:grab-start', (e) => {
     if (!petWin || petWin.isDestroyed() || e.sender !== petWin.webContents) return;
-    const d = screen.getPrimaryDisplay().workArea;
-    windowX = Math.max(d.x, Math.min(d.x + d.width - PET_W, windowX + (Number(dx) || 0)));
-    windowY = Math.max(d.y, Math.min(d.y + d.height - PET_H, windowY + (Number(dy) || 0)));
-    petWin.setPosition(Math.round(windowX), Math.round(windowY), false);
+    if (mode === 'busy') return;
+    const c = screen.getCursorScreenPoint();
+    const now = Date.now();
+    mode = 'drag';
+    vel = { x: 0, y: 0 };
+    grabOffset = { dx: c.x - windowX, dy: c.y - windowY };
+    dragTrail = [{ x: c.x, y: c.y, t: now }];
+    petWin.setIgnoreMouseEvents(false);
+  });
+
+  ipcMain.on('nubi-desktop:grab-end', (e, opts) => {
+    if (!petWin || petWin.isDestroyed() || e.sender !== petWin.webContents) return;
+    if (mode === 'busy') return;
+    const wasTap = !!opts?.tapped;
+    petWin.setIgnoreMouseEvents(true, { forward: true });
+
+    if (wasTap) {
+      mode = 'rest';
+      vel = { x: 0, y: 0 };
+      const mw = getMainWin();
+      if (mw && !mw.isDestroyed()) {
+        if (mw.isMinimized()) mw.restore();
+        mw.show();
+        mw.focus();
+        mw.webContents.send('nubi-desktop:tapped');
+      }
+      return;
+    }
+
+    const c = screen.getCursorScreenPoint();
+    const now = Date.now();
+    const first = dragTrail[0] || { x: c.x, y: c.y, t: now - 16 };
+    const span = Math.max(16, now - first.t) / 1000;
+    let vx = (c.x - first.x) / span;
+    let vy = (c.y - first.y) / span;
+    const sp = Math.hypot(vx, vy);
+    const cap = 3200;
+    if (sp > cap) {
+      vx *= cap / sp;
+      vy *= cap / sp;
+    }
+    if (sp > 120) {
+      vel = { x: vx, y: vy };
+      mode = 'fly';
+    } else {
+      vel = { x: 0, y: 0 };
+      mode = 'rest';
+    }
+    dragTrail = [];
   });
 
   ipcMain.on('nubi-desktop:tap', (e) => {
@@ -336,8 +466,8 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
 }
 
 function stop() {
-  if (roamTimer) clearInterval(roamTimer);
-  roamTimer = null;
+  if (tickTimer) clearInterval(tickTimer);
+  tickTimer = null;
   sessionActive = false;
   if (petWin && !petWin.isDestroyed()) petWin.destroy();
   petWin = null;

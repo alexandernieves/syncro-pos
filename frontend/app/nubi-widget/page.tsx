@@ -9,7 +9,8 @@ import { currentAccountId } from "@/lib/auth-helpers";
 
 type NubiHostBridge = {
   setInteractive?: (on: boolean) => void;
-  moveBy?: (dx: number, dy: number) => void;
+  grabStart?: () => void;
+  grabEnd?: (opts: { tapped: boolean }) => void;
   tapped?: () => void;
   onState?: (cb: (payload: NubiWidgetState) => void) => () => void;
 };
@@ -19,7 +20,40 @@ type NubiWidgetState = {
   outfit?: MascotOutfit;
   orbState?: OrbState | null;
   bubble?: string;
+  cursor?: { x: number; y: number; moved?: boolean };
+  bounce?: { axis: "x" | "y"; speed: number };
+  asleep?: boolean;
 };
+
+const SIZE = 96;
+const SLEEP_AFTER_MS = 30_000;
+
+function SleepZ({ size, delay, toLeft }: { size: number; delay: number; toLeft: boolean }) {
+  const Z = "M6 6.5 H19.5 L6.5 19.5 H20";
+  return (
+    <svg
+      viewBox="0 0 26 26"
+      width={size}
+      height={size}
+      aria-hidden
+      className="absolute bottom-0 left-0"
+      style={{ animation: `${toLeft ? "syncro-z-left" : "syncro-z-right"} 2.7s ease-out ${delay}s infinite both` }}
+    >
+      <defs>
+        <linearGradient id="syncro-desktop-z-body" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#7aa2ff" />
+          <stop offset="0.55" stopColor="#3f6df0" />
+          <stop offset="1" stopColor="#2f55d4" />
+        </linearGradient>
+      </defs>
+      <path d={Z} fill="none" stroke="url(#syncro-desktop-z-body)" strokeWidth="5.6" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={Z} fill="none" stroke="#9db9ff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" opacity=".55" transform="translate(0 -0.6)" />
+      <path d="M7.4 5.6 H17" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" opacity=".95" />
+      <path d="M16.6 9.2 L10.6 15.2" stroke="#ffffff" strokeWidth="1.1" strokeLinecap="round" opacity=".7" />
+      <path d="M8 18.7 H12" stroke="#ffffff" strokeWidth="1.1" strokeLinecap="round" opacity=".7" />
+    </svg>
+  );
+}
 
 export default function NubiDesktopWidgetPage() {
   const [emotion, setEmotion] = useState<AvatarEmotion | undefined>(undefined);
@@ -28,8 +62,44 @@ export default function NubiDesktopWidgetPage() {
   );
   const [orbState, setOrbState] = useState<OrbState | null>("idle");
   const [bubble, setBubble] = useState<string>("");
+  const [localAsleep, setLocalAsleep] = useState(false);
 
   const dragStart = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const squash = useRef({ x: 1, y: 1, vx: 0, vy: 0 });
+  const lastActivityRef = useRef<number>(typeof performance !== "undefined" ? performance.now() : 0);
+
+  // Jelly squash-and-stretch spring loop matching MascotPet 1-to-1
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    let sleepCheck = 0;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+
+      const sq = squash.current;
+      sq.vx += ((1 - sq.x) * 260 - sq.vx * 11) * dt;
+      sq.vy += ((1 - sq.y) * 260 - sq.vy * 11) * dt;
+      sq.x += sq.vx * dt;
+      sq.y += sq.vy * dt;
+
+      if (bodyRef.current) {
+        bodyRef.current.style.transform = `scale(${sq.x.toFixed(4)}, ${sq.y.toFixed(4)})`;
+      }
+
+      if (now - sleepCheck > 400) {
+        sleepCheck = now;
+        const idle = now - lastActivityRef.current > SLEEP_AFTER_MS;
+        setLocalAsleep((prev) => (prev === idle ? prev : idle));
+      }
+
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -49,61 +119,108 @@ export default function NubiDesktopWidgetPage() {
       if (next.outfit !== undefined) setOutfit(next.outfit);
       if ("orbState" in next) setOrbState(next.orbState ?? null);
       if (typeof next.bubble === "string") setBubble(next.bubble);
+      if (typeof next.asleep === "boolean") setLocalAsleep(next.asleep);
+
+      if (next.cursor && typeof next.cursor.x === "number" && typeof next.cursor.y === "number") {
+        // Forward global OS cursor movement so SyncroMascot3D tracks the mouse anywhere on screen
+        if (next.cursor.moved) {
+          lastActivityRef.current = performance.now();
+          setLocalAsleep(false);
+          window.dispatchEvent(
+            new PointerEvent("pointermove", {
+              clientX: next.cursor.x,
+              clientY: next.cursor.y,
+              bubbles: true,
+            }),
+          );
+        }
+      }
+
+      if (next.bounce) {
+        const k = Math.min(0.42, Math.abs(next.bounce.speed) / 4200);
+        const sq = squash.current;
+        if (next.bounce.axis === "x") {
+          sq.x = 1 - k;
+          sq.y = 1 + k * 0.7;
+        } else {
+          sq.y = 1 - k;
+          sq.x = 1 + k * 0.7;
+        }
+        sq.vx = 0;
+        sq.vy = 0;
+      }
     });
 
     const onMove = (e: PointerEvent) => {
+      lastActivityRef.current = performance.now();
       const s = dragStart.current;
       if (!s) return;
-      const dx = e.screenX - s.x;
-      const dy = e.screenY - s.y;
-      if (!s.moved && Math.abs(dx) + Math.abs(dy) > 4) s.moved = true;
-      if (s.moved) {
-        dragStart.current = { x: e.screenX, y: e.screenY, moved: true };
-        host?.moveBy?.(dx, dy);
+      if (!s.moved && Math.hypot(e.screenX - s.x, e.screenY - s.y) > 6) {
+        s.moved = true;
       }
     };
-    const onUp = () => {
+
+    const finishDrag = () => {
       const s = dragStart.current;
+      if (!s) return;
       dragStart.current = null;
       host?.setInteractive?.(false);
-      if (s && !s.moved) host?.tapped?.();
+      host?.grabEnd?.({ tapped: !s.moved });
     };
 
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+    window.addEventListener("blur", finishDrag);
     return () => {
       html.style.background = prevHtmlBg;
       body.style.background = prevBodyBg;
       unsub?.();
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("pointercancel", finishDrag);
+      window.removeEventListener("blur", finishDrag);
     };
   }, []);
 
   const host = typeof window !== "undefined" ? (window as unknown as { nubiHost?: NubiHostBridge }).nubiHost : undefined;
+  const isSleeping = !bubble && (emotion === "sleepy" || (!emotion && localAsleep));
+  const effectiveEmotion = emotion ?? (isSleeping ? "sleepy" : undefined);
 
   return (
-    <div className="pointer-events-none flex h-screen w-screen flex-col items-center justify-end overflow-hidden bg-transparent pb-2 select-none">
+    <div className="pointer-events-none flex h-screen w-screen flex-col items-center justify-end overflow-hidden bg-transparent pb-6 select-none">
       <style>{`
         html, body {
           background: transparent !important;
           background-color: transparent !important;
           overflow: hidden !important;
         }
+        @keyframes syncro-z-right {
+          0% { transform: translate(28px, 10px) scale(.4) rotate(-8deg); opacity: 0; }
+          15% { opacity: 1; }
+          70% { opacity: 1; }
+          100% { transform: translate(58px, -70px) scale(1.15) rotate(10deg); opacity: 0; }
+        }
+        @keyframes syncro-z-left {
+          0% { transform: translate(38px, 10px) scale(.4) rotate(8deg); opacity: 0; }
+          15% { opacity: 1; }
+          70% { opacity: 1; }
+          100% { transform: translate(4px, -70px) scale(1.15) rotate(-10deg); opacity: 0; }
+        }
       `}</style>
+
       {bubble && (
         <div
           onMouseEnter={() => host?.setInteractive?.(true)}
           onMouseLeave={() => {
             if (!dragStart.current) host?.setInteractive?.(false);
           }}
-          className="pointer-events-auto mb-1 max-w-[224px] rounded-2xl border border-violet-400/45 bg-zinc-950/90 px-3 py-1.5 text-center text-[11.5px] font-semibold leading-snug text-white shadow-xl backdrop-blur-md"
+          className="pointer-events-auto mb-2 max-w-[230px] rounded-2xl border border-violet-400/45 bg-zinc-950/90 px-3 py-1.5 text-center text-[11.5px] font-semibold leading-snug text-white shadow-xl backdrop-blur-md"
         >
           {bubble}
         </div>
       )}
+
       <div
         role="button"
         tabIndex={0}
@@ -113,11 +230,30 @@ export default function NubiDesktopWidgetPage() {
           if (!dragStart.current) host?.setInteractive?.(false);
         }}
         onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          lastActivityRef.current = performance.now();
+          setLocalAsleep(false);
+          try {
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          } catch {
+            /* ignore */
+          }
           dragStart.current = { x: e.screenX, y: e.screenY, moved: false };
+          host?.grabStart?.();
         }}
-        className="pointer-events-auto flex size-[120px] cursor-grab items-center justify-center rounded-full active:cursor-grabbing"
+        className="pointer-events-auto relative flex cursor-grab items-center justify-center rounded-full active:cursor-grabbing"
+        style={{ width: SIZE, height: SIZE }}
       >
-        <SyncroAvatar size={104} emotion={emotion} outfit={outfit} orbState={orbState} title="Nubi" />
+        <div ref={bodyRef} className="relative flex items-center justify-center" style={{ width: SIZE, height: SIZE }}>
+          <SyncroAvatar size={SIZE} emotion={effectiveEmotion} outfit={outfit} orbState={orbState} title="Nubi" />
+        </div>
+        {isSleeping && (
+          <div className="pointer-events-none absolute inset-0" aria-hidden>
+            <SleepZ size={18} delay={0} toLeft={false} />
+            <SleepZ size={14} delay={0.9} toLeft={false} />
+            <SleepZ size={11} delay={1.8} toLeft={false} />
+          </div>
+        )}
       </div>
     </div>
   );

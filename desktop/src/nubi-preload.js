@@ -2,7 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('nubiHost', {
   setInteractive: (on) => ipcRenderer.send('nubi-desktop:interactive', !!on),
-  moveBy: (dx, dy) => ipcRenderer.send('nubi-desktop:move', { dx: Number(dx) || 0, dy: Number(dy) || 0 }),
+  grabStart: () => ipcRenderer.send('nubi-desktop:grab-start'),
+  grabEnd: (opts) => ipcRenderer.send('nubi-desktop:grab-end', opts || {}),
   tapped: () => ipcRenderer.send('nubi-desktop:tap'),
   onState: (callback) => {
     const listener = (_event, value) => callback(value);
