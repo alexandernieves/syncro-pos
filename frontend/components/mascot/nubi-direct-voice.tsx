@@ -81,6 +81,8 @@ export function NubiDirectVoice() {
   const [heardText, setHeardText] = useState("");
   const [replyText, setReplyText] = useState("");
   const [micLevel, setMicLevel] = useState(0);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [noiseFiltered, setNoiseFiltered] = useState(false);
   const [pendingAction, setPendingAction] = useState<{ msgId: string; action: ArmAction } | null>(null);
   const [actionDone, setActionDone] = useState<boolean | "dismissed" | null>(null);
   const [fallbackInput, setFallbackInput] = useState("");
@@ -348,7 +350,12 @@ export function NubiDirectVoice() {
   const startRecorderWithVAD = useCallback(async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
       });
       mediaStreamRef.current = stream;
 
@@ -357,11 +364,58 @@ export function NubiDirectVoice() {
         : MediaRecorder.isTypeSupported("audio/webm")
           ? "audio/webm"
           : "audio/mp4";
-      const recorder = new MediaRecorder(stream, { mimeType });
+
+      // Voice-band filter (180Hz..3800Hz) + compressor cuts TV bass/rumble & stabilizes close voice
+      let recordStream: MediaStream = stream;
+      let analyser: AnalyserNode | null = null;
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new AudioCtx();
+        if (ctx.state === "suspended") await ctx.resume();
+        audioCtxRef.current = ctx;
+
+        const src = ctx.createMediaStreamSource(stream);
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = "highpass";
+        highpass.frequency.value = 180;
+
+        const lowpass = ctx.createBiquadFilter();
+        lowpass.type = "lowpass";
+        lowpass.frequency.value = 3800;
+
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -28;
+        comp.knee.value = 18;
+        comp.ratio.value = 4;
+
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+
+        const dest = ctx.createMediaStreamDestination();
+        src.connect(highpass);
+        highpass.connect(lowpass);
+        lowpass.connect(comp);
+        comp.connect(analyser);
+        comp.connect(dest);
+        if (dest.stream.getAudioTracks().length > 0) {
+          recordStream = dest.stream;
+        }
+      } catch {
+        analyser = null;
+      }
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(recordStream, { mimeType });
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
       mediaRecRef.current = recorder;
       mediaChunksRef.current = [];
+      setVoiceActive(false);
+      setNoiseFiltered(false);
       setStage("recording");
-      setStatusText("Te escucho…");
+      setStatusText("Calibrando ruido ambiente…");
       broadcastState("searching", "happy");
 
       let discarded = false;
@@ -371,12 +425,13 @@ export function NubiDirectVoice() {
 
       recorder.onstop = async () => {
         cleanupVad();
+        setVoiceActive(false);
         mediaRecRef.current = null;
         if (discarded || stageRef.current === "closed") return;
         const blob = new Blob(mediaChunksRef.current, { type: mimeType });
-        if (blob.size < 400) {
+        if (blob.size < 450) {
           setStage("typing");
-          setStatusText("No capté audio · escribe o reintenta");
+          setStatusText("Audio muy corto · habla más cerca o escribe");
           broadcastState("idle");
           return;
         }
@@ -395,55 +450,88 @@ export function NubiDirectVoice() {
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
             body: JSON.stringify({ audio: b64, mimeType }),
           });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setStage("typing");
+            setStatusText(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
+            broadcastState("idle");
+            return;
+          }
           if (data?.text?.trim()) {
             void runCommand(data.text.trim());
           } else {
             setStage("typing");
-            setStatusText("No te escuché claro · escribe o reintenta");
+            setStatusText(
+              data?.error
+                ? `No pude procesar voz (${data.error.slice(0, 45)})`
+                : "Solo capté ruido de fondo · acércate o escribe",
+            );
             broadcastState("idle");
           }
         } catch {
           setStage("typing");
-          setStatusText("Error al procesar voz · escribe aquí");
+          setStatusText("Error de red al procesar voz · escribe aquí");
           broadcastState("idle");
         }
       };
 
-      recorder.start(250);
+      recorder.start(200);
 
-      // Web Audio Analyser for live mic bar + auto-stop after 1.4s of silence once spoken
-      try {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        const ctx = new AudioCtx();
-        audioCtxRef.current = ctx;
-        const src = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        src.connect(analyser);
-        const buf = new Uint8Array(analyser.frequencyBinCount);
+      if (analyser) {
+        const activeAnalyser = analyser;
+        const buf = new Uint8Array(activeAnalyser.frequencyBinCount);
         const startedAt = Date.now();
+        const calSamples: number[] = [];
+        let calibrated = false;
+        let speechThreshold = 0.04;
+        let activeFrames = 0;
         let hasSpoken = false;
         let lastSoundAt = Date.now();
 
         vadTimerRef.current = window.setInterval(() => {
           if (!mediaRecRef.current || mediaRecRef.current.state !== "recording") return;
-          analyser.getByteTimeDomainData(buf);
+          activeAnalyser.getByteTimeDomainData(buf);
           let sum = 0;
           for (let i = 0; i < buf.length; i++) {
             const v = (buf[i] - 128) / 128;
             sum += v * v;
           }
           const rms = Math.sqrt(sum / buf.length);
-          const pct = Math.min(100, Math.round(rms * 550));
-          setMicLevel(pct);
           const now = Date.now();
-          if (rms > 0.025) {
-            hasSpoken = true;
-            lastSoundAt = now;
+
+          // First 400ms: measure ambient/TV noise floor automatically
+          if (!calibrated) {
+            calSamples.push(rms);
+            if (now - startedAt >= 400) {
+              calibrated = true;
+              const avgNoise = calSamples.reduce((a, b) => a + b, 0) / Math.max(1, calSamples.length);
+              speechThreshold = Math.min(0.18, Math.max(0.036, avgNoise * 1.95 + 0.012));
+              const noisyRoom = avgNoise > 0.016;
+              setNoiseFiltered(noisyRoom);
+              setStatusText(noisyRoom ? "Te escucho (ruido filtrado)…" : "Te escucho…");
+            }
+            setMicLevel(Math.min(40, Math.round(rms * 400)));
+            return;
           }
-          // Auto-stop: 1.4s silence after speech, OR 7s if no speech, OR 12s max clip
-          if ((hasSpoken && now - lastSoundAt > 1400) || (!hasSpoken && now - startedAt > 7000) || now - startedAt > 12000) {
+
+          const ratio = rms / speechThreshold;
+          const pct = Math.min(100, Math.round(ratio * 55));
+          setMicLevel(pct);
+
+          if (rms > speechThreshold) {
+            activeFrames += 1;
+            setVoiceActive(true);
+            if (activeFrames >= 2) {
+              hasSpoken = true;
+              lastSoundAt = now;
+            }
+          } else {
+            activeFrames = 0;
+            setVoiceActive(false);
+          }
+
+          // Auto-stop: 1.3s below adaptive noise threshold after close speech, OR 7.5s silence, OR 12s max
+          if ((hasSpoken && now - lastSoundAt > 1300) || (!hasSpoken && now - startedAt > 7500) || now - startedAt > 12000) {
             if (!hasSpoken) discarded = true;
             try {
               mediaRecRef.current?.stop();
@@ -452,13 +540,13 @@ export function NubiDirectVoice() {
             }
             if (discarded) {
               setStage("typing");
-              setStatusText("No detecté voz · escribe o toca el mic");
+              setStatusText("Solo detecté ruido de fondo · acércate al mic");
               broadcastState("idle");
             }
           }
-        }, 75);
-      } catch {
-        // Fallback timeout if AudioContext is unavailable
+        }, 70);
+      } else {
+        setStatusText("Te escucho…");
         watchdogRef.current = window.setTimeout(() => {
           try {
             mediaRecRef.current?.stop();
@@ -806,28 +894,40 @@ export function NubiDirectVoice() {
         </div>
       </div>
 
-      {/* Live audio level meter when recording */}
+      {/* Live audio level meter when recording (lights emerald above TV noise gate) */}
       {stage === "recording" && (
-        <div className="mt-2 flex items-center gap-2">
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-cyan-500 transition-[width] duration-75"
-              style={{ width: `${Math.max(8, micLevel)}%` }}
-            />
+        <div className="mt-2 space-y-1">
+          <div className="flex items-center gap-2">
+            <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn(
+                  "h-full rounded-full transition-[width,background-color] duration-75",
+                  voiceActive ? "bg-emerald-500" : "bg-zinc-400/70",
+                )}
+                style={{ width: `${Math.max(8, micLevel)}%` }}
+              />
+              {/* Adaptive speech threshold marker at 55% */}
+              <span className="pointer-events-none absolute bottom-0 left-[55%] top-0 w-0.5 bg-foreground/30" />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  mediaRecRef.current?.stop();
+                } catch {
+                  /* ignore */
+                }
+              }}
+              className="rounded-full bg-primary/15 px-2.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/25"
+            >
+              Enviar
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              try {
-                mediaRecRef.current?.stop();
-              } catch {
-                /* ignore */
-              }
-            }}
-            className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/25"
-          >
-            Enviar
-          </button>
+          {noiseFiltered && (
+            <p className="text-[10px] text-muted-foreground">
+              Filtro de ruido activo: habla cerca para pasar la marca verde.
+            </p>
+          )}
         </div>
       )}
 

@@ -291,8 +291,7 @@ export class AiAgentController {
     @Req() req: any,
   ) {
     const businessId = req.user?.businessId;
-    const text = await this.aiAgentService.transcribeVoiceInput(audio, mimeType || 'audio/webm', businessId);
-    return { text };
+    return this.aiAgentService.transcribeVoiceInput(audio, mimeType || 'audio/webm', businessId);
   }
 
   /**

@@ -1834,49 +1834,78 @@ ${otherInfo}`;
     return Buffer.from(arrayBuffer);
   }
 
-  async transcribeVoiceInput(audioBase64: string, mimeType: string = 'audio/webm', businessId?: string): Promise<string> {
-    if (!audioBase64 || audioBase64.length > 4_000_000) return '';
+  async transcribeVoiceInput(
+    audioBase64: string,
+    mimeType: string = 'audio/webm',
+    businessId?: string,
+  ): Promise<{ text: string; error?: string }> {
+    if (!audioBase64) return { text: '', error: 'Audio vacío' };
+    if (audioBase64.length > 6_000_000) return { text: '', error: 'Audio demasiado largo' };
     const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
-    if (!geminiKey) return '';
+    if (!geminiKey) return { text: '', error: 'Falta GEMINI_API_KEY' };
     const cleanData = audioBase64.includes(',') ? audioBase64.split(',').pop() || '' : audioBase64;
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { text: 'Transcribe exactamente en español lo que dice este audio corto de un usuario de POS. Devuelve SOLO el texto transcrito sin comillas ni comentarios.' },
-                  { inlineData: { mimeType: mimeType.split(';')[0] || 'audio/webm', data: cleanData } },
-                ],
-              },
-            ],
-            generationConfig: { maxOutputTokens: 200, temperature: 0 },
-          }),
-          signal: AbortSignal.timeout(20_000),
-        },
-      );
-      if (!res.ok) return '';
-      const data = await res.json();
-      const transcript = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('').trim() || '';
-      if (businessId && data?.usageMetadata) {
-        const inTok = Number(data.usageMetadata.promptTokenCount ?? 200) || 200;
-        const outTok = Number(data.usageMetadata.candidatesTokenCount ?? 20) || 20;
-        void this.recordRaasUsage(businessId, {
-          geminiCalls: 1,
-          inputTokens: inTok,
-          outputTokens: outTok,
-          geminiCostUsd: inTok * (0.1 / 1e6) + outTok * (0.4 / 1e6),
-        });
+    if (!cleanData) return { text: '', error: 'Audio inválido' };
+    const cleanMime = (mimeType.split(';')[0] || 'audio/webm').trim();
+    let lastError = '';
+
+    for (const model of ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text:
+                        'Escucha este audio de un usuario frente al micrófono de Syncro POS. ' +
+                        'Transcribe ÚNICAMENTE lo que habla la persona cercana al micrófono en español (órdenes de caja, ventas, gastos, productos, preguntas para Nubi o saludos). ' +
+                        'Ignora por completo voces lejanas de televisor, radio o música de fondo. ' +
+                        'Devuelve SOLO la transcripción limpia sin comillas ni explicaciones. Si únicamente hay ruido ambiental o televisor lejano sin una frase dirigida a Nubi, responde exactamente: SIN_VOZ',
+                    },
+                    { inlineData: { mimeType: cleanMime, data: cleanData } },
+                  ],
+                },
+              ],
+              generationConfig: { maxOutputTokens: 200, temperature: 0 },
+            }),
+            signal: AbortSignal.timeout(25_000),
+          },
+        );
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          lastError = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`;
+          this.logger.warn(`transcribeVoiceInput ${lastError}`);
+          continue;
+        }
+        const data = await res.json();
+        const raw = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('').trim() || '';
+        if (businessId && data?.usageMetadata) {
+          const inRate = model.includes('lite') ? 0.1 / 1e6 : 0.3 / 1e6;
+          const outRate = model.includes('lite') ? 0.4 / 1e6 : 2.5 / 1e6;
+          const inTok = Number(data.usageMetadata.promptTokenCount ?? 200) || 200;
+          const outTok = Number(data.usageMetadata.candidatesTokenCount ?? 20) || 20;
+          void this.recordRaasUsage(businessId, {
+            geminiCalls: 1,
+            inputTokens: inTok,
+            outputTokens: outTok,
+            geminiCostUsd: inTok * inRate + outTok * outRate,
+          });
+        }
+        if (!raw || raw === 'SIN_VOZ' || /^sin[_\s-]?voz$/i.test(raw)) {
+          return { text: '' };
+        }
+        return { text: raw.replace(/^["'«]|["'»]$/g, '').trim() };
+      } catch (err: any) {
+        lastError = `${model}: ${err?.message || 'error'}`;
+        this.logger.warn(`transcribeVoiceInput ${lastError}`);
       }
-      return transcript;
-    } catch {
-      return '';
     }
+    return { text: '', error: lastError || 'No se pudo transcribir' };
   }
 
   private async recordRaasUsage(
