@@ -2468,6 +2468,7 @@ ${otherInfo}`;
     const cleanedText = compactSpokenScript(text, maxChars) || 'Listo.';
 
     const fishKey = (await resolveRuntimeAiKey(this.prisma, 'fish')) || this.config.get<string>('FISH_AUDIO_API_KEY') || process.env.FISH_AUDIO_API_KEY || '';
+    let lastFishErr = '';
     if (fishKey) {
       const fishVoices: Record<string, string> = {
         custom_nubi: 'dc0746cd45dd40deb6bca32dc87fd7f5', // Voz seleccionada por el usuario
@@ -2478,62 +2479,90 @@ ${otherInfo}`;
         adam: '785d81f7fff943849fc0f077212f7cbd',      // Adam (voz masculina ejecutiva)
       };
       const directId = voiceKey && /^[a-f0-9]{32}$/i.test(voiceKey.trim()) ? voiceKey.trim() : null;
-      const referenceId =
+      const primaryRefId =
         directId ||
         (voiceKey && fishVoices[voiceKey]) ||
         this.config.get<string>('FISH_AUDIO_ARM_VOICE_ID') ||
         process.env.FISH_AUDIO_ARM_VOICE_ID ||
         fishVoices.custom_nubi;
 
-      const cacheKey = `${referenceId}:${cleanedText.toLowerCase()}`;
+      const cacheKey = `${primaryRefId}:${cleanedText.toLowerCase()}`;
       const cached = this.ttsCache.get(cacheKey);
       if (cached && Date.now() - cached.at < TTS_CACHE_TTL_MS) {
         if (businessId) void this.recordRaasUsage(businessId, { ttsCachedHits: 1 });
         return cached.buf;
       }
 
-      const fishRes = await fetch('https://api.fish.audio/v1/tts', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${fishKey}`,
-          'Content-Type': 'application/json',
-          model: 's1',
-        },
-        body: JSON.stringify({
-          text: cleanedText,
-          reference_id: referenceId,
-          format: 'mp3',
-        }),
-        signal: AbortSignal.timeout(35_000),
-      });
+      const attempts: Array<{ refId?: string; model?: string }> = [
+        { refId: primaryRefId, model: 's1' },
+      ];
+      if (primaryRefId !== fishVoices.verity_es) {
+        attempts.push({ refId: fishVoices.verity_es, model: 's1' });
+      }
+      attempts.push({ refId: undefined, model: 's1' });
+      attempts.push({ refId: undefined, model: undefined });
 
-      if (fishRes.ok) {
-        const buf = Buffer.from(await fishRes.arrayBuffer());
-        if (buf.length > 0) {
-          if (this.ttsCache.size >= TTS_CACHE_MAX) {
-            const firstKey = this.ttsCache.keys().next().value;
-            if (firstKey) this.ttsCache.delete(firstKey);
+      for (const att of attempts) {
+        try {
+          const headers: Record<string, string> = {
+            Authorization: `Bearer ${fishKey}`,
+            'Content-Type': 'application/json',
+          };
+          if (att.model) headers.model = att.model;
+          const body: Record<string, any> = {
+            text: cleanedText,
+            format: 'mp3',
+          };
+          if (att.refId) body.reference_id = att.refId;
+
+          const fishRes = await fetch('https://api.fish.audio/v1/tts', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(35_000),
+          });
+
+          if (fishRes.ok) {
+            const buf = Buffer.from(await fishRes.arrayBuffer());
+            if (buf.length > 0) {
+              if (this.ttsCache.size >= TTS_CACHE_MAX) {
+                const firstKey = this.ttsCache.keys().next().value;
+                if (firstKey) this.ttsCache.delete(firstKey);
+              }
+              this.ttsCache.set(cacheKey, { buf, at: Date.now() });
+              if (businessId) {
+                const bytes = Buffer.byteLength(cleanedText, 'utf8');
+                void this.recordRaasUsage(businessId, {
+                  ttsCalls: 1,
+                  ttsBytes: bytes,
+                  ttsCostUsd: (bytes / 1_000_000) * 15,
+                });
+              }
+              return buf;
+            }
+            lastFishErr = 'Fish Audio devolvió un audio vacío';
+          } else {
+            const errText = await fishRes.text().catch(() => '');
+            lastFishErr = `HTTP ${fishRes.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`;
+            this.logger.warn(`Fish Audio TTS attempt (${att.refId || 'default'}/${att.model || 'none'}) failed: ${lastFishErr}`);
+            if (fishRes.status === 401 || fishRes.status === 402 || fishRes.status === 403) {
+              break;
+            }
           }
-          this.ttsCache.set(cacheKey, { buf, at: Date.now() });
-          if (businessId) {
-            const bytes = Buffer.byteLength(cleanedText, 'utf8');
-            void this.recordRaasUsage(businessId, {
-              ttsCalls: 1,
-              ttsBytes: bytes,
-              ttsCostUsd: (bytes / 1_000_000) * 15,
-            });
-          }
-          return buf;
+        } catch (err: any) {
+          lastFishErr = err?.message || 'Error de red Fish Audio';
+          this.logger.warn(`Fish Audio TTS exception: ${lastFishErr}`);
         }
-      } else {
-        const errText = await fishRes.text().catch(() => '');
-        this.logger.warn(`Fish Audio TTS fallback (${fishRes.status}): ${errText}`);
       }
     }
 
     const apiKey = this.config.get<string>('ELEVENLABS_API_KEY') || process.env.ELEVENLABS_API_KEY || '';
     if (!apiKey) {
-      throw new Error('Configura FISH_AUDIO_API_KEY (o ELEVENLABS_API_KEY) para activar la voz de Nubi.');
+      throw new Error(
+        lastFishErr
+          ? `Fish Audio no pudo responder (${lastFishErr}). Verifica tu clave o saldo en Syncro Finanzas → Motor de IA.`
+          : 'Configura FISH_AUDIO_API_KEY (o ELEVENLABS_API_KEY) para activar la voz de Nubi.',
+      );
     }
 
     const voiceId = 'pNInz6obpgDQGcFmaJgB';
@@ -2580,10 +2609,10 @@ ${otherInfo}`;
       ? 'Este audio proviene de un usuario autorizado por huella vocal frente a Syncro POS. ' +
         'El usuario autorizado puede hablar EN VOZ BAJA (bajito o susurrando) cerca del micrófono: presta máxima atención a palabras suaves del hablante principal. ' +
         '1) Ignora voces lejanas de televisor, radio o música de fondo. ' +
-        '2) Si el usuario únicamente está llamando o despertando a Nubi sin dar todavía una orden ni pregunta concreta (ej. "Nubi", "Oye Nubi", "Hola Nubi", "¿Me escuchas?", "Nubi ven", "Escúchame"), responde exactamente: DESPERTAR_NUBI. ' +
-        '3) Si claramente le está hablando a un cliente o a otra persona en la tienda sobre otra cosa (ej. "¿lleva bolsa?", "pásame la llave", "buenos días señora", "son 15 dólares") sin dirigirse a Nubi ni al sistema POS, responde exactamente: CHARLA_EXTERNA. ' +
+        '2) Si el usuario únicamente dijo una llamada corta sin orden ni pregunta todavía (únicamente "Nubi", "Oye Nubi", "¿Me escuchas?", "Escúchame"), responde exactamente: DESPERTAR_NUBI. Si ya saludó o preguntó algo (como "Hola Nubi", "¿Cómo estás?", "¿Qué puedes hacer?"), NO respondas DESPERTAR_NUBI: transcríbelo normalmente para que Nubi le responda. ' +
+        '3) ÚNICAMENTE si es obvio e inequívoco que le habla a un cliente en mostrador sobre un cobro o entrega ajena a Nubi (ej. "señora tome su vuelto", "¿lleva bolsa?", "¿con efectivo o pago móvil?"), responde exactamente: CHARLA_EXTERNA. Ante cualquier duda, transcríbelo normalmente. ' +
         '4) Si únicamente hay ruido ambiental sin palabras claras, responde exactamente: SIN_VOZ. ' +
-        '5) En cambio, si el usuario está pidiendo o preguntando algo para Nubi o el negocio (ventas, caja, inventario, precios, gastos, ingresos, compras, tasa BCV, reportes, turnos, soporte, o confirmaciones sí/dale/confirma/cancela), devuelve SOLO la transcripción limpia en español sin comillas ni explicaciones.'
+        '5) En cualquier otro caso, devuelve SOLO la transcripción limpia en español sin comillas ni explicaciones.'
       : 'Escucha este audio de un usuario frente al micrófono de Syncro POS (puede hablar en voz baja o normal). ' +
         'Transcribe ÚNICAMENTE lo que habla la persona cercana al micrófono en español (órdenes de caja, ventas, gastos, productos, soporte, preguntas para Nubi o saludos). ' +
         'Ignora por completo voces lejanas de televisor, radio o música de fondo. ' +

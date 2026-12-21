@@ -536,6 +536,9 @@ function updateTray() {
 
 // ── Start ───────────────────────────────────────────────────────────────────
 
+// Allow Fish Audio / Nubi ARM autonomous voice playback without requiring a fresh click per response
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { IconBrain, IconLoader2, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { IconBrain, IconLoader2, IconSparkles, IconTrash, IconVolume } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -107,6 +107,41 @@ export function MascotSettingsPanel() {
     return <div className="flex justify-center py-20 text-muted-foreground"><IconLoader2 className="animate-spin" /></div>;
   }
 
+  const [testingAudio, setTestingAudio] = useState(false);
+
+  const testFishAudioVoice = async () => {
+    if (testingAudio) return;
+    setTestingAudio(true);
+    try {
+      const voice = settings?.armVoice || "custom_nubi";
+      const res = await apiFetch("/ai-agent/tts", {
+        method: "POST",
+        body: JSON.stringify({
+          text: `Hola, soy ${settings?.name || "Nubi"} y ya puedes hablar conmigo directo por voz.`,
+          voice,
+          compact: true,
+          armMode: false,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err?.error || err?.message || `Error Fish Audio (HTTP ${res.status})`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      audio.onerror = () => URL.revokeObjectURL(url);
+      await audio.play();
+      toast.success("Audio de Fish Audio reproducido correctamente");
+    } catch (e: any) {
+      toast.error(e?.message || "No se pudo reproducir la voz de Fish Audio");
+    } finally {
+      setTestingAudio(false);
+    }
+  };
+
   const save = async (patch: Partial<MascotSettings>, message?: string) => {
     try {
       await saveMascotSettings(patch);
@@ -171,12 +206,24 @@ export function MascotSettingsPanel() {
           />
         </Row>
         <Row title="Voz de Nubi (Fish Audio)" description="Voz usada cuando Nubi te habla dentro del punto de venta." htmlFor="m-arm-voice">
-          <Choice
-            id="m-arm-voice"
-            value={settings.armVoice || "custom_nubi"}
-            onChange={(v) => save({ armVoice: v as ArmVoiceId }, "Voz de Nubi actualizada")}
-            options={ARM_VOICES.map((v) => ({ value: v.id, label: v.label }))}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Choice
+              id="m-arm-voice"
+              value={settings.armVoice || "custom_nubi"}
+              onChange={(v) => save({ armVoice: v as ArmVoiceId }, "Voz de Nubi actualizada")}
+              options={ARM_VOICES.map((v) => ({ value: v.id, label: v.label }))}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={testingAudio || !settings.visible}
+              onClick={() => void testFishAudioVoice()}
+            >
+              <IconVolume size={14} />
+              {testingAudio ? "Reproduciendo..." : "Probar audio"}
+            </Button>
+          </div>
         </Row>
         <Row title="Conversación continua (sin volver a tocarlo)" description="Al terminar de hablar, Nubi deja el micrófono abierto 6 segundos para seguir conversando o confirmar acciones por voz." htmlFor="m-arm-continuous">
           <Switch

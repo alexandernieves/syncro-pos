@@ -55,7 +55,7 @@ function playWakeChime() {
     const now = ctx.currentTime;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.09, now + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
     g.connect(ctx.destination);
 
@@ -69,6 +69,34 @@ function playWakeChime() {
     window.setTimeout(() => void ctx.close().catch(() => undefined), 350);
   } catch {
     /* ignore */
+  }
+}
+
+/** Last-resort speech fallback when Fish Audio API or browser autoplay blocks MP3 playback. */
+function speakBrowserFallback(text: string, onDone: () => void): boolean {
+  try {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
+    window.speechSynthesis.cancel();
+    const clean = text.replace(/[*_`#[\]()]/g, "").replace(/```[\s\S]*?```/g, "").trim();
+    if (!clean) return false;
+    const utter = new SpeechSynthesisUtterance(clean.slice(0, 260));
+    utter.lang = "es-ES";
+    const voices = window.speechSynthesis.getVoices();
+    const esVoice = voices.find((v) => v.lang.toLowerCase().startsWith("es"));
+    if (esVoice) utter.voice = esVoice;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      onDone();
+    };
+    utter.onend = finish;
+    utter.onerror = finish;
+    window.speechSynthesis.speak(utter);
+    window.setTimeout(finish, Math.min(14_000, Math.max(2500, clean.length * 75)));
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -97,9 +125,9 @@ function getAuth() {
 
 /**
  * Pure Thinking Orbs + Fish Audio voice engine for Nubi ARM.
- * - Zero intrusive popup cards during normal speech: Nubi expresses state through its own Thinking Orbs & eyes.
- * - Autonomous Guard Mode wakes only for enrolled voiceprints ($0 API for anyone else) and ignores external chatter.
- * - Continuous Conversation stays ready for follow-ups or voice confirmation after Nubi speaks.
+ * - Acoustic filters match `voice-wav.ts` (180Hz-3800Hz, comp -28dB/4:1) so live speech matches voiceprint tests 1-to-1.
+ * - Reuses the open Guard mic stream for direct taps & follow-ups (zero hardware mic conflict or calibration gap).
+ * - Uses an unlocked WebAudio context + HTMLAudioElement fallback + clear error reporting so Nubi never vanishes silently.
  */
 export function NubiDirectVoice() {
   const pathname = usePathname();
@@ -118,15 +146,22 @@ export function NubiDirectVoice() {
   const followUpTimerRef = useRef<number | null>(null);
   const activeCaptureStopRef = useRef<((send: boolean) => void) | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackCtxRef = useRef<AudioContext | null>(null);
+  const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const autoHideRef = useRef<number | null>(null);
   const guardCleanupRef = useRef<(() => void) | null>(null);
   const guardPauseRef = useRef(false);
   const guardCheckingRef = useRef(false);
+  const guardManualCaptureRef = useRef<((opts: { followUp: boolean }) => void) | null>(null);
   const proactiveContextRef = useRef<string | null>(null);
 
   const sessionRef = useRef<string>(`direct-${Date.now()}`);
   const stageRef = useRef<DirectStage>("closed");
-  stageRef.current = stage;
+  const setDirectStage = useCallback((next: DirectStage) => {
+    stageRef.current = next;
+    setStage(next);
+  }, []);
+
   const continuousRef = useRef(continuousMode);
   continuousRef.current = continuousMode;
   const guardArmedRef = useRef(guardArmed);
@@ -143,6 +178,30 @@ export function NubiDirectVoice() {
   useEffect(() => {
     if (settings) setContinuousMode(settings.armContinuous !== false);
   }, [settings]);
+
+  // Unlock a shared AudioContext on first user interaction so autonomous Guard responses play cleanly
+  useEffect(() => {
+    const unlock = () => {
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!playbackCtxRef.current || playbackCtxRef.current.state === "closed") {
+          playbackCtxRef.current = new AudioCtx();
+        }
+        if (playbackCtxRef.current.state === "suspended") {
+          void playbackCtxRef.current.resume().catch(() => undefined);
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener("pointerdown", unlock, { passive: true, capture: true });
+    window.addEventListener("keydown", unlock, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
+  }, []);
 
   const clearTimers = useCallback(() => {
     if (autoHideRef.current) {
@@ -172,10 +231,27 @@ export function NubiDirectVoice() {
   }, []);
 
   const stopAudio = useCallback(() => {
+    if (activeSourceRef.current) {
+      try {
+        activeSourceRef.current.onended = null;
+        activeSourceRef.current.stop();
+        activeSourceRef.current.disconnect();
+      } catch {
+        /* ignore */
+      }
+      activeSourceRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.src = "";
       audioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        /* ignore */
+      }
     }
   }, []);
 
@@ -203,14 +279,14 @@ export function NubiDirectVoice() {
     if (guardArmedRef.current) {
       guardPauseRef.current = false;
       proactiveContextRef.current = null;
-      setStage("guard");
+      setDirectStage("guard");
       broadcastState("idle", "happy");
     } else {
       proactiveContextRef.current = null;
-      setStage("closed");
+      setDirectStage("closed");
       broadcastState("idle");
     }
-  }, [broadcastState, clearTimers, stopAudio, stopMic]);
+  }, [broadcastState, clearTimers, setDirectStage, stopAudio, stopMic]);
 
   useEffect(() => {
     return () => {
@@ -218,6 +294,9 @@ export function NubiDirectVoice() {
       stopMic();
       stopAudio();
       guardCleanupRef.current?.();
+      if (playbackCtxRef.current && playbackCtxRef.current.state !== "closed") {
+        void playbackCtxRef.current.close().catch(() => undefined);
+      }
     };
   }, [clearTimers, stopAudio, stopMic]);
 
@@ -269,55 +348,119 @@ export function NubiDirectVoice() {
       const afterSpeech = () => {
         if (stageRef.current === "closed") return;
         if (continuousRef.current) {
-          setStage("ready");
+          setDirectStage("ready");
           broadcastState(hasAction ? "working" : "searching", "happy");
           followUpTimerRef.current = window.setTimeout(() => {
             if (stageRef.current === "ready") {
               startListeningRef.current({ followUp: true });
             }
-          }, 320);
+          }, 260);
         } else {
-          setStage("ready");
+          setDirectStage("ready");
           broadcastState(hasAction ? "working" : "idle", hasAction ? "happy" : undefined);
           if (!hasAction) scheduleAutoClose(1500);
         }
       };
 
-      if (!token || !text.trim()) {
+      const cleanText = text.trim();
+      if (!token || !cleanText) {
         afterSpeech();
         return;
       }
 
       try {
         guardPauseRef.current = true;
-        setStage("speaking");
+        setDirectStage("speaking");
         broadcastState("using", "happy");
+
         const res = await fetch(`${API_URL}/ai-agent/tts`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ text, voice: voiceKey, compact: true, armMode: true }),
+          body: JSON.stringify({ text: cleanText, voice: voiceKey, compact: true, armMode: true }),
         });
-        if (!res.ok) throw new Error("TTS failed");
-        const blob = await res.blob();
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          const msg = errBody?.error || errBody?.message || `Error Fish Audio (HTTP ${res.status})`;
+          if (errBody?.requiresEnrollment) {
+            notifyEnrollmentRequired();
+            return;
+          }
+          toast.error(msg, { duration: 6000 });
+          if (!speakBrowserFallback(cleanText, afterSpeech)) {
+            afterSpeech();
+          }
+          return;
+        }
+
+        const arrayBuf = await res.arrayBuffer();
+        if (!arrayBuf || arrayBuf.byteLength < 64) {
+          toast.error("Fish Audio devolvió un audio vacío.");
+          if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
+          return;
+        }
+
+        // Prefer already-unlocked WebAudio context so autonomous Guard Mode doesn't hit HTMLAudio autoplay restrictions
+        const ctx = playbackCtxRef.current;
+        if (ctx && ctx.state !== "closed") {
+          try {
+            if (ctx.state === "suspended") await ctx.resume();
+            if (ctx.state === "running") {
+              const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+              if (stageRef.current !== "speaking") return;
+              const source = ctx.createBufferSource();
+              source.buffer = decoded;
+              source.connect(ctx.destination);
+              activeSourceRef.current = source;
+              let done = false;
+              const finishWebAudio = () => {
+                if (done) return;
+                done = true;
+                activeSourceRef.current = null;
+                afterSpeech();
+              };
+              source.onended = finishWebAudio;
+              source.start(0);
+              window.setTimeout(finishWebAudio, Math.ceil(decoded.duration * 1000) + 1200);
+              return;
+            }
+          } catch {
+            // Fall through to HTMLAudioElement
+          }
+        }
+
+        const blob = new Blob([arrayBuf], { type: "audio/mpeg" });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audioRef.current = audio;
-        audio.onended = () => {
+        let done = false;
+        const finishHtmlAudio = () => {
+          if (done) return;
+          done = true;
           URL.revokeObjectURL(url);
           audioRef.current = null;
           afterSpeech();
         };
+        audio.onended = finishHtmlAudio;
         audio.onerror = () => {
           URL.revokeObjectURL(url);
           audioRef.current = null;
-          afterSpeech();
+          if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
         };
         await audio.play();
-      } catch {
-        afterSpeech();
+      } catch (err: any) {
+        const nameErr = String(err?.name || "");
+        if (nameErr === "NotAllowedError") {
+          toast.info("Haz un clic en Syncro una vez para desbloquear la voz automática de Nubi.", { duration: 4000 });
+        } else {
+          toast.error("No se pudo reproducir el audio de Fish Audio.");
+        }
+        if (!speakBrowserFallback(cleanText, afterSpeech)) {
+          afterSpeech();
+        }
       }
     },
-    [broadcastState, scheduleAutoClose, voiceKey],
+    [broadcastState, notifyEnrollmentRequired, scheduleAutoClose, setDirectStage, voiceKey],
   );
 
   const runCommand = useCallback(
@@ -354,7 +497,7 @@ export function NubiDirectVoice() {
       guardPauseRef.current = true;
       setPendingAction(null);
       setActionDone(null);
-      setStage("thinking");
+      setDirectStage("thinking");
       broadcastState("searching", "thinking");
 
       let finalText = "";
@@ -454,13 +597,76 @@ export function NubiDirectVoice() {
       notifyEnrollmentRequired,
       pathname,
       router,
+      setDirectStage,
       speakCompact,
       stopAudio,
     ],
   );
 
+  const processCapturedWav = useCallback(
+    async (chunks: Float32Array[], sampleRate: number, opts?: { followUp?: boolean; viaGuard?: boolean }) => {
+      const followUp = !!opts?.followUp;
+      const wavBase64 = encodePcmChunksToWavBase64(chunks, sampleRate);
+      if (!wavBase64 || wavBase64.length < 2200) {
+        finishInteraction();
+        return;
+      }
+
+      setDirectStage("transcribing");
+      broadcastState("reasoning", "thinking");
+
+      try {
+        const { token } = getAuth();
+        const endpoint = opts?.viaGuard ? "/ai-agent/voice-guard-check" : "/ai-agent/transcribe";
+        const bodyPayload = opts?.viaGuard
+          ? { audio: wavBase64, sensitivity, intentFilter: false }
+          : { audio: wavBase64, mimeType: "audio/wav", sensitivity };
+
+        const res = await fetch(`${API_URL}${endpoint}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify(bodyPayload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 403 || data?.requiresEnrollment) {
+          notifyEnrollmentRequired();
+          return;
+        }
+        if (!res.ok) {
+          toast.error(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
+          finishInteraction();
+          return;
+        }
+        if (data?.ignored === "voice_mismatch" || data?.matched === false) {
+          if (!followUp) {
+            const pct = typeof data?.score === "number" ? ` (${Math.round(data.score * 100)}%)` : "";
+            toast.error(`Voz no autorizada${pct}.`);
+          }
+          finishInteraction();
+          return;
+        }
+        if (data?.error && !data?.text?.trim()) {
+          toast.error(String(data.error), { duration: 6000 });
+          finishInteraction();
+          return;
+        }
+        if (data?.text?.trim()) {
+          void runCommand(data.text.trim());
+        } else {
+          if (!followUp) broadcastState("idle", "sad");
+          finishInteraction();
+        }
+      } catch {
+        toast.error("Error de red al procesar voz.");
+        finishInteraction();
+      }
+    },
+    [broadcastState, finishInteraction, notifyEnrollmentRequired, runCommand, sensitivity, setDirectStage],
+  );
+
   /**
-   * Grabación WAV 16kHz mono con filtro de banda vocal (180Hz-3800Hz) y puerta de ruido adaptativa.
+   * Grabación WAV 16kHz mono con la misma cadena acústica de `voice-wav.ts` (180Hz-3800Hz, -28dB/4:1)
+   * cuando Guard Mode no está activo.
    */
   const startWavRecorderWithVAD = useCallback(
     async (opts?: { followUp?: boolean }) => {
@@ -484,16 +690,16 @@ export function NubiDirectVoice() {
         const src = ctx.createMediaStreamSource(stream);
         const highpass = ctx.createBiquadFilter();
         highpass.type = "highpass";
-        highpass.frequency.value = 100;
+        highpass.frequency.value = 180;
 
         const lowpass = ctx.createBiquadFilter();
         lowpass.type = "lowpass";
         lowpass.frequency.value = 3800;
 
         const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -36;
-        comp.knee.value = 20;
-        comp.ratio.value = 5;
+        comp.threshold.value = -28;
+        comp.knee.value = 18;
+        comp.ratio.value = 4;
 
         const proc = ctx.createScriptProcessor(2048, 1, 1);
         const zeroGain = ctx.createGain();
@@ -510,13 +716,13 @@ export function NubiDirectVoice() {
         const startedAt = Date.now();
         const calSamples: number[] = [];
         let calibrated = false;
-        let speechThreshold = 0.038;
+        let speechThreshold = 0.032;
         let activeFrames = 0;
         let hasSpoken = false;
         let lastSoundAt = startedAt;
         let closed = false;
 
-        setStage("recording");
+        setDirectStage("recording");
         broadcastState("searching", "happy");
 
         const stopCapture = async (shouldSend: boolean) => {
@@ -546,53 +752,14 @@ export function NubiDirectVoice() {
             return;
           }
 
-          const wavBase64 = encodePcmChunksToWavBase64(chunks, sr);
-          if (!wavBase64 || wavBase64.length < 2200) {
-            finishInteraction();
-            return;
-          }
-
-          setStage("transcribing");
-          broadcastState("reasoning", "thinking");
-
-          try {
-            const { token } = getAuth();
-            const res = await fetch(`${API_URL}/ai-agent/transcribe`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ audio: wavBase64, mimeType: "audio/wav", sensitivity }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (res.status === 403 || data?.requiresEnrollment) {
-              notifyEnrollmentRequired();
-              return;
-            }
-            if (!res.ok) {
-              toast.error(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
-              finishInteraction();
-              return;
-            }
-            if (data?.ignored === "voice_mismatch") {
-              if (!followUp) toast.error("Voz no autorizada.");
-              finishInteraction();
-              return;
-            }
-            if (data?.text?.trim()) {
-              void runCommand(data.text.trim());
-            } else {
-              finishInteraction();
-            }
-          } catch {
-            toast.error("Error de red al procesar voz.");
-            finishInteraction();
-          }
+          void processCapturedWav(chunks, sr, { followUp, viaGuard: false });
         };
 
         activeCaptureStopRef.current = (send: boolean) => {
           void stopCapture(send);
         };
 
-        const noSpeechTimeoutMs = followUp ? 5200 : 7500;
+        const noSpeechTimeoutMs = followUp ? 5500 : 7500;
         const maxDurationMs = 12000;
 
         proc.onaudioprocess = (ev) => {
@@ -610,9 +777,9 @@ export function NubiDirectVoice() {
             if (now - startedAt >= 320) {
               calibrated = true;
               const avgNoise = calSamples.reduce((a, b) => a + b, 0) / Math.max(1, calSamples.length);
-              const floorMin = sensitivity === "strict" ? 0.022 : sensitivity === "flexible" ? 0.008 : 0.012;
-              const mult = sensitivity === "strict" ? 2.1 : sensitivity === "flexible" ? 1.5 : 1.75;
-              const pad = sensitivity === "strict" ? 0.011 : sensitivity === "flexible" ? 0.004 : 0.007;
+              const floorMin = sensitivity === "strict" ? 0.020 : sensitivity === "flexible" ? 0.007 : 0.011;
+              const mult = sensitivity === "strict" ? 2.0 : sensitivity === "flexible" ? 1.45 : 1.7;
+              const pad = sensitivity === "strict" ? 0.010 : sensitivity === "flexible" ? 0.003 : 0.006;
               speechThreshold = Math.min(0.16, Math.max(floorMin, avgNoise * mult + pad));
             }
             return;
@@ -630,7 +797,7 @@ export function NubiDirectVoice() {
           }
 
           if (
-            (hasSpoken && now - lastSoundAt > 1350) ||
+            (hasSpoken && now - lastSoundAt > 1250) ||
             (!hasSpoken && now - startedAt > noSpeechTimeoutMs) ||
             now - startedAt > maxDurationMs
           ) {
@@ -649,7 +816,7 @@ export function NubiDirectVoice() {
         finishInteraction();
       }
     },
-    [broadcastState, finishInteraction, notifyEnrollmentRequired, runCommand, sensitivity],
+    [broadcastState, finishInteraction, processCapturedWav, sensitivity, setDirectStage],
   );
 
   const startListening = useCallback(
@@ -658,7 +825,6 @@ export function NubiDirectVoice() {
       clearTimers();
       stopMic();
       stopAudio();
-      guardPauseRef.current = true;
 
       const enrolled = hasProfiles === true ? true : await checkHasProfiles();
       if (!enrolled) {
@@ -671,6 +837,13 @@ export function NubiDirectVoice() {
         setActionDone(null);
       }
 
+      // Reuse already-open Guard mic stream if available (0ms startup, zero hardware conflict)
+      if (guardCleanupRef.current && guardManualCaptureRef.current) {
+        guardManualCaptureRef.current({ followUp });
+        return;
+      }
+
+      guardPauseRef.current = true;
       if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
         void startWavRecorderWithVAD({ followUp });
       } else {
@@ -684,16 +857,17 @@ export function NubiDirectVoice() {
 
   // ── Voice Biometric Guard Watcher (autonomous hands-free listening) ──
   const stopGuardWatcher = useCallback(() => {
+    guardManualCaptureRef.current = null;
     guardCleanupRef.current?.();
     guardCleanupRef.current = null;
     guardPauseRef.current = false;
     setGuardArmed(false);
     broadcastGuardState(false);
     if (stageRef.current === "guard") {
-      setStage("closed");
+      setDirectStage("closed");
       broadcastState("idle");
     }
-  }, [broadcastGuardState, broadcastState]);
+  }, [broadcastGuardState, broadcastState, setDirectStage]);
 
   const startGuardWatcher = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -724,16 +898,16 @@ export function NubiDirectVoice() {
         const src = ctx.createMediaStreamSource(stream);
         const highpass = ctx.createBiquadFilter();
         highpass.type = "highpass";
-        highpass.frequency.value = 100;
+        highpass.frequency.value = 180;
 
         const lowpass = ctx.createBiquadFilter();
         lowpass.type = "lowpass";
         lowpass.frequency.value = 3800;
 
         const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -36;
-        comp.knee.value = 20;
-        comp.ratio.value = 5;
+        comp.threshold.value = -28;
+        comp.knee.value = 18;
+        comp.ratio.value = 4;
 
         const proc = ctx.createScriptProcessor(2048, 1, 1);
         const zeroGain = ctx.createGain();
@@ -754,11 +928,52 @@ export function NubiDirectVoice() {
         let lastSpeechAt = 0;
         let activeFrames = 0;
         let peekSent = false;
-        let peekRejected = false;
         let calSamples: number[] = [];
-        let noiseFloor = 0.015;
+        let noiseFloor = 0.014;
         let calibrated = false;
         const mountedAt = Date.now();
+
+        let manualSession: {
+          followUp: boolean;
+          startedAt: number;
+          lastSoundAt: number;
+          hasSpoken: boolean;
+          activeFrames: number;
+          chunks: Float32Array[];
+        } | null = null;
+
+        const finishManualSession = (shouldSend: boolean) => {
+          const m = manualSession;
+          manualSession = null;
+          activeCaptureStopRef.current = null;
+          if (!m || !shouldSend || stageRef.current === "closed") return;
+          if (!m.hasSpoken) {
+            if (!m.followUp) broadcastState("idle", "sad");
+            finishInteraction();
+            return;
+          }
+          void processCapturedWav(m.chunks, ctx.sampleRate, { followUp: m.followUp, viaGuard: false });
+        };
+
+        guardManualCaptureRef.current = ({ followUp }) => {
+          if (disposed) return;
+          capturing = false;
+          utterance = [];
+          preRoll.length = 0;
+          guardPauseRef.current = false;
+          const now = Date.now();
+          manualSession = {
+            followUp,
+            startedAt: now,
+            lastSoundAt: now,
+            hasSpoken: false,
+            activeFrames: 0,
+            chunks: [],
+          };
+          activeCaptureStopRef.current = (send: boolean) => finishManualSession(send);
+          setDirectStage("recording");
+          broadcastState("searching", "happy");
+        };
 
         const peekSpeaker = async (chunksSnapshot: Float32Array[]) => {
           if (disposed || guardCheckingRef.current || guardPauseRef.current) return;
@@ -777,9 +992,6 @@ export function NubiDirectVoice() {
             if (disposed || !capturing) return;
             if (data?.matched) {
               broadcastState("searching", "happy");
-            } else {
-              peekRejected = true;
-              broadcastState("idle");
             }
           } catch {
             /* ignore */
@@ -812,7 +1024,16 @@ export function NubiDirectVoice() {
             const data = await res.json().catch(() => ({}));
             if (disposed) return;
 
-            if (!res.ok || !data.matched) {
+            if (data?.requiresEnrollment) {
+              notifyEnrollmentRequired();
+              return;
+            }
+            if (!res.ok) {
+              toast.error(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
+              broadcastState("idle");
+              return;
+            }
+            if (!data.matched) {
               broadcastState("idle");
               return;
             }
@@ -820,6 +1041,12 @@ export function NubiDirectVoice() {
             if (data.wakeOnly) {
               playWakeChime();
               void startListeningRef.current({ followUp: false });
+              return;
+            }
+
+            if (data.error && !data.text?.trim()) {
+              toast.error(String(data.error), { duration: 6000 });
+              broadcastState("idle");
               return;
             }
 
@@ -840,19 +1067,47 @@ export function NubiDirectVoice() {
           if (disposed) return;
           const frame = new Float32Array(ev.inputBuffer.getChannelData(0));
 
-          if (guardPauseRef.current || guardCheckingRef.current || stageRef.current !== "guard") {
-            capturing = false;
-            peekSent = false;
-            peekRejected = false;
-            utterance = [];
-            preRoll.length = 0;
-            return;
-          }
-
           let sum = 0;
           for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
           const rms = Math.sqrt(sum / Math.max(1, frame.length));
           const now = Date.now();
+
+          const floorMin = sensitivity === "strict" ? 0.020 : sensitivity === "flexible" ? 0.007 : 0.011;
+          const mult = sensitivity === "strict" ? 2.0 : sensitivity === "flexible" ? 1.45 : 1.7;
+          const pad = sensitivity === "strict" ? 0.010 : sensitivity === "flexible" ? 0.003 : 0.006;
+          const threshold = Math.min(0.16, Math.max(floorMin, noiseFloor * mult + pad));
+          const reqFrames = sensitivity === "flexible" ? 1 : 2;
+
+          // Active manual/follow-up capture reusing the open mic stream
+          if (manualSession && stageRef.current === "recording") {
+            manualSession.chunks.push(frame);
+            if (rms > threshold) {
+              manualSession.activeFrames += 1;
+              if (manualSession.activeFrames >= reqFrames) {
+                manualSession.hasSpoken = true;
+                manualSession.lastSoundAt = now;
+              }
+            } else {
+              manualSession.activeFrames = 0;
+            }
+            const noSpeechMs = manualSession.followUp ? 5500 : 7500;
+            if (
+              (manualSession.hasSpoken && now - manualSession.lastSoundAt > 1250) ||
+              (!manualSession.hasSpoken && now - manualSession.startedAt > noSpeechMs) ||
+              now - manualSession.startedAt > 12000
+            ) {
+              finishManualSession(true);
+            }
+            return;
+          }
+
+          if (guardPauseRef.current || guardCheckingRef.current || stageRef.current !== "guard") {
+            capturing = false;
+            peekSent = false;
+            utterance = [];
+            preRoll.length = 0;
+            return;
+          }
 
           if (!calibrated) {
             calSamples.push(rms);
@@ -864,12 +1119,6 @@ export function NubiDirectVoice() {
             return;
           }
 
-          const floorMin = sensitivity === "strict" ? 0.022 : sensitivity === "flexible" ? 0.008 : 0.012;
-          const mult = sensitivity === "strict" ? 2.1 : sensitivity === "flexible" ? 1.5 : 1.75;
-          const pad = sensitivity === "strict" ? 0.011 : sensitivity === "flexible" ? 0.004 : 0.007;
-          const threshold = Math.min(0.16, Math.max(floorMin, noiseFloor * mult + pad));
-          const reqFrames = sensitivity === "flexible" ? 1 : 2;
-
           if (!capturing) {
             preRoll.push(frame);
             if (preRoll.length > 6) preRoll.shift();
@@ -879,7 +1128,6 @@ export function NubiDirectVoice() {
               if (activeFrames >= reqFrames) {
                 capturing = true;
                 peekSent = false;
-                peekRejected = false;
                 capStart = now;
                 lastSpeechAt = now;
                 utterance = [...preRoll];
@@ -904,15 +1152,9 @@ export function NubiDirectVoice() {
           if (now - lastSpeechAt >= 1150 || now - capStart >= 8500) {
             const captured = utterance;
             const durMs = now - capStart;
-            const wasRejected = peekRejected;
             capturing = false;
             peekSent = false;
-            peekRejected = false;
             utterance = [];
-            if (wasRejected) {
-              broadcastState("idle");
-              return;
-            }
             if (durMs >= 480) {
               void sendSegment(captured);
             } else {
@@ -923,6 +1165,8 @@ export function NubiDirectVoice() {
 
         guardCleanupRef.current = () => {
           disposed = true;
+          manualSession = null;
+          guardManualCaptureRef.current = null;
           try {
             proc.onaudioprocess = null;
             proc.disconnect();
@@ -941,7 +1185,7 @@ export function NubiDirectVoice() {
         guardPauseRef.current = false;
         setGuardArmed(true);
         broadcastGuardState(true);
-        setStage("guard");
+        setDirectStage("guard");
         broadcastState("idle", "happy");
         return true;
       } catch (err: any) {
@@ -957,7 +1201,19 @@ export function NubiDirectVoice() {
         return false;
       }
     },
-    [broadcastGuardState, broadcastState, checkHasProfiles, guardIntentFilter, runCommand, sensitivity, stopGuardWatcher],
+    [
+      broadcastGuardState,
+      broadcastState,
+      checkHasProfiles,
+      finishInteraction,
+      guardIntentFilter,
+      notifyEnrollmentRequired,
+      processCapturedWav,
+      runCommand,
+      sensitivity,
+      setDirectStage,
+      stopGuardWatcher,
+    ],
   );
 
   // Sync enrolled profiles and auto-arm immediately when enrolled
