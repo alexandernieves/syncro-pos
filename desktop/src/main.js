@@ -128,6 +128,12 @@ function createWindow() {
   // Logging out or a link to the home page lands on the login instead
   const skipLanding = (_e, url) => {
     if (isLanding(url)) win.loadURL(serverUrl() + LOGIN_PATH);
+    try {
+      const p = new URL(url).pathname;
+      if (p === '/' || p.startsWith('/login') || p.startsWith('/register')) {
+        nubiDesktop.setSessionActive(false);
+      }
+    } catch { /* ignore */ }
   };
   win.webContents.on('did-navigate', skipLanding);
   win.webContents.on('did-navigate-in-page', skipLanding);
@@ -551,7 +557,7 @@ if (!app.requestSingleInstanceLock()) {
     updateTray();
     biometric.init(isServer);
     remoteDesktop.init(isServer, () => win);
-    nubiDesktop.init(isServer, () => win, readConfig, writeConfig);
+    nubiDesktop.init(isServer, () => win, readConfig, writeConfig, serverUrl);
     buildMenu();
     checkUpdates(false);
     setInterval(() => checkUpdates(false), UPDATE_EVERY_MS);

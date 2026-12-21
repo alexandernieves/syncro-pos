@@ -133,11 +133,6 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       const detail = (e as CustomEvent).detail;
       if (detail?.orbState) setArmOrbState(detail.orbState);
       setArmMood(detail?.mood);
-      const desktopBridge = (window as any).electron?.nubiDesktop;
-      desktopBridge?.setState?.({
-        active: Boolean(detail?.orbState && detail.orbState !== "idle"),
-        mood: detail?.mood === "happy" ? "happy" : detail?.mood === "thinking" ? "surprised" : "normal",
-      });
     };
     window.addEventListener("nubi-arm:rollback-changed", onRb);
     window.addEventListener("nubi-arm:state", onState);
@@ -165,6 +160,29 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   }, []);
 
   const visible = merchant && !!settings?.visible;
+
+  // Sync real account session, 3D outfit, Thinking Orbs and emotion with Nubi Escritorio
+  useEffect(() => {
+    const desktopBridge = (window as any).electron?.nubiDesktop;
+    if (!desktopBridge?.setState) return;
+    if (!visible) {
+      desktopBridge.setState({ sessionActive: false });
+      return;
+    }
+    const resolvedEmotion = mood ?? armMood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined);
+    desktopBridge.setState({
+      sessionActive: true,
+      outfit,
+      orbState: armActive ? armOrbState : null,
+      emotion: resolvedEmotion,
+    });
+  }, [visible, outfit, armActive, armOrbState, armMood, mood, asleep, unread]);
+
+  useEffect(() => {
+    return () => {
+      (window as any).electron?.nubiDesktop?.setState?.({ sessionActive: false });
+    };
+  }, []);
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // "Pasear" wins everywhere (POS included); `docked` is only where it rests when it doesn't roam
   const roam = !!settings?.roam && !reduced;

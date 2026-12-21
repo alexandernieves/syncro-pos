@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { IconDownload, IconLoader2, IconRefresh } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
@@ -21,10 +22,12 @@ const bridge = () => (typeof window === "undefined" ? undefined : (window as unk
  * installs it and reopens the app; the badge itself shows each step.
  */
 export function DesktopUpdateBadge() {
+  const pathname = usePathname();
   const [status, setStatus] = useState<UpdateStatus>({ state: "idle" });
   const [clicked, setClicked] = useState(false);
 
   useEffect(() => {
+    if (pathname?.startsWith("/nubi-widget")) return;
     const e = bridge();
     if (!e) return;
     if (e.onUpdateStatus) {
@@ -38,7 +41,7 @@ export function DesktopUpdateBadge() {
     return e.onUpdateDownloaded?.((info) => setStatus({ state: "ready", version: info?.version }));
   }, []);
 
-  if (status.state === "idle") return null;
+  if (pathname?.startsWith("/nubi-widget") || status.state === "idle") return null;
 
   const version = status.version ? `v${status.version}` : "";
   const busy = status.state === "downloading" || status.state === "installing" || (clicked && status.state === "ready");

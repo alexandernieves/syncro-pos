@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useCallback } from "react"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { currentAccountId, signOutAndReload } from "@/lib/auth-helpers"
 
@@ -11,6 +11,7 @@ interface SessionMonitorProps {
 }
 
 export function SessionMonitor({ timeoutMinutes = 30 }: SessionMonitorProps) {
+  const pathname = usePathname()
   const router = useRouter()
   const timeoutId = useRef<NodeJS.Timeout | null>(null)
   
@@ -27,6 +28,7 @@ export function SessionMonitor({ timeoutMinutes = 30 }: SessionMonitorProps) {
   // Another tab signed in as someone else (or signed out): this tab must not keep showing the
   // previous account's data while the requests now go out with the new one. Reload it.
   useEffect(() => {
+    if (pathname?.startsWith("/nubi-widget")) return
     const mine = currentAccountId()
     const onStorage = (e: StorageEvent) => {
       if (e.key !== null && e.key !== "token" && e.key !== "user") return
@@ -58,8 +60,10 @@ export function SessionMonitor({ timeoutMinutes = 30 }: SessionMonitorProps) {
   }, [handleLogout, timeoutMinutes])
 
   useEffect(() => {
-    // Do NOT run session monitoring in the PWA portal context
-    const isPortal = typeof window !== "undefined" && window.location.pathname.startsWith("/portal");
+    // Do NOT run session monitoring in the PWA portal or transparent desktop mascot widget
+    const isPortal =
+      typeof window !== "undefined" &&
+      (window.location.pathname.startsWith("/portal") || window.location.pathname.startsWith("/nubi-widget"));
     if (isPortal) return;
 
     // Eventos que reinician el contador de inactividad, incluyendo evento custom de actividad
