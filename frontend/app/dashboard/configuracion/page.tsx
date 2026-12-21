@@ -211,7 +211,15 @@ export default function ConfiguracionPage() {
   const [syncroShopSectionTitle, setSyncroShopSectionTitle] = useState("");
   const [syncroShopLocation, setSyncroShopLocation] = useState("");
 
-  React.useEffect(() => { setMounted(true); }, []);
+  React.useEffect(() => {
+    setMounted(true);
+    try {
+      const sec = new URLSearchParams(window.location.search).get("section");
+      if (sec) setActiveSection(sec);
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   // --- State for each section ---
   const [negocio, setNegocio] = useState({

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   IconCheck,
   IconHeadset,
@@ -30,7 +30,6 @@ import {
   useMascotSettings,
 } from "@/lib/mascot";
 import { recordVoiceWavSample } from "@/lib/voice-wav";
-import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
 import { SyncroAvatar, type AvatarEmotion } from "@/components/syncro-avatar";
 import { ThinkingOrb, type OrbState } from "@/components/ui/thinking-orb";
 import { Button } from "@/components/ui/button";
@@ -145,6 +144,7 @@ function routeContextInfo(pathname: string | null) {
 
 export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }) {
   const pathname = usePathname();
+  const router = useRouter();
   const settings = useMascotSettings();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ArmMessage[]>([]);
@@ -735,24 +735,28 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
       {/* Messages */}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
         {hasVoiceProfile === false ? (
-          <div className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3.5">
+          <div className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4">
             <div className="flex items-start gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600">
-                <IconShieldLock size={16} />
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600">
+                <IconShieldLock size={18} />
               </span>
               <div>
-                <p className="text-xs font-bold text-foreground">Huella vocal obligatoria</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Para comunicarte con {name} primero debes registrar tu huella vocal aquí abajo. Así solo responderá a voces autorizadas.
+                <p className="text-sm font-bold text-foreground">Huella vocal obligatoria</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  Para comunicarte con {name}, primero registra tu huella vocal en <strong>Configuración → Mascota</strong>.
                 </p>
               </div>
             </div>
-            <VoiceBiometricsCard
-              compact
-              sensitivity={sensitivity}
-              onProfilesChanged={(count) => setHasVoiceProfile(count > 0)}
-              onEnrolled={() => setHasVoiceProfile(true)}
-            />
+            <Button
+              size="sm"
+              onClick={() => {
+                setOpen(false);
+                router.push("/dashboard/configuracion?section=mascota");
+              }}
+              className="h-8 w-full rounded-xl text-xs"
+            >
+              Ir a Configuración → Mascota
+            </Button>
           </div>
         ) : messages.length === 0 ? (
           <div className="space-y-3 py-3">

@@ -120,7 +120,6 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   const [outfit, setOutfit] = useState<MascotOutfit>("none");
   const [armOrbState, setArmOrbState] = useState<OrbState>("idle");
   const [armMood, setArmMood] = useState<AvatarEmotion | undefined>(undefined);
-  const [guardArmed, setGuardArmed] = useState(false);
   const [rolledBack, setRolledBack] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -135,14 +134,11 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       if (detail?.orbState) setArmOrbState(detail.orbState);
       setArmMood(detail?.mood);
     };
-    const onGuard = (e: Event) => setGuardArmed(!!(e as CustomEvent).detail?.armed);
     window.addEventListener("nubi-arm:rollback-changed", onRb);
     window.addEventListener("nubi-arm:state", onState);
-    window.addEventListener("nubi-guard:state", onGuard);
     return () => {
       window.removeEventListener("nubi-arm:rollback-changed", onRb);
       window.removeEventListener("nubi-arm:state", onState);
-      window.removeEventListener("nubi-guard:state", onGuard);
     };
   }, []);
 
@@ -655,18 +651,6 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
             </span>
           )}
         </button>
-
-        {/* 1-tap Voice Guard arming pill right below Nubi when Guard Mode is enabled in settings */}
-        {armActive && settings?.armVoiceGuard && !guardArmed && !cloud && (
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent("nubi-guard:toggle"))}
-            title="Activar escucha continua por huella vocal"
-            className="pointer-events-auto absolute -bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-emerald-500/40 bg-background/95 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-600 shadow-md backdrop-blur transition hover:bg-emerald-500 hover:text-white"
-          >
-            Activar guardia
-          </button>
-        )}
 
         {/* Asleep: glossy midnight-blue Zs rising one after another */}
         {asleep && !cloud && !showBulb && (

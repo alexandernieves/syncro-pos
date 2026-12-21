@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   IconCheck,
   IconHeadset,
@@ -21,7 +21,6 @@ import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { type ArmVoiceId, type VoiceSensitivity, useMascotSettings } from "@/lib/mascot";
 import { encodePcmChunksToWavBase64 } from "@/lib/voice-wav";
-import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
 import { ThinkingOrb, type OrbState } from "@/components/ui/thinking-orb";
 import { Button } from "@/components/ui/button";
 
@@ -85,6 +84,7 @@ function getAuth() {
  */
 export function NubiDirectVoice() {
   const pathname = usePathname();
+  const router = useRouter();
   const settings = useMascotSettings();
 
   const [stage, setStage] = useState<DirectStage>("closed");
@@ -741,19 +741,15 @@ export function NubiDirectVoice() {
     }
   }, [broadcastGuardState, broadcastState]);
 
-  const startGuardWatcher = useCallback(async () => {
-    if (guardCleanupRef.current) return;
+  const startGuardWatcher = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = !!opts?.silent;
+    if (guardCleanupRef.current) return true;
     const enrolled = await checkHasProfiles();
     if (!enrolled) {
-      toast.error("Primero registra tu huella vocal en Configuración → Mascota.", {
-        action: {
-          label: "Ir",
-          onClick: () => {
-            window.location.href = "/dashboard/configuracion";
-          },
-        },
-      });
-      return;
+      if (!silent) {
+        toast.error("Registra tu huella vocal primero en Configuración → Mascota.");
+      }
+      return false;
     }
 
     try {
@@ -962,14 +958,18 @@ export function NubiDirectVoice() {
       setStage("guard");
       setGuardHint("");
       broadcastState("idle", "happy");
+      return true;
     } catch (err: any) {
       const nameErr = String(err?.name || "");
-      toast.error(
-        nameErr === "NotAllowedError"
-          ? "Permite acceso al micrófono para activar Modo Guardia."
-          : "No se pudo iniciar el micrófono para Modo Guardia.",
-      );
+      if (!silent) {
+        toast.error(
+          nameErr === "NotAllowedError"
+            ? "Permite acceso al micrófono para activar Modo Guardia."
+            : "No se pudo iniciar el micrófono para Modo Guardia.",
+        );
+      }
       stopGuardWatcher();
+      return false;
     }
   }, [broadcastGuardState, broadcastState, checkHasProfiles, guardIntentFilter, runCommand, sensitivity, stopGuardWatcher]);
 
@@ -985,27 +985,41 @@ export function NubiDirectVoice() {
     return () => window.removeEventListener("nubi-voice:profiles-changed", onChanged);
   }, [checkHasProfiles, stopGuardWatcher]);
 
-  // Check if user has enrolled profiles + optionally auto-arm Guard Mode if mic permission is already granted
+  // Autonomous Guard Mode: arm on load if permitted, or silently on the user's first interaction anywhere on screen
   useEffect(() => {
     if (!settings?.armVoiceGuard) {
       if (guardArmedRef.current) stopGuardWatcher();
       return;
     }
     let cancelled = false;
-    void (async () => {
+    let cleanupGesture: (() => void) | null = null;
+
+    const tryAutoArm = async () => {
+      if (cancelled || guardCleanupRef.current) return;
       const has = await checkHasProfiles();
       if (!has || cancelled || guardCleanupRef.current) return;
-      try {
-        const perm = await navigator.permissions?.query({ name: "microphone" as PermissionName });
-        if (perm?.state === "granted" && !cancelled && !guardCleanupRef.current) {
-          void startGuardWatcher();
-        }
-      } catch {
-        /* Safari doesn't support permissions.query('microphone') cleanly; 1-tap pill will arm it */
+      const armed = await startGuardWatcher({ silent: true });
+      if (!armed && !cancelled && !guardCleanupRef.current) {
+        const onFirstGesture = () => {
+          cleanupGesture?.();
+          cleanupGesture = null;
+          if (!cancelled && !guardCleanupRef.current) {
+            void startGuardWatcher({ silent: true });
+          }
+        };
+        window.addEventListener("pointerdown", onFirstGesture, { once: true, capture: true });
+        window.addEventListener("keydown", onFirstGesture, { once: true, capture: true });
+        cleanupGesture = () => {
+          window.removeEventListener("pointerdown", onFirstGesture, true);
+          window.removeEventListener("keydown", onFirstGesture, true);
+        };
       }
-    })();
+    };
+
+    void tryAutoArm();
     return () => {
       cancelled = true;
+      cleanupGesture?.();
     };
   }, [settings?.armVoiceGuard, checkHasProfiles, startGuardWatcher, stopGuardWatcher]);
 
@@ -1093,19 +1107,19 @@ export function NubiDirectVoice() {
   if (stage === "enroll_required") {
     return (
       <div
-        role="dialog"
-        aria-label="Huella vocal obligatoria"
-        className="fixed bottom-28 right-5 z-[55] max-h-[calc(100vh-140px)] w-[min(380px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-amber-500/40 bg-background/95 p-3.5 shadow-2xl backdrop-blur-md"
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-28 right-5 z-[55] w-[min(330px,calc(100vw-32px))] rounded-2xl border border-amber-500/40 bg-background/95 p-3.5 shadow-2xl backdrop-blur-md"
       >
-        <div className="flex items-start justify-between gap-2 pb-2">
-          <div className="flex items-center gap-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600">
               <IconShieldLock size={16} />
             </span>
             <div>
-              <p className="text-xs font-bold text-foreground">Registra tu huella vocal</p>
-              <p className="text-[11px] text-muted-foreground">
-                Requerido antes de comunicarte con {name}.
+              <p className="text-xs font-bold text-foreground">Huella vocal obligatoria</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                Registra tu voz en <strong>Configuración → Mascota</strong> para comunicarte con {name}.
               </p>
             </div>
           </div>
@@ -1113,54 +1127,28 @@ export function NubiDirectVoice() {
             type="button"
             onClick={closeDirect}
             aria-label="Cerrar"
-            className="flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+            className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
           >
             <IconX size={14} />
           </button>
         </div>
 
-        <VoiceBiometricsCard
-          compact
-          sensitivity={sensitivity}
-          onProfilesChanged={(count) => setHasProfiles(count > 0)}
-          onEnrolled={() => {
-            setHasProfiles(true);
-            void startListening();
+        <Button
+          size="sm"
+          onClick={() => {
+            closeDirect();
+            router.push("/dashboard/configuracion?section=mascota");
           }}
-        />
+          className="mt-3 h-8 w-full rounded-xl text-xs"
+        >
+          Ir a Configuración → Mascota
+        </Button>
       </div>
     );
   }
 
-  // Compact non-intrusive pill while passively guarding the room
-  if (stage === "guard") {
-    return (
-      <div className="fixed bottom-5 right-28 z-[54] flex items-center gap-2 rounded-full border border-emerald-500/35 bg-background/90 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md">
-        <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
-        <span className="max-w-[200px] truncate font-medium text-foreground">
-          {guardHint || "Guardia vocal activa"}
-        </span>
-        <button
-          type="button"
-          onClick={() => startListening()}
-          title="Hablar ya"
-          className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <IconMicrophone size={13} />
-        </button>
-        <button
-          type="button"
-          onClick={stopGuardWatcher}
-          title="Pausar Guardia vocal"
-          className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <IconX size={13} />
-        </button>
-      </div>
-    );
-  }
-
-  if (stage === "closed") return null;
+  // Autonomous passive guard: Nubi stays clean and alive on screen without extra floating pills
+  if (stage === "guard" || stage === "closed") return null;
 
   const orbColor =
     orbState === "reasoning"
