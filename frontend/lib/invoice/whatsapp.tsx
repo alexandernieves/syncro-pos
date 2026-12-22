@@ -106,6 +106,8 @@ export type WhatsAppInvoiceResult = {
   whatsappInvoiceError: string | null;
   deliveryMode?: "desktop-auto" | "desktop-paste" | "browser";
   needsAccessibility?: boolean;
+  clipboardCopied?: boolean;
+  imageDataUrl?: string;
 };
 
 export class WhatsAppInvoiceError extends Error {
@@ -117,13 +119,21 @@ export class WhatsAppInvoiceError extends Error {
   }
 }
 
-async function copyImageDataUrlToBrowserClipboard(dataUrl: string): Promise<boolean> {
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [header, b64] = dataUrl.split(",");
+  const mime = /data:([^;]+)/.exec(header || "")?.[1] || "image/png";
+  const bin = atob(b64 || "");
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+export async function copyImageDataUrlToBrowserClipboard(dataUrl: string): Promise<boolean> {
   try {
     if (typeof navigator === "undefined" || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
       return false;
     }
-    const res = await fetch(dataUrl);
-    const blob = await res.blob();
+    const blob = dataUrlToBlob(dataUrl);
     await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
     return true;
   } catch {
@@ -132,9 +142,8 @@ async function copyImageDataUrlToBrowserClipboard(dataUrl: string): Promise<bool
 }
 
 /**
- * Renders the invoice PNG and delivers it safely through the local official WhatsApp Desktop app
- * (via Nubi Desktop IPC when running inside Syncro POS Desktop, or clipboard + WhatsApp link in browser).
- * Zero unofficial API usage — zero ban risk.
+ * Renders the invoice PNG and copies it to the clipboard safely before opening WhatsApp Web
+ * with the formatted invoice caption. Zero unofficial API usage — zero ban risk.
  */
 export async function sendInvoiceWhatsApp(
   _saleId: string,
@@ -149,7 +158,7 @@ export async function sendInvoiceWhatsApp(
   }
 
   const image = await renderInvoiceImage(data, design, business);
-  await copyImageDataUrlToBrowserClipboard(image);
+  const clipboardCopied = await copyImageDataUrlToBrowserClipboard(image);
   const fullText = invoiceCaption(data, design, business, true);
   if (typeof window !== "undefined") {
     openWhatsAppTab(buildDirectWhatsAppUrl(cleanPhone, fullText));
@@ -161,6 +170,8 @@ export async function sendInvoiceWhatsApp(
     whatsappInvoiceSentAt: new Date().toISOString(),
     whatsappInvoiceError: null,
     deliveryMode: "browser",
+    clipboardCopied,
+    imageDataUrl: image,
   };
 }
 

@@ -9,7 +9,7 @@ import { LinkBarcodeDialog } from "@/components/pos/link-barcode-dialog";
 import { ReceiptPrinter, type ReceiptData } from "@/components/pos/receipt-printer";
 import { normalizeInvoiceDesign } from "@/lib/invoice/design";
 import { resolveInvoiceBusiness } from "@/lib/invoice/render";
-import { WhatsAppInvoiceError, openInvoiceInWhatsApp, saleToInvoiceData, sendInvoiceWhatsApp } from "@/lib/invoice/whatsapp";
+import { WhatsAppInvoiceError, copyImageDataUrlToBrowserClipboard, openInvoiceInWhatsApp, saleToInvoiceData, sendInvoiceWhatsApp } from "@/lib/invoice/whatsapp";
 import { SyncroShopBadges } from "@/components/syncro-shop/syncro-shop-badges";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { API_URL } from "@/lib/constants";
@@ -2192,11 +2192,46 @@ export default function POSPage() {
     try {
       const result = await sendInvoiceWhatsApp(saleId, phone, data, invoiceDesign, invoiceBusiness);
       setSalesHistory((prev) => prev.map((s) => (s.id === saleId ? { ...s, ...result } : s)));
-      toast.success(`Chat abierto en WhatsApp con imagen lista para ${data.clientName}`, {
-        id: toastId,
-        description: "Imagen del comprobante copiada al portapapeles (Ctrl+V / Cmd+V y Enter).",
-        duration: 7000,
-      });
+      const pasteShortcut = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "Cmd+V" : "Ctrl+V";
+      if (result.clipboardCopied) {
+        toast.success(`Chat abierto para ${data.clientName}`, {
+          id: toastId,
+          description: `Imagen copiada al portapapeles: presiona ${pasteShortcut} en WhatsApp para pegarla y Enter para enviar.`,
+          action: result.imageDataUrl
+            ? {
+                label: "Copiar imagen",
+                onClick: async () => {
+                  const ok = await copyImageDataUrlToBrowserClipboard(result.imageDataUrl!);
+                  if (ok) toast.success(`Imagen copiada · pégala con ${pasteShortcut}`);
+                },
+              }
+            : undefined,
+          duration: 9000,
+        });
+      } else {
+        toast.warning(`Chat abierto para ${data.clientName} (texto listo)`, {
+          id: toastId,
+          description: `El navegador bloqueó la copia automática de la imagen. Pulsa "Copiar imagen" y pégala con ${pasteShortcut}.`,
+          action: result.imageDataUrl
+            ? {
+                label: "Copiar imagen",
+                onClick: async () => {
+                  const ok = await copyImageDataUrlToBrowserClipboard(result.imageDataUrl!);
+                  if (ok) {
+                    toast.success(`Imagen copiada · pégala con ${pasteShortcut} en WhatsApp`);
+                  } else {
+                    const a = document.createElement("a");
+                    a.href = result.imageDataUrl!;
+                    a.download = `comprobante-${saleId.slice(-6)}.png`;
+                    a.click();
+                    toast.info("Imagen descargada en tu equipo para adjuntarla");
+                  }
+                },
+              }
+            : undefined,
+          duration: 12000,
+        });
+      }
     } catch (e) {
       setSalesHistory((prev) => prev.map((s) => (s.id === saleId ? { ...s, whatsappInvoiceStatus: "FAILED" } : s)));
       toast.error("No se pudo abrir WhatsApp", {
