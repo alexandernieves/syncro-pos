@@ -291,18 +291,11 @@ export class AiAgentController {
     @Body('text') text: string,
     @Body('voice') voice: string | undefined,
     @Body('compact') compact: boolean | undefined,
-    @Body('armMode') armMode: boolean | undefined,
     @Req() req: any,
     @Res() res: any,
   ) {
     try {
       const businessId = req.user?.businessId;
-      if (armMode && businessId && !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
-        return res.status(403).json({
-          error: 'Debes registrar tu huella vocal primero para usar la voz de Nubi.',
-          requiresEnrollment: true,
-        });
-      }
       const buffer = await this.aiAgentService.textToSpeech(text, voice, businessId, compact !== false);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.send(buffer);
@@ -312,35 +305,16 @@ export class AiAgentController {
   }
 
   /**
-   * Audio transcription gated by mandatory voiceprint enrollment (+ biometric check when WAV is provided).
+   * Universal speech-to-text dictation for Nubi input.
    */
   @Post('transcribe')
   @HttpCode(200)
   async transcribeVoice(
     @Body('audio') audio: string,
     @Body('mimeType') mimeType: string | undefined,
-    @Body('sensitivity') sensitivity: VoiceSensitivity | undefined,
     @Req() req: any,
   ) {
     const businessId = req.user?.businessId;
-    if (businessId && !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
-      throw new ForbiddenException('Debes registrar tu huella vocal primero para comunicarte con Nubi.');
-    }
-    const cleanMime = String(mimeType || 'audio/webm').toLowerCase();
-    if (businessId && cleanMime.includes('wav')) {
-      const match = await this.voiceBiometrics.verifyAudio(businessId, audio, sensitivity || 'balanced');
-      if (!match.matched) {
-        return {
-          text: '',
-          matched: false,
-          score: match.score,
-          threshold: match.threshold,
-          label: match.label,
-          ignored: 'voice_mismatch',
-          error: `Voz no autorizada (${Math.round(match.score * 100)}%). Solo responde a voces registradas.`,
-        };
-      }
-    }
     return this.aiAgentService.transcribeVoiceInput(audio, mimeType || 'audio/webm', businessId);
   }
 

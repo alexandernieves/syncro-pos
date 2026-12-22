@@ -287,7 +287,7 @@ export class AiAgentService {
   ): Promise<void> {
     try {
       // 1-4. Ensure session, save user msg, load history, RAG, business context & settings ALL in parallel
-      onPhase?.('searching', 'Consultando inventario, caja y datos del negocio...');
+      onPhase?.('searching', 'Pensando...');
       const ensureSession = async () => {
         if (sessionId === 'default') return;
         const sessionExists = await this.prisma.aiChatSession.findUnique({ where: { id: sessionId }, select: { id: true } });
@@ -318,7 +318,7 @@ export class AiAgentService {
       const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route, userMessage, voiceMode, allowWebSearch);
 
       // 6. Stream response (fast minimal-thinking Gemini; web search only when query needs external lookup)
-      onPhase?.('reasoning', 'Analizando datos y preparando respuesta...');
+      onPhase?.('reasoning', 'Pensando...');
       const rawResponse = await this.callOpenRouterStream(
         systemPrompt,
         history,

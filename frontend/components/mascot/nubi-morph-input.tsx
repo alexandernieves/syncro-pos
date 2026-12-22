@@ -5,10 +5,15 @@ import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   IconCheck,
+  IconCopy,
+  IconGripVertical,
   IconLoader2,
+  IconMicrophone,
   IconPaperclip,
+  IconPlayerStop,
   IconSend,
   IconTrash,
+  IconVolume,
   IconX,
 } from "@tabler/icons-react";
 import { toast } from "sonner";
@@ -22,6 +27,16 @@ type MorphAction = {
   data: Record<string, any>;
 };
 
+type MorphMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  image?: string | null;
+  action?: MorphAction | null;
+  actionStatus?: "auto" | "confirmed" | "dismissed" | null;
+  streaming?: boolean;
+};
+
 export type MorphAnchor = {
   x: number;
   y: number;
@@ -30,6 +45,7 @@ export type MorphAnchor = {
 
 const MIN_TEXTAREA_H = 38;
 const MAX_TEXTAREA_H = 164;
+const SESSION_KEY = "nubi_morph_session";
 
 function getAuth() {
   try {
@@ -88,8 +104,10 @@ async function compressImageFile(file: File | Blob): Promise<string> {
 
 /**
  * Nubi Morph Input:
- * Smoothly transforms the 3D sphere into a sleek glazed-ceramic capsule input.
- * Supports multiline auto-growing text, image paste (Cmd+V), and instant execution.
+ * Smoothly transforms the 3D sphere into a draggable glazed-ceramic capsule input.
+ * Supports multiline auto-grow, image paste (Cmd+V), voice-to-text dictation,
+ * floating scrollable conversation cards (user = glassmorphism, Nubi = glossy ceramic),
+ * and per-message copy + listen controls.
  */
 export function NubiMorphInput({
   open,
@@ -108,32 +126,93 @@ export function NubiMorphInput({
   const [input, setInput] = useState("");
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [phaseLabel, setPhaseLabel] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState("");
-  const [pendingAction, setPendingAction] = useState<MorphAction | null>(null);
-  const [actionMsgId, setActionMsgId] = useState<string | null>(null);
-  const [actionStatus, setActionStatus] = useState<"auto" | "confirmed" | "dismissed" | null>(null);
-  const [sessionId, setSessionId] = useState(() => `nubi_morph_${Date.now()}`);
+  const [phaseLabel, setPhaseLabel] = useState<string>("Pensando...");
+  const [messages, setMessages] = useState<MorphMessage[]>([]);
+  const [sessionId, setSessionId] = useState(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem(SESSION_KEY) || `nubi_morph_${Date.now()}`;
+    }
+    return `nubi_morph_${Date.now()}`;
+  });
   const [areaHeight, setAreaHeight] = useState(MIN_TEXTAREA_H);
+
+  // Dragging state for moving capsule + floating cards together
+  const [dragPos, setDragPos] = useState<{ left: number; top: number } | null>(null);
+  const dragRef = useRef<{ dx: number; dy: number } | null>(null);
+
+  // Mic dictation & TTS playback state
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const listEndRef = useRef<HTMLDivElement>(null);
+  const historyLoaded = useRef(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
 
-  // Auto-focus when morphed open
   useEffect(() => {
-    if (!open) return;
-    const t = window.setTimeout(() => {
-      textareaRef.current?.focus();
-    }, 220);
-    return () => window.clearTimeout(t);
+    if (typeof window !== "undefined") localStorage.setItem(SESSION_KEY, sessionId);
+  }, [sessionId]);
+
+  // Reset initial position whenever reopened cleanly from Nubi's sphere
+  useEffect(() => {
+    if (open) {
+      setDragPos(null);
+      const t = window.setTimeout(() => {
+        textareaRef.current?.focus();
+      }, 240);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
   }, [open]);
 
-  // Close on Escape or outside pointerdown
+  // Load persisted conversation history as floating cards on first open
+  useEffect(() => {
+    if (!open || historyLoaded.current) return;
+    historyLoaded.current = true;
+    const { token } = getAuth();
+    if (!token) return;
+    fetch(`${API_URL}/ai-agent/history?sessionId=${encodeURIComponent(sessionId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (!Array.isArray(rows) || !rows.length) return;
+        setMessages(
+          rows
+            .filter((m: any) => m.role === "user" || m.role === "assistant")
+            .slice(-16)
+            .map((m: any) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              action: m.action ?? null,
+              actionStatus:
+                m.actionConfirmed === true ? "confirmed" : m.actionConfirmed === "dismissed" ? "dismissed" : null,
+            })),
+        );
+      })
+      .catch(() => undefined);
+  }, [open, sessionId]);
+
+  // Auto-scroll stacked floating cards when messages update
+  useEffect(() => {
+    if (!open || !messages.length) return;
+    listEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [open, messages]);
+
+  // Close on Escape (avoid closing on outside click while user scrolls/interacts or when dragged; Escape or X closes cleanly, or outside click if not dragging)
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
+      if (dragRef.current) return;
       if (wrapperRef.current?.contains(e.target as Node)) return;
       onOpenChange(false);
     };
@@ -154,6 +233,26 @@ export function NubiMorphInput({
     };
   }, [open, onOpenChange]);
 
+  // Cleanup audio/mic on unmount
+  const stopPlayback = useCallback(() => {
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current.src = "";
+      audioElRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopPlayback();
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, [stopPlayback]);
+
   // Smoothly grow/shrink multiline height as lines wrap
   const syncTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
@@ -172,15 +271,52 @@ export function NubiMorphInput({
     syncTextareaHeight();
   }, [input, syncTextareaHeight]);
 
-  const clearConversation = () => {
+  // Global drag listeners for the capsule + response stack
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const pillW = Math.min(470, vw - 32);
+      setDragPos({
+        left: Math.max(12, Math.min(vw - pillW - 12, e.clientX - d.dx)),
+        top: Math.max(12, Math.min(vh - 76, e.clientY - d.dy)),
+      });
+    };
+    const onUp = () => {
+      dragRef.current = null;
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, []);
+
+  const startDrag = (e: React.PointerEvent, currentLeft: number, currentTop: number) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("textarea, input, button, [data-no-drag]")) return;
+    e.preventDefault();
+    dragRef.current = { dx: e.clientX - currentLeft, dy: e.clientY - currentTop };
+  };
+
+  const clearConversation = async () => {
     abortRef.current?.abort();
+    stopPlayback();
     setBusy(false);
-    setPhaseLabel(null);
-    setReplyText("");
-    setPendingAction(null);
-    setActionMsgId(null);
-    setActionStatus(null);
+    setMessages([]);
     setImagePreview(null);
+    const { token } = getAuth();
+    if (token) {
+      await fetch(`${API_URL}/ai-agent/history?sessionId=${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+    }
     setSessionId(`nubi_morph_${Date.now()}`);
     textareaRef.current?.focus();
   };
@@ -213,6 +349,147 @@ export function NubiMorphInput({
     }
   };
 
+  // Voice-to-text dictation button inside the capsule
+  const toggleMicDictation = async () => {
+    if (transcribing) return;
+    if (recording) {
+      recorderRef.current?.stop();
+      setRecording(false);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+          ? "audio/mp4"
+          : "audio/webm";
+      const rec = new MediaRecorder(stream, { mimeType: mime });
+      recorderRef.current = rec;
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        micStreamRef.current = null;
+        const blob = new Blob(audioChunksRef.current, { type: mime });
+        audioChunksRef.current = [];
+        if (blob.size < 400) return;
+
+        setTranscribing(true);
+        try {
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const s = String(reader.result || "");
+              resolve(s.includes(",") ? s.split(",")[1] : s);
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+
+          const { token } = getAuth();
+          const res = await fetch(`${API_URL}/ai-agent/transcribe`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ audio: base64, mimeType: mime.split(";")[0] }),
+          });
+          const data = await res.json().catch(() => ({}));
+          const spoken = String(data?.text || "").trim();
+          if (spoken) {
+            setInput((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+            window.setTimeout(() => {
+              syncTextareaHeight();
+              textareaRef.current?.focus();
+            }, 30);
+          } else {
+            toast.info("No se detectó voz clara para transcribir");
+          }
+        } catch {
+          toast.error("No se pudo convertir el audio a texto");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+
+      rec.start();
+      setRecording(true);
+    } catch {
+      toast.error("Permite acceso al micrófono para dictar texto");
+    }
+  };
+
+  // Listen to a specific AI card response on demand
+  const toggleSpeakMessage = async (msgId: string, text: string) => {
+    if (!text.trim()) return;
+    if (speakingId === msgId) {
+      stopPlayback();
+      return;
+    }
+    stopPlayback();
+    setSpeakingId(msgId);
+    const { token } = getAuth();
+    if (!token) {
+      setSpeakingId(null);
+      return;
+    }
+    try {
+      const res = await fetch(`${API_URL}/ai-agent/tts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ text, voice: "custom_nubi", compact: false }),
+      });
+      if (!res.ok) throw new Error("TTS fallback");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audioElRef.current = audio;
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        setSpeakingId(null);
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        setSpeakingId(null);
+      };
+      await audio.play();
+    } catch {
+      // Clean browser speech synthesis fallback if audio service is unavailable
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        const utt = new SpeechSynthesisUtterance(text);
+        utt.lang = "es-ES";
+        utt.onend = () => setSpeakingId(null);
+        utt.onerror = () => setSpeakingId(null);
+        window.speechSynthesis.speak(utt);
+      } else {
+        setSpeakingId(null);
+        toast.error("No se pudo reproducir el audio");
+      }
+    }
+  };
+
+  const copyMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedId(msgId);
+      toast.success("Respuesta copiada");
+      window.setTimeout(() => setCopiedId((cur) => (cur === msgId ? null : cur)), 1800);
+    } catch {
+      toast.error("No se pudo copiar");
+    }
+  };
+
   const sendCommand = useCallback(
     async (rawText?: string) => {
       const text = (rawText ?? input).trim() || (imagePreview ? "Analiza esta imagen y dime qué debo registrar o configurar en Syncro." : "");
@@ -231,11 +508,15 @@ export function NubiMorphInput({
       }
       setImagePreview(null);
       setBusy(true);
-      setPhaseLabel(attachedImg ? "Leyendo imagen..." : "Consultando tu negocio...");
-      setReplyText("");
-      setPendingAction(null);
-      setActionMsgId(null);
-      setActionStatus(null);
+      setPhaseLabel("Pensando...");
+
+      const userMsgId = `u_${Date.now()}`;
+      const botMsgId = `a_${Date.now() + 1}`;
+      setMessages((prev) => [
+        ...prev,
+        { id: userMsgId, role: "user", content: text, image: attachedImg },
+        { id: botMsgId, role: "assistant", content: "", streaming: true },
+      ]);
 
       abortRef.current?.abort();
       const ctrl = new AbortController();
@@ -244,7 +525,7 @@ export function NubiMorphInput({
       let finalText = "";
       let finalAction: MorphAction | null = null;
       let autoExecuted = false;
-      let savedId: string | null = null;
+      let savedId = botMsgId;
 
       try {
         const res = await fetch(`${API_URL}/ai-agent/chat-stream`, {
@@ -282,20 +563,35 @@ export function NubiMorphInput({
             if (!trimmed.startsWith("data: ")) continue;
             try {
               const payload = JSON.parse(trimmed.slice(6));
-              if (payload.phase && payload.detail) {
+              if (payload.phase === "working" && payload.detail) {
                 setPhaseLabel(payload.detail);
+              } else if (payload.phase) {
+                setPhaseLabel("Pensando...");
               }
               if (payload.chunk) {
                 finalText += payload.chunk;
                 const clean = finalText.replace(/```action[\s\S]*?(```|$)/g, "").trim();
-                setReplyText(clean);
+                setMessages((prev) => prev.map((m) => (m.id === botMsgId ? { ...m, content: clean } : m)));
               }
               if (payload.done) {
-                savedId = payload.id || null;
+                savedId = payload.id || botMsgId;
                 finalText = (payload.message ?? finalText).trim();
                 finalAction = payload.action ?? null;
                 autoExecuted = !!payload.autoExecuted;
-                setReplyText(finalText);
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === botMsgId
+                      ? {
+                          ...m,
+                          id: savedId,
+                          content: finalText,
+                          action: finalAction,
+                          actionStatus: autoExecuted ? "auto" : null,
+                          streaming: false,
+                        }
+                      : m,
+                  ),
+                );
               }
             } catch {
               /* ignore partial frame */
@@ -309,33 +605,33 @@ export function NubiMorphInput({
         }
 
         if (autoExecuted) {
-          setActionStatus("auto");
           window.dispatchEvent(new Event("nubi-worker:updated"));
-        } else if (finalAction && !["navigate", "info"].includes(finalAction.type)) {
-          setPendingAction(finalAction);
-          setActionMsgId(savedId);
         }
-
-        setPhaseLabel(null);
       } catch (err: any) {
         if (err?.name !== "AbortError") {
-          setPhaseLabel(null);
-          setReplyText("⚠️ No se pudo conectar con Nubi en este momento.");
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === botMsgId
+                ? { ...m, content: "⚠️ No se pudo conectar con Nubi en este momento.", streaming: false }
+                : m,
+            ),
+          );
         }
       } finally {
         setBusy(false);
+        setPhaseLabel("Pensando...");
         window.setTimeout(() => textareaRef.current?.focus(), 40);
       }
     },
     [busy, imagePreview, input, pathname, router, sessionId],
   );
 
-  const handleConfirmAction = async () => {
-    if (!pendingAction) return;
+  const handleConfirmAction = async (msg: MorphMessage) => {
+    if (!msg.action) return;
     const { token, branchId } = getAuth();
     if (!token) return;
     setBusy(true);
-    setPhaseLabel(`Ejecutando: ${pendingAction.label}...`);
+    setPhaseLabel(`Ejecutando: ${msg.action.label}...`);
     try {
       const res = await fetch(`${API_URL}/ai-agent/confirm-action`, {
         method: "POST",
@@ -344,16 +640,15 @@ export function NubiMorphInput({
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          action: pendingAction,
+          action: msg.action,
           branchId: branchId || "",
-          msgId: actionMsgId,
+          msgId: msg.id,
           executionSource: "NUBI_INPUT",
         }),
       });
       const data = await res.json();
       if (data.success) {
-        setActionStatus("confirmed");
-        setPendingAction(null);
+        setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, actionStatus: "confirmed" } : m)));
         window.dispatchEvent(new Event("nubi-worker:updated"));
         toast.success(data.message);
       } else {
@@ -363,35 +658,153 @@ export function NubiMorphInput({
       toast.error("Error de conexión al confirmar");
     } finally {
       setBusy(false);
-      setPhaseLabel(null);
+      setPhaseLabel("Pensando...");
     }
   };
 
-  const handleDismissAction = async () => {
-    const id = actionMsgId;
-    setPendingAction(null);
-    setActionStatus("dismissed");
+  const handleDismissAction = async (msg: MorphMessage) => {
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, actionStatus: "dismissed" } : m)));
     const { token } = getAuth();
-    if (token && id) {
+    if (token) {
       await fetch(`${API_URL}/ai-agent/dismiss-action`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ msgId: id }),
+        body: JSON.stringify({ msgId: msg.id }),
       }).catch(() => undefined);
     }
   };
 
-  // Layout geometry anchored gracefully to Nubi's position on screen
+  // Layout geometry anchored gracefully to Nubi's position on screen (or user's dragged coords)
   const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
   const pillW = Math.min(470, vw - 32);
   const onRightSide = anchor.x + anchor.size / 2 > vw / 2;
-  const left = Math.max(16, Math.min(vw - pillW - 16, onRightSide ? anchor.x + anchor.size - pillW : anchor.x));
-  const openBelow = anchor.y + anchor.size / 2 < vh * 0.54;
-  const top = Math.max(20, Math.min(vh - 100, anchor.y + 18));
+  const defaultLeft = Math.max(16, Math.min(vw - pillW - 16, onRightSide ? anchor.x + anchor.size - pillW : anchor.x));
+  const defaultTop = Math.max(20, Math.min(vh - 110, anchor.y + 18));
+  const left = dragPos ? dragPos.left : defaultLeft;
+  const top = dragPos ? dragPos.top : defaultTop;
+  const openBelow = top < vh * 0.56;
 
-  const showPanel = busy || !!replyText || !!pendingAction || actionStatus === "auto" || actionStatus === "confirmed";
   const canSend = !busy && (!!input.trim() || !!imagePreview);
+
+  const floatingStack = messages.length > 0 && (
+    <div
+      className={cn(
+        "syncro-noscroll max-h-[min(52vh,400px)] space-y-2.5 overflow-y-auto px-0.5 py-1",
+        openBelow ? "mt-2" : "mb-2",
+      )}
+      style={
+        openBelow
+          ? undefined
+          : {
+              position: "absolute",
+              bottom: "calc(100% + 10px)",
+              left: 0,
+              right: 0,
+            }
+      }
+    >
+      {messages.map((msg) =>
+        msg.role === "user" ? (
+          /* User Card: Frosted translucent Glassmorphism */
+          <motion.div
+            key={msg.id}
+            initial={{ opacity: 0, y: 8, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className="ml-8 rounded-[22px] border border-white/70 bg-stone-800/[0.07] px-4 py-2.5 text-[13px] leading-relaxed text-stone-900 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-xl"
+          >
+            {msg.image && (
+              <img src={msg.image} alt="Imagen enviada" className="mb-2 max-h-32 rounded-xl border border-white/80 object-cover" />
+            )}
+            <p className="whitespace-pre-wrap font-medium">{msg.content}</p>
+          </motion.div>
+        ) : (
+          /* AI Response Card: Nubi Glossy Porcelain Ceramic */
+          <motion.div
+            key={msg.id}
+            initial={{ opacity: 0, y: 8, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            className="mr-4 rounded-[24px] px-4 py-3 text-[13px] leading-relaxed text-stone-800"
+            style={{
+              background: "radial-gradient(120% 140% at 25% 0%, #ffffff 0%, #f6f8fb 62%, #e8edf2 100%)",
+              boxShadow:
+                "0 18px 40px -12px rgba(15,23,42,0.24), 0 0 0 1px rgba(255,255,255,0.92), inset 0 2px 0 rgba(255,255,255,0.92)",
+            }}
+          >
+            {msg.streaming && !msg.content ? (
+              <p className="flex items-center gap-2 text-[12.5px] font-medium text-stone-500">
+                <span className="size-2 rounded-full bg-stone-700 animate-pulse" />
+                {phaseLabel || "Pensando..."}
+              </p>
+            ) : (
+              <p className="whitespace-pre-wrap">{msg.content}</p>
+            )}
+
+            {(msg.actionStatus === "auto" || msg.actionStatus === "confirmed") && (
+              <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                <IconCheck size={12} />
+                Acción ejecutada en el sistema
+              </div>
+            )}
+
+            {msg.action &&
+              !["navigate", "info"].includes(msg.action.type) &&
+              !msg.actionStatus &&
+              !msg.streaming && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white/90 px-3 py-2">
+                  <span className="text-xs font-medium text-stone-800">{msg.action.label}</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleConfirmAction(msg)}
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      <IconCheck size={12} /> Confirmar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleDismissAction(msg)}
+                      className="rounded-full px-2.5 py-1 text-[11px] font-medium text-stone-500 hover:bg-stone-100"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            {!msg.streaming && msg.content && (
+              <div className="mt-2 flex items-center justify-end gap-1">
+                <button
+                  type="button"
+                  onClick={() => void copyMessage(msg.id, msg.content)}
+                  title="Copiar respuesta"
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-stone-500 transition hover:bg-white/80 hover:text-stone-800"
+                >
+                  {copiedId === msg.id ? <IconCheck size={13} className="text-emerald-600" /> : <IconCopy size={13} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleSpeakMessage(msg.id, msg.content)}
+                  title={speakingId === msg.id ? "Detener audio" : "Escuchar respuesta"}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] transition hover:bg-white/80",
+                    speakingId === msg.id ? "bg-primary/15 text-primary" : "text-stone-500 hover:text-stone-800",
+                  )}
+                >
+                  {speakingId === msg.id ? <IconPlayerStop size={13} /> : <IconVolume size={13} />}
+                </button>
+              </div>
+            )}
+          </motion.div>
+        ),
+      )}
+      <div ref={listEndRef} />
+    </div>
+  );
 
   return (
     <AnimatePresence>
@@ -432,10 +845,14 @@ export function NubiMorphInput({
           }}
           className="pointer-events-auto select-none font-sans"
         >
-          {/* Pure Glazed Ceramic Capsule Input */}
+          {/* Floating scrollable cards stack ABOVE capsule if near bottom */}
+          {!openBelow && floatingStack}
+
+          {/* Pure Draggable Glazed Ceramic Capsule Input */}
           <div
+            onPointerDown={(e) => startDrag(e, left, top)}
             className={cn(
-              "relative rounded-[30px] px-4 py-3 transition-shadow duration-500",
+              "relative cursor-grab rounded-[30px] px-3.5 py-3 transition-shadow duration-500 active:cursor-grabbing",
               busy && "ring-2 ring-primary/35",
             )}
             style={{
@@ -445,10 +862,17 @@ export function NubiMorphInput({
             }}
           >
             {/* Specular highlight across the porcelain top rim */}
-            <span className="pointer-events-none absolute left-8 top-1.5 h-2 w-24 rounded-full bg-white/85 blur-[2px]" />
+            <span className="pointer-events-none absolute left-10 top-1.5 h-2 w-24 rounded-full bg-white/85 blur-[2px]" />
 
-            {/* Auto-growing multiline input + subtle ceramic controls */}
-            <div className="flex items-end gap-2">
+            <div className="flex items-end gap-1.5">
+              {/* Subtle drag handle indicator */}
+              <span
+                title="Arrastrar cápsula y tarjetas"
+                className="flex h-8 w-5 shrink-0 items-center justify-center text-stone-400/80"
+              >
+                <IconGripVertical size={15} />
+              </span>
+
               <div className="relative min-w-0 flex-1">
                 <motion.div
                   animate={{ height: areaHeight }}
@@ -470,7 +894,13 @@ export function NubiMorphInput({
                         void sendCommand();
                       }
                     }}
-                    placeholder={`Dile a ${name} qué hacer o pega una imagen...`}
+                    placeholder={
+                      recording
+                        ? "Escuchando voz..."
+                        : transcribing
+                          ? "Convirtiendo voz a texto..."
+                          : `Dile a ${name} qué hacer o pega una imagen...`
+                    }
                     style={{ height: areaHeight }}
                     className={cn(
                       "w-full resize-none bg-transparent px-1 py-1.5 text-[14px] font-medium leading-[1.45] text-stone-800 outline-none placeholder:text-stone-400",
@@ -489,6 +919,30 @@ export function NubiMorphInput({
               />
 
               <div className="flex shrink-0 items-center gap-1 pb-0.5">
+                {/* Voice-to-text microphone */}
+                <button
+                  type="button"
+                  disabled={transcribing || busy}
+                  onClick={() => void toggleMicDictation()}
+                  title={recording ? "Detener dictado" : "Dictar con micrófono"}
+                  className={cn(
+                    "flex size-8 items-center justify-center rounded-full transition",
+                    recording
+                      ? "bg-rose-500 text-white animate-pulse shadow-sm"
+                      : transcribing
+                        ? "bg-stone-200/80 text-stone-500"
+                        : "text-stone-500 hover:bg-white/80 hover:text-stone-800",
+                  )}
+                >
+                  {transcribing ? (
+                    <IconLoader2 size={15} className="animate-spin" />
+                  ) : recording ? (
+                    <IconPlayerStop size={15} />
+                  ) : (
+                    <IconMicrophone size={16} />
+                  )}
+                </button>
+
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -498,11 +952,11 @@ export function NubiMorphInput({
                   <IconPaperclip size={16} />
                 </button>
 
-                {(replyText || pendingAction) && !busy && (
+                {messages.length > 0 && !busy && (
                   <button
                     type="button"
-                    onClick={clearConversation}
-                    title="Limpiar respuesta"
+                    onClick={() => void clearConversation()}
+                    title="Limpiar conversación"
                     className="flex size-8 items-center justify-center rounded-full text-stone-400 transition hover:bg-white/80 hover:text-stone-700"
                   >
                     <IconTrash size={14} />
@@ -536,7 +990,6 @@ export function NubiMorphInput({
               </div>
             </div>
 
-            {/* Attached image thumbnail pill */}
             {imagePreview && (
               <div className="mt-2 flex items-center gap-2 rounded-2xl bg-white/80 px-2.5 py-1.5 text-xs text-stone-700 ring-1 ring-stone-200/80">
                 <img src={imagePreview} alt="Adjunto" className="h-8 w-8 rounded-lg object-cover" />
@@ -552,74 +1005,8 @@ export function NubiMorphInput({
             )}
           </div>
 
-          {/* Attached Glossy Result / Quick Suggestions Card */}
-          <AnimatePresence>
-            {showPanel && (
-              <motion.div
-                initial={{ opacity: 0, y: openBelow ? -6 : 6, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: openBelow ? -4 : 4, scale: 0.97 }}
-                transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-                className={cn(
-                  "rounded-[24px] px-4 py-3 text-[13px] leading-relaxed text-stone-800",
-                  openBelow ? "mt-2" : "mb-2",
-                )}
-                style={{
-                  position: openBelow ? "relative" : "absolute",
-                  bottom: openBelow ? undefined : "calc(100% + 10px)",
-                  left: 0,
-                  right: 0,
-                  background: "radial-gradient(120% 140% at 25% 0%, #ffffff 0%, #f6f8fb 60%, #e8edf2 100%)",
-                  boxShadow:
-                    "0 18px 40px -12px rgba(15,23,42,0.26), 0 0 0 1px rgba(255,255,255,0.92), inset 0 2px 0 rgba(255,255,255,0.92)",
-                }}
-              >
-                {busy && phaseLabel && (
-                  <p className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
-                    <IconLoader2 size={12} className="animate-spin" />
-                    {phaseLabel}
-                  </p>
-                )}
-
-                {replyText && (
-                  <div className="max-h-56 overflow-y-auto whitespace-pre-wrap pr-1 text-[13px] text-stone-800">
-                    {replyText}
-                  </div>
-                )}
-
-                {(actionStatus === "auto" || actionStatus === "confirmed") && (
-                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                    <IconCheck size={12} />
-                    Acción ejecutada en el sistema
-                  </div>
-                )}
-
-                {pendingAction && (
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white/90 px-3 py-2">
-                    <span className="text-xs font-medium text-stone-800">{pendingAction.label}</span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleConfirmAction()}
-                        className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-                      >
-                        <IconCheck size={12} /> Confirmar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleDismissAction()}
-                        className="rounded-full px-2.5 py-1 text-[11px] font-medium text-stone-500 hover:bg-stone-100"
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {/* Floating scrollable cards stack BELOW capsule */}
+          {openBelow && floatingStack}
         </motion.div>
       )}
     </AnimatePresence>
