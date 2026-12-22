@@ -354,7 +354,7 @@ export function NubiDirectVoice() {
             if (stageRef.current === "ready") {
               startListeningRef.current({ followUp: true });
             }
-          }, 260);
+          }, 160);
         } else {
           setDirectStage("ready");
           broadcastState(hasAction ? "working" : "idle", hasAction ? "happy" : undefined);
@@ -797,7 +797,7 @@ export function NubiDirectVoice() {
           }
 
           if (
-            (hasSpoken && now - lastSoundAt > 1250) ||
+            (hasSpoken && now - lastSoundAt > 720) ||
             (!hasSpoken && now - startedAt > noSpeechTimeoutMs) ||
             now - startedAt > maxDurationMs
           ) {
@@ -927,7 +927,6 @@ export function NubiDirectVoice() {
         let capStart = 0;
         let lastSpeechAt = 0;
         let activeFrames = 0;
-        let peekSent = false;
         let calSamples: number[] = [];
         let noiseFloor = 0.014;
         let calibrated = false;
@@ -973,29 +972,6 @@ export function NubiDirectVoice() {
           activeCaptureStopRef.current = (send: boolean) => finishManualSession(send);
           setDirectStage("recording");
           broadcastState("searching", "happy");
-        };
-
-        const peekSpeaker = async (chunksSnapshot: Float32Array[]) => {
-          if (disposed || guardCheckingRef.current || guardPauseRef.current) return;
-          const { token } = getAuth();
-          if (!token) return;
-          const wavBase64 = encodePcmChunksToWavBase64(chunksSnapshot, ctx.sampleRate);
-          if (!wavBase64 || wavBase64.length < 2200) return;
-
-          try {
-            const res = await fetch(`${API_URL}/ai-agent/voice-profiles/test`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ audio: wavBase64, sensitivity }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (disposed || !capturing) return;
-            if (data?.matched) {
-              broadcastState("searching", "happy");
-            }
-          } catch {
-            /* ignore */
-          }
         };
 
         const sendSegment = async (chunksToVerify: Float32Array[]) => {
@@ -1092,7 +1068,7 @@ export function NubiDirectVoice() {
             }
             const noSpeechMs = manualSession.followUp ? 5500 : 7500;
             if (
-              (manualSession.hasSpoken && now - manualSession.lastSoundAt > 1250) ||
+              (manualSession.hasSpoken && now - manualSession.lastSoundAt > 720) ||
               (!manualSession.hasSpoken && now - manualSession.startedAt > noSpeechMs) ||
               now - manualSession.startedAt > 12000
             ) {
@@ -1103,7 +1079,6 @@ export function NubiDirectVoice() {
 
           if (guardPauseRef.current || guardCheckingRef.current || stageRef.current !== "guard") {
             capturing = false;
-            peekSent = false;
             utterance = [];
             preRoll.length = 0;
             return;
@@ -1127,12 +1102,12 @@ export function NubiDirectVoice() {
               activeFrames += 1;
               if (activeFrames >= reqFrames) {
                 capturing = true;
-                peekSent = false;
                 capStart = now;
                 lastSpeechAt = now;
                 utterance = [...preRoll];
                 preRoll.length = 0;
                 activeFrames = 0;
+                broadcastState("searching", "happy");
               }
             } else {
               activeFrames = 0;
@@ -1144,16 +1119,10 @@ export function NubiDirectVoice() {
           utterance.push(frame);
           if (rms > threshold) lastSpeechAt = now;
 
-          if (!peekSent && now - capStart >= 1150) {
-            peekSent = true;
-            void peekSpeaker([...utterance]);
-          }
-
-          if (now - lastSpeechAt >= 1150 || now - capStart >= 8500) {
+          if (now - lastSpeechAt >= 700 || now - capStart >= 8500) {
             const captured = utterance;
             const durMs = now - capStart;
             capturing = false;
-            peekSent = false;
             utterance = [];
             if (durMs >= 480) {
               void sendSegment(captured);

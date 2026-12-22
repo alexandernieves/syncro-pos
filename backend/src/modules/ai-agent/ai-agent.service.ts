@@ -115,6 +115,7 @@ export class AiAgentService {
   private readonly proactiveVoiceCooldowns = new Map<string, { lastAt: number; alertCooldowns: Map<string, number> }>();
   private readonly geminiModelsCache = new Map<string, { at: number; models: string[] }>();
   private readonly deprecatedGeminiModels = new Set<string>();
+  private readonly businessContextCache = new Map<string, { at: number; data: BusinessContext }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -281,32 +282,30 @@ export class AiAgentService {
     voiceMode: boolean = false,
   ): Promise<void> {
     try {
-      // 1. Get recent history, excluding Ads Mode messages
-      const history = await this.getHistory(businessId, userId, sessionId, 10, true);
-
-      // Ensure session exists
-      if (sessionId !== 'default') {
-        const sessionExists = await this.prisma.aiChatSession.findUnique({ where: { id: sessionId } });
-        if (!sessionExists) {
-          await this.prisma.aiChatSession.create({
-            data: { id: sessionId, businessId, userId, title: userMessage.substring(0, 30) + '...', branchId }
-          });
-        }
-      }
-
-      // 2. Save user message to history DB
-      await this.prisma.aiChatMessage.create({
-        data: { businessId, userId, sessionId, role: 'user', content: userMessage }
-      });
-
-      // 3. Retrieve relevant knowledge chunks (RAG) & business data
+      // 1-4. Ensure session, save user msg, load history, RAG, business context & settings ALL in parallel
       onPhase?.('searching', 'Consultando inventario, caja y datos del negocio...');
-      const relevantChunks = await this.embeddingsService.searchRelevantChunks(userMessage, 2);
+      const ensureSession = async () => {
+        if (sessionId === 'default') return;
+        const sessionExists = await this.prisma.aiChatSession.findUnique({ where: { id: sessionId }, select: { id: true } });
+        if (!sessionExists) {
+          await this.prisma.aiChatSession
+            .create({
+              data: { id: sessionId, businessId, userId, title: userMessage.substring(0, 30) + '...', branchId },
+            })
+            .catch(() => undefined);
+        }
+      };
 
-      // 4. Augment with real business data + Mascot settings
-      const [context, mascotProfile] = await Promise.all([
+      const [history, relevantChunks, context, mascotProfile] = await Promise.all([
+        this.getHistory(businessId, userId, sessionId, voiceMode ? 6 : 10, true),
+        this.embeddingsService.searchRelevantChunks(userMessage, 2, { skipSemantic: voiceMode }),
         this.getBusinessContext(userId, businessId),
         this.prisma.mascotProfile.findUnique({ where: { userId }, select: { settings: true } }).catch(() => null),
+        ensureSession().then(() =>
+          this.prisma.aiChatMessage
+            .create({ data: { businessId, userId, sessionId, role: 'user', content: userMessage } })
+            .catch(() => undefined),
+        ),
       ]);
       const mascotSettings = (mascotProfile?.settings as any) || {};
       const allowWebSearch = mascotSettings.armWebSearch !== false;
@@ -314,9 +313,17 @@ export class AiAgentService {
       // 5. Build intent-scoped system prompt (optimized for low token cost)
       const systemPrompt = this.buildSystemPrompt(relevantChunks, context, route, userMessage, voiceMode, allowWebSearch);
 
-      // 6. Stream response (Gemini with autonomous Google Search grounding fallback)
+      // 6. Stream response (fast minimal-thinking Gemini; web search only when query needs external lookup)
       onPhase?.('reasoning', 'Analizando datos y preparando respuesta...');
-      const rawResponse = await this.callOpenRouterStream(systemPrompt, history, userMessage, onChunk, businessId, allowWebSearch);
+      const rawResponse = await this.callOpenRouterStream(
+        systemPrompt,
+        history,
+        userMessage,
+        onChunk,
+        businessId,
+        allowWebSearch,
+        voiceMode,
+      );
 
       // 7. Parse action if present
       const { message, action } = this.parseResponse(rawResponse);
@@ -626,6 +633,7 @@ export class AiAgentService {
   ): Promise<{ success: boolean; message: string }> {
     const res = await this.executeConfirmAction(userId, businessId, branchId, action, msgId, executionSource);
     if (res.success && businessId) {
+      this.invalidateBusinessContext(businessId);
       void this.recordRaasUsage(businessId, { actionsConfirmed: 1 });
       if (action.type !== 'create_product' && action.type !== 'create_sale' && action.type !== 'navigate' && action.type !== 'info') {
         const auditMap: Record<string, { action: string; entity: string }> = {
@@ -1311,7 +1319,21 @@ export class AiAgentService {
     }
   }
 
+  private invalidateBusinessContext(businessId: string) {
+    for (const key of this.businessContextCache.keys()) {
+      if (key.startsWith(`${businessId}:`)) {
+        this.businessContextCache.delete(key);
+      }
+    }
+  }
+
   private async getBusinessContext(userId: string, businessId: string): Promise<BusinessContext> {
+    const cacheKey = `${businessId}:${userId}`;
+    const cached = this.businessContextCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 20_000) {
+      return cached.data;
+    }
+
     const now = new Date();
     // VET (Venezuela Time) is GMT-4. Adjust start of day to GMT-4.
     const localTime = new Date(now.getTime() - 4 * 60 * 60 * 1000);
@@ -1486,7 +1508,7 @@ export class AiAgentService {
     // Limit to top 20 most critical for system prompt to avoid token overflow
     const criticalItems = lowStockAlerts.slice(0, 20);
 
-    return {
+    const result: BusinessContext = {
       activeShift: activeShift ? {
         ...activeShift,
         expectedCash: shiftExpected,
@@ -1584,6 +1606,8 @@ export class AiAgentService {
         criticalItems
       }
     };
+    this.businessContextCache.set(cacheKey, { at: Date.now(), data: result });
+    return result;
   }
 
   private buildSystemPrompt(
@@ -2081,6 +2105,24 @@ ${otherInfo}`;
       .slice(0, 8);
   }
 
+  private queryNeedsWebSearch(userMessage: string): boolean {
+    const q = (userMessage || '').toLowerCase();
+    if (!q.trim()) return false;
+    return /(busca.*internet|en internet|en google|en la web|investiga|noticias|d[oó]lar paralelo|monitor d[oó]lar|en el mercado|precio promedio|tendencia|receta|clima|seniat|gaceta|prop[oó]n.*idea|nueva idea|averigua)/.test(
+      q,
+    );
+  }
+
+  private buildThinkingConfig(model: string, fast: boolean): Record<string, any> | undefined {
+    if (/^gemini-3/.test(model)) {
+      return { thinkingLevel: fast ? 'MINIMAL' : 'LOW' };
+    }
+    if (model.startsWith('gemini-2.5-')) {
+      return { thinkingBudget: fast ? 0 : 128 };
+    }
+    return undefined;
+  }
+
   private async callGeminiStream(
     systemPrompt: string,
     history: ChatMessage[],
@@ -2089,14 +2131,17 @@ ${otherInfo}`;
     geminiKey: string,
     businessId?: string,
     allowWebSearch: boolean = true,
+    voiceMode: boolean = false,
   ): Promise<{ text: string | null; error?: string }> {
     if (!geminiKey) return { text: null };
     const contents = this.buildGeminiContents(history, userMessage);
     const errors: string[] = [];
-    const candidates = await this.getGeminiCandidateModels(geminiKey, !allowWebSearch);
-    const primaryModel = candidates[0] || 'gemini-3.5-flash';
-    const secondaryModel = candidates[1] || candidates[0] || 'gemini-3.5-flash-lite';
-    const attempts: { model: string; useSearch: boolean }[] = allowWebSearch
+    const useSearchFirst = allowWebSearch && this.queryNeedsWebSearch(userMessage);
+    const preferLite = voiceMode && !useSearchFirst;
+    const candidates = await this.getGeminiCandidateModels(geminiKey, preferLite);
+    const primaryModel = candidates[0] || 'gemini-3.5-flash-lite';
+    const secondaryModel = candidates[1] || candidates[0] || 'gemini-3.5-flash';
+    const attempts: { model: string; useSearch: boolean }[] = useSearchFirst
       ? [
           { model: primaryModel, useSearch: true },
           { model: primaryModel, useSearch: false },
@@ -2112,12 +2157,11 @@ ${otherInfo}`;
       let attemptErr = '';
       try {
         const generationConfig: Record<string, any> = {
-          maxOutputTokens: useSearch ? 1600 : 1000,
+          maxOutputTokens: voiceMode ? (useSearch ? 700 : 420) : useSearch ? 1600 : 1000,
           temperature: 0.3,
         };
-        if (model.startsWith('gemini-2.5-')) {
-          generationConfig.thinkingConfig = { thinkingBudget: useSearch ? 128 : 0 };
-        }
+        const tc = this.buildThinkingConfig(model, !useSearch);
+        if (tc) generationConfig.thinkingConfig = tc;
         const body: Record<string, any> = {
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents,
@@ -2132,17 +2176,53 @@ ${otherInfo}`;
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(45_000),
+            signal: AbortSignal.timeout(25_000),
           },
         );
         if (!res.ok || !res.body) {
           this.markGeminiModelStatus(model, res.status);
           const errText = await res.text().catch(() => '');
+          // Retry immediately without thinkingConfig if a model variant rejects it with 400
+          if (res.status === 400 && /thinking/i.test(errText) && generationConfig.thinkingConfig) {
+            delete generationConfig.thinkingConfig;
+            const retryRes = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(geminiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(25_000),
+              },
+            );
+            if (retryRes.ok && retryRes.body) {
+              const retryReader = retryRes.body.getReader();
+              const retryDec = new TextDecoder();
+              let rBuf = '';
+              let rFull = '';
+              while (true) {
+                const { done, value } = await retryReader.read();
+                if (done) break;
+                rBuf += retryDec.decode(value, { stream: true });
+                const lines = rBuf.split('\n');
+                rBuf = lines.pop() || '';
+                for (const l of lines) {
+                  const t = l.trim();
+                  if (!t.startsWith('data: ')) continue;
+                  try {
+                    const j = JSON.parse(t.slice(6));
+                    const txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') || '';
+                    if (txt) { rFull += txt; onChunk(txt); }
+                  } catch { /* ignore */ }
+                }
+              }
+              if (rFull.trim()) return { text: rFull };
+            }
+          }
           attemptErr = `HTTP ${res.status} (${model}${useSearch ? '+search' : ''})${errText ? `: ${errText.slice(0, 140)}` : ''}`;
           errors.push(attemptErr);
           this.logger.warn(`Gemini stream ${attemptErr}`);
           if (res.status === 429 || res.status === 503) {
-            await new Promise((r) => setTimeout(r, 700));
+            await new Promise((r) => setTimeout(r, 500));
           }
           continue;
         }
@@ -2211,14 +2291,17 @@ ${otherInfo}`;
       }
     }
 
-    // Dynamic model discovery + non-streaming fallback across all live candidates
+    // Dynamic model discovery + non-streaming fallback across remaining live candidates
     const fallbackModels = await this.getGeminiCandidateModels(geminiKey, true);
     for (const model of fallbackModels) {
       if (this.deprecatedGeminiModels.has(model)) continue;
       try {
-        await new Promise((r) => setTimeout(r, 250));
-        const generationConfig: Record<string, any> = { maxOutputTokens: 1000, temperature: 0.3 };
-        if (model.startsWith('gemini-2.5-')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        const generationConfig: Record<string, any> = {
+          maxOutputTokens: voiceMode ? 420 : 1000,
+          temperature: 0.3,
+        };
+        const tc = this.buildThinkingConfig(model, true);
+        if (tc) generationConfig.thinkingConfig = tc;
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
           {
@@ -2229,7 +2312,7 @@ ${otherInfo}`;
               contents,
               generationConfig,
             }),
-            signal: AbortSignal.timeout(30_000),
+            signal: AbortSignal.timeout(20_000),
           },
         );
         if (!res.ok) {
@@ -2259,9 +2342,10 @@ ${otherInfo}`;
     onChunk: (chunk: string) => void,
     businessId?: string,
     allowWebSearch: boolean = true,
+    voiceMode: boolean = false,
   ): Promise<string> {
     const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
-    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey, businessId, allowWebSearch);
+    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey, businessId, allowWebSearch, voiceMode);
     if (geminiResult.text) return geminiResult.text;
 
     const openrouterKey = (await resolveRuntimeAiKey(this.prisma, 'openrouter')) || this.openrouterApiKey;
@@ -2676,32 +2760,50 @@ ${otherInfo}`;
     for (const model of sttModels) {
       if (this.deprecatedGeminiModels.has(model)) continue;
       try {
-        const res = await fetch(
+        const generationConfig: Record<string, any> = { maxOutputTokens: 160, temperature: 0 };
+        const tc = this.buildThinkingConfig(model, true);
+        if (tc) generationConfig.thinkingConfig = tc;
+        const payload = {
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: prompt },
+                { inlineData: { mimeType: cleanMime, data: cleanData } },
+              ],
+            },
+          ],
+          generationConfig,
+        };
+        let res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: 'user',
-                  parts: [
-                    { text: prompt },
-                    { inlineData: { mimeType: cleanMime, data: cleanData } },
-                  ],
-                },
-              ],
-              generationConfig: { maxOutputTokens: 200, temperature: 0 },
-            }),
-            signal: AbortSignal.timeout(25_000),
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(15_000),
           },
         );
         if (!res.ok) {
-          this.markGeminiModelStatus(model, res.status);
           const errText = await res.text().catch(() => '');
-          lastError = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`;
-          this.logger.warn(`transcribeVoiceInput ${lastError}`);
-          continue;
+          if (res.status === 400 && /thinking/i.test(errText) && generationConfig.thinkingConfig) {
+            delete generationConfig.thinkingConfig;
+            res = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                signal: AbortSignal.timeout(15_000),
+              },
+            );
+          }
+          if (!res.ok) {
+            this.markGeminiModelStatus(model, res.status);
+            lastError = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`;
+            this.logger.warn(`transcribeVoiceInput ${lastError}`);
+            continue;
+          }
         }
         const data = await res.json();
         const raw = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('').trim() || '';
