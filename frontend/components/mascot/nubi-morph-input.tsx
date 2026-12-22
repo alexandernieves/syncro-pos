@@ -708,14 +708,21 @@ export function NubiMorphInput({
     >
       {messages.map((msg) =>
         msg.role === "user" ? (
-          /* User Card: Text-sized Clean Frosted Glass Pill */
+          /* User Card: iPhone Liquid Glass Pill (text-sized, luminous Fresnel rim, zero murky outer shadow) */
           <div key={msg.id} className="flex justify-end">
             <motion.div
               initial={{ opacity: 0, y: 8, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="w-fit max-w-[85%] rounded-[20px] border border-white/90 bg-white/55 px-3.5 py-2 text-[13px] leading-relaxed text-stone-800 ring-1 ring-stone-900/[0.045] backdrop-blur-xl"
+              className="relative w-fit max-w-[85%] overflow-hidden rounded-[22px] px-3.5 py-2 text-[13px] leading-relaxed text-stone-800 backdrop-blur-2xl backdrop-saturate-[1.8]"
+              style={{
+                background:
+                  "linear-gradient(145deg, rgba(255,255,255,0.66) 0%, rgba(255,255,255,0.26) 50%, rgba(238,243,250,0.44) 100%)",
+                boxShadow:
+                  "0 0 0 1px rgba(255,255,255,0.9), inset 0 1.5px 1.5px rgba(255,255,255,0.96), inset 0 -2px 6px rgba(203,213,225,0.26)",
+              }}
             >
+              <span className="pointer-events-none absolute inset-x-4 top-0.5 h-[1.5px] rounded-full bg-gradient-to-r from-white/95 via-white/50 to-transparent" />
               {msg.image && (
                 <img src={msg.image} alt="Imagen enviada" className="mb-2 max-h-32 rounded-xl border border-white/80 object-cover" />
               )}
@@ -723,19 +730,25 @@ export function NubiMorphInput({
             </motion.div>
           </div>
         ) : msg.streaming && !msg.content ? (
-          /* Compact Thinking Pill */
+          /* Compact Liquid Glass Thinking Pill */
           <div key={msg.id} className="flex justify-start">
             <motion.div
               initial={{ opacity: 0, y: 6, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="inline-flex w-fit items-center gap-2 rounded-full border border-white/95 bg-white/75 px-3.5 py-1.5 text-[12.5px] font-medium text-stone-500 ring-1 ring-stone-900/[0.04] backdrop-blur-xl"
+              className="relative inline-flex w-fit items-center gap-2 overflow-hidden rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-stone-600 backdrop-blur-2xl backdrop-saturate-[1.8]"
+              style={{
+                background:
+                  "radial-gradient(125% 160% at 25% -10%, rgba(255,255,255,0.9) 0%, rgba(244,247,252,0.7) 58%, rgba(232,238,246,0.62) 100%)",
+                boxShadow:
+                  "0 0 0 1px rgba(255,255,255,0.92), inset 0 1.5px 1.5px rgba(255,255,255,0.98), inset 0 -3px 6px rgba(203,213,225,0.28)",
+              }}
             >
               <span className="inline-flex items-center gap-1" aria-hidden="true">
                 {[0, 0.16, 0.32].map((delay, idx) => (
                   <motion.span
                     key={idx}
-                    className="size-1.5 rounded-full bg-primary/70"
+                    className="size-1.5 rounded-full bg-primary/75"
                     animate={{ opacity: [0.25, 1, 0.25], scale: [0.82, 1.15, 0.82] }}
                     transition={{ duration: 1.05, repeat: Infinity, delay, ease: "easeInOut" }}
                   />
@@ -745,14 +758,21 @@ export function NubiMorphInput({
             </motion.div>
           </div>
         ) : (
-          /* AI Response Card: Text-sized Clean Frosted Glass */
+          /* AI Response Card: Nubi Glazed Porcelain + Liquid Glass (text-sized, clean edges) */
           <div key={msg.id} className="flex justify-start">
             <motion.div
               initial={{ opacity: 0, y: 8, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="w-fit max-w-[92%] rounded-[22px] border border-white/95 bg-white/80 px-4 py-3 text-[13px] leading-relaxed text-stone-800 ring-1 ring-stone-900/[0.045] backdrop-blur-2xl"
+              className="relative w-fit max-w-[92%] overflow-hidden rounded-[24px] px-4 py-3 text-[13px] leading-relaxed text-stone-800 backdrop-blur-2xl backdrop-saturate-150"
+              style={{
+                background:
+                  "radial-gradient(125% 150% at 22% -5%, rgba(255,255,255,0.93) 0%, rgba(246,248,252,0.78) 60%, rgba(235,240,247,0.72) 100%)",
+                boxShadow:
+                  "0 0 0 1px rgba(255,255,255,0.95), 0 2px 6px -2px rgba(15,23,42,0.035), inset 0 2px 2px rgba(255,255,255,0.98), inset 0 -4px 10px rgba(203,213,225,0.3)",
+              }}
             >
+              <span className="pointer-events-none absolute left-6 top-1 h-1 w-24 rounded-full bg-white/90 blur-[1px]" />
               <p className="whitespace-pre-wrap">{msg.content}</p>
 
               {(msg.actionStatus === "auto" || msg.actionStatus === "confirmed") && (
@@ -862,14 +882,22 @@ export function NubiMorphInput({
           {/* Floating scrollable cards stack ABOVE capsule if near bottom */}
           {!openBelow && floatingStack}
 
-          {/* Pure Draggable Frosted Glass Capsule Input */}
+          {/* Pure Draggable Nubi Glazed Ceramic + Liquid Glass Capsule Input */}
           <div
             onPointerDown={(e) => startDrag(e, left, top)}
             className={cn(
-              "relative cursor-grab rounded-[30px] border border-white/95 bg-white/80 px-3.5 py-2.5 ring-1 ring-stone-900/[0.05] backdrop-blur-2xl transition-all duration-300 active:cursor-grabbing",
+              "relative cursor-grab overflow-hidden rounded-[30px] px-3.5 py-2.5 backdrop-blur-2xl backdrop-saturate-[1.7] transition-all duration-300 active:cursor-grabbing",
               busy && "ring-2 ring-primary/35",
             )}
+            style={{
+              background:
+                "radial-gradient(125% 165% at 32% -10%, rgba(255,255,255,0.9) 0%, rgba(245,248,252,0.74) 55%, rgba(230,236,245,0.68) 100%)",
+              boxShadow:
+                "0 0 0 1px rgba(255,255,255,0.95), 0 2px 8px -2px rgba(15,23,42,0.04), inset 0 2px 3px rgba(255,255,255,0.98), inset 0 -5px 11px rgba(195,207,222,0.34)",
+            }}
           >
+            {/* Specular highlight across the porcelain top rim */}
+            <span className="pointer-events-none absolute left-9 top-1 h-1.5 w-28 rounded-full bg-white/90 blur-[1.5px]" />
 
             <div className="flex items-end gap-1.5">
               {/* Vertically centered drag handle */}
