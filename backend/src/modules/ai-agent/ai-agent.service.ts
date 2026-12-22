@@ -282,6 +282,8 @@ export class AiAgentService {
     route?: string,
     onPhase?: (phase: 'searching' | 'reasoning' | 'working', detail: string) => void,
     voiceMode: boolean = false,
+    imageDataUrl?: string | null,
+    armMode: boolean = false,
   ): Promise<void> {
     try {
       // 1-4. Ensure session, save user msg, load history, RAG, business context & settings ALL in parallel
@@ -325,6 +327,7 @@ export class AiAgentService {
         businessId,
         allowWebSearch,
         voiceMode,
+        imageDataUrl,
       );
 
       // 7. Parse action if present
@@ -348,20 +351,26 @@ export class AiAgentService {
             }
           });
 
-      // 8.5 Direct Autonomous Execution for unambiguous authorized voice orders (close_shift included when ordered/confirmed by voice)
+      // 8.5 Direct Autonomous Execution for unambiguous orders from Nubi Morph Input (or voice)
       let finalMessage = message;
       let finalAction: AgentAction | null = action;
       let autoExecuted = false;
       if (
         action &&
         action.autoExecute !== false &&
-        voiceMode &&
+        (armMode || voiceMode) &&
         !['delete_product', 'navigate', 'info'].includes(action.type)
       ) {
-        const enrolledVoiceCount = await this.prisma.voiceProfile.count({ where: { businessId, enabled: true } }).catch(() => 0);
         const armAutoExecute = mascotSettings.armAutoExecute !== false;
-        if (armAutoExecute && enrolledVoiceCount > 0) {
-          const execRes = await this.confirmAction(userId, businessId, branchId || '', action, savedMessage.id, 'AUTO_VOICE');
+        if (armAutoExecute) {
+          const execRes = await this.confirmAction(
+            userId,
+            businessId,
+            branchId || '',
+            action,
+            savedMessage.id,
+            armMode ? 'NUBI_INPUT' : 'AUTO_VOICE',
+          );
           if (execRes.success) {
             autoExecuted = true;
           } else {
@@ -602,7 +611,7 @@ export class AiAgentService {
     entity: string;
     entityId?: string;
     label: string;
-    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM';
+    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM' | 'NUBI_INPUT';
     extra?: Record<string, any>;
   }) {
     try {
@@ -631,7 +640,7 @@ export class AiAgentService {
     branchId: string,
     action: AgentAction,
     msgId?: string,
-    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM' = 'MANUAL_CONFIRM',
+    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM' | 'NUBI_INPUT' = 'MANUAL_CONFIRM',
   ): Promise<{ success: boolean; message: string }> {
     const res = await this.executeConfirmAction(userId, businessId, branchId, action, msgId, executionSource);
     if (res.success && businessId) {
@@ -679,7 +688,7 @@ export class AiAgentService {
     branchId: string,
     action: AgentAction,
     msgId?: string,
-    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM' = 'MANUAL_CONFIRM',
+    executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM' | 'NUBI_INPUT' = 'MANUAL_CONFIRM',
   ): Promise<{ success: boolean; message: string }> {
     try {
       switch (action.type) {
@@ -1996,7 +2005,7 @@ ${lowStockInfo}
 ${otherInfo}`;
   }
 
-  private buildGeminiContents(history: ChatMessage[], userMessage: string) {
+  private buildGeminiContents(history: ChatMessage[], userMessage: string, imageDataUrl?: string | null) {
     const cleaned = history
       .slice(-8)
       .map((m) => ({
@@ -2005,10 +2014,10 @@ ${otherInfo}`;
       }))
       .filter((m) => m.text && !m.text.startsWith('⚠️'));
 
-    const contents: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
+    const contents: { role: 'user' | 'model'; parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> }[] = [];
     for (const item of cleaned) {
       const prev = contents[contents.length - 1];
-      if (prev && prev.role === item.role) {
+      if (prev && prev.role === item.role && prev.parts[0]?.text !== undefined) {
         prev.parts[0].text += `\n${item.text}`;
       } else {
         contents.push({ role: item.role, parts: [{ text: item.text }] });
@@ -2019,10 +2028,16 @@ ${otherInfo}`;
     }
     const cleanUserMsg = String(userMessage || '').trim() || 'Hola';
     const last = contents[contents.length - 1];
-    if (last && last.role === 'user') {
+    if (last && last.role === 'user' && last.parts[0]?.text !== undefined) {
       last.parts[0].text += `\n${cleanUserMsg}`;
     } else {
       contents.push({ role: 'user', parts: [{ text: cleanUserMsg }] });
+    }
+    if (imageDataUrl && typeof imageDataUrl === 'string') {
+      const m = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (m) {
+        contents[contents.length - 1].parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+      }
     }
     return contents;
   }
@@ -2142,12 +2157,13 @@ ${otherInfo}`;
     businessId?: string,
     allowWebSearch: boolean = true,
     voiceMode: boolean = false,
+    imageDataUrl?: string | null,
   ): Promise<{ text: string | null; error?: string }> {
     if (!geminiKey) return { text: null };
-    const contents = this.buildGeminiContents(history, userMessage);
+    const contents = this.buildGeminiContents(history, userMessage, imageDataUrl);
     const errors: string[] = [];
-    const useSearchFirst = allowWebSearch && this.queryNeedsWebSearch(userMessage);
-    const preferLite = voiceMode && !useSearchFirst;
+    const useSearchFirst = allowWebSearch && this.queryNeedsWebSearch(userMessage) && !imageDataUrl;
+    const preferLite = voiceMode && !useSearchFirst && !imageDataUrl;
     const candidates = await this.getGeminiCandidateModels(geminiKey, preferLite);
     const primaryModel = candidates[0] || 'gemini-3.5-flash-lite';
     const secondaryModel = candidates[1] || candidates[0] || 'gemini-3.5-flash';
@@ -2354,16 +2370,17 @@ ${otherInfo}`;
     businessId?: string,
     allowWebSearch: boolean = true,
     voiceMode: boolean = false,
+    imageDataUrl?: string | null,
   ): Promise<string> {
     const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
-    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey, businessId, allowWebSearch, voiceMode);
+    const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey, businessId, allowWebSearch, voiceMode, imageDataUrl);
     if (geminiResult.text) return geminiResult.text;
 
     const openrouterKey = (await resolveRuntimeAiKey(this.prisma, 'openrouter')) || this.openrouterApiKey;
     if (!openrouterKey) {
       const msg = geminiKey
         ? `⚠️ Google Gemini no pudo responder (${geminiResult.error || 'error temporal'}). Verifica tu clave en Syncro Finanzas → Motor de IA.`
-        : '⚠️ Configura GEMINI_API_KEY o OPENROUTER_API_KEY en Syncro Finanzas → Motor de IA para activar a Nubi ARM.';
+        : '⚠️ Configura GEMINI_API_KEY o OPENROUTER_API_KEY en Syncro Finanzas → Motor de IA para activar a Nubi.';
       onChunk(msg);
       return msg;
     }

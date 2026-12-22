@@ -2105,31 +2105,17 @@ export default function POSPage() {
     }
   };
 
-  /** Sends the invoice safely through local WhatsApp Desktop (via Nubi Desktop or OS link). */
+  /** Opens WhatsApp Web directly with the invoice text and PNG copied to clipboard. */
   const deliverInvoiceWhatsApp = async (saleId: string, phone: string, data: ReceiptData) => {
-    const toastId = toast.loading(`Abriendo WhatsApp Desktop para ${data.clientName}…`);
+    const toastId = toast.loading(`Abriendo WhatsApp Web para ${data.clientName}…`);
     try {
       const result = await sendInvoiceWhatsApp(saleId, phone, data, invoiceDesign, invoiceBusiness);
       setSalesHistory((prev) => prev.map((s) => (s.id === saleId ? { ...s, ...result } : s)));
-      if (result.deliveryMode === "desktop-auto") {
-        toast.success(`Nubi envió la factura por WhatsApp Desktop a ${data.clientName}`, { id: toastId });
-      } else if (result.needsAccessibility) {
-        toast.success(`Chat abierto e imagen copiada · presiona Cmd+V y Enter`, {
-          id: toastId,
-          description: "Activa Accesibilidad en Syncro POS para que Nubi pegue y envíe solo.",
-          action: {
-            label: "Activar permiso",
-            onClick: () => (window as any).electron?.nubiDesktop?.requestAccessibility?.(),
-          },
-          duration: 10000,
-        });
-      } else {
-        toast.success(`Chat abierto en WhatsApp con imagen lista para ${data.clientName}`, {
-          id: toastId,
-          description: "Imagen del comprobante copiada al portapapeles (Ctrl+V / Cmd+V y Enter).",
-          duration: 7000,
-        });
-      }
+      toast.success(`Chat abierto en WhatsApp con imagen lista para ${data.clientName}`, {
+        id: toastId,
+        description: "Imagen del comprobante copiada al portapapeles (Ctrl+V / Cmd+V y Enter).",
+        duration: 7000,
+      });
     } catch (e) {
       setSalesHistory((prev) => prev.map((s) => (s.id === saleId ? { ...s, whatsappInvoiceStatus: "FAILED" } : s)));
       toast.error("No se pudo abrir WhatsApp", {

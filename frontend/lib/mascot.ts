@@ -4,18 +4,6 @@ import { useEffect, useSyncExternalStore } from "react";
 import { apiFetch } from "@/lib/api";
 
 /** What the merchant tunes in Configuración → Mascota (mirrors the backend defaults). */
-export type ArmVoiceId = "custom_nubi" | "verity_es" | "verity" | "chica" | "fernando" | "adam";
-export type VoiceSensitivity = "strict" | "balanced" | "flexible";
-
-export const ARM_VOICES: { id: ArmVoiceId; label: string; desc: string }[] = [
-  { id: "custom_nubi", label: "Voz Principal Nubi (dc0746cd · Activa)", desc: "Voz personalizada seleccionada en Fish Audio" },
-  { id: "verity_es", label: "Verity Español", desc: "Voz femenina amigable y segura para asistentes" },
-  { id: "verity", label: "Verity (#1 Conversacional)", desc: "Voz femenina expresiva y enérgica" },
-  { id: "chica", label: "Chica (Joven y clara)", desc: "Voz española brillante y ágil" },
-  { id: "fernando", label: "Fernando Martínez", desc: "Voz masculina amigable de Syncro" },
-  { id: "adam", label: "Adam Ejecutivo", desc: "Voz masculina profesional y serena" },
-];
-
 export type MascotSettings = {
   visible: boolean;
   roam: boolean;
@@ -33,14 +21,7 @@ export type MascotSettings = {
   aboutMe: string;
   memory: boolean;
   armEnabled: boolean;
-  armTapMode: "direct" | "chat";
-  armVoice: ArmVoiceId;
-  armContinuous: boolean;
-  armVoiceGuard: boolean;
-  armVoiceSensitivity: VoiceSensitivity;
-  armGuardIntentFilter: boolean;
   armAutoExecute: boolean;
-  armProactiveVoice: boolean;
   armWebSearch: boolean;
   armAutoAccounting: boolean;
   armAutoWhatsappCrm: boolean;
@@ -63,14 +44,7 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   aboutMe: "",
   memory: true,
   armEnabled: true,
-  armTapMode: "direct",
-  armVoice: "custom_nubi",
-  armContinuous: true,
-  armVoiceGuard: false,
-  armVoiceSensitivity: "balanced",
-  armGuardIntentFilter: true,
   armAutoExecute: true,
-  armProactiveVoice: true,
   armWebSearch: true,
   armAutoAccounting: true,
   armAutoWhatsappCrm: true,

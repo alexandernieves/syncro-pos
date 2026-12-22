@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { IconBrain, IconBrandWhatsapp, IconCheck, IconCopy, IconLoader2, IconSparkles, IconTrash, IconVolume } from "@tabler/icons-react";
+import { IconBrain, IconBrandWhatsapp, IconCheck, IconCopy, IconLoader2, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -11,8 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SyncroAvatar } from "@/components/syncro-avatar";
-import { type MascotSettings, type VoiceSensitivity, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
-import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
+import { type MascotSettings, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
 import { openWaDirectChat } from "@/components/mascot/nubi-worker-dashboard-card";
 
 const LEVELS = [
@@ -130,40 +129,6 @@ export function MascotSettingsPanel() {
     return <div className="flex justify-center py-20 text-muted-foreground"><IconLoader2 className="animate-spin" /></div>;
   }
 
-  const [testingAudio, setTestingAudio] = useState(false);
-
-  const testFishAudioVoice = async () => {
-    if (testingAudio) return;
-    setTestingAudio(true);
-    try {
-      const res = await apiFetch("/ai-agent/tts", {
-        method: "POST",
-        body: JSON.stringify({
-          text: `Hola, soy ${settings?.name || "Nubi"} y ya puedes hablar conmigo directo por voz.`,
-          voice: "custom_nubi",
-          compact: true,
-          armMode: false,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        toast.error(err?.error || err?.message || `No se pudo generar la voz (HTTP ${res.status})`);
-        return;
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      audio.onerror = () => URL.revokeObjectURL(url);
-      await audio.play();
-      toast.success("Audio reproducido correctamente");
-    } catch (e: any) {
-      toast.error(e?.message || "No se pudo reproducir la voz de Nubi");
-    } finally {
-      setTestingAudio(false);
-    }
-  };
-
   const runWorkerNow = async () => {
     if (runningWorker) return;
     setRunningWorker(true);
@@ -216,17 +181,17 @@ export function MascotSettingsPanel() {
       {/* Who it is */}
       <div className="flex items-center gap-5 rounded-3xl border bg-gradient-to-br from-card to-muted/40 p-5">
         <button type="button" onClick={() => setPreview((p) => !p)} className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary" title="Tócalo">
-          <SyncroAvatar size={110} emotion={preview ? "happy" : undefined} outfit={preview && isChristmasSeason() ? favouriteOutfit() : "none"} orbState={preview && settings.armEnabled !== false && !rolledBack ? "reasoning" : null} />
+          <SyncroAvatar size={110} emotion={preview ? "happy" : undefined} outfit={preview && isChristmasSeason() ? favouriteOutfit() : "none"} />
         </button>
         <div className="min-w-0">
           <h2 className="text-xl font-semibold">{name}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Tu asistente y trabajador digital en Syncro. Te acompaña en pantalla, habla contigo por voz y ejecuta tareas del negocio por ti.
+            Tu asistente y trabajador digital en Syncro. Tócalo o presiona Alt+Espacio para escribirle órdenes, pegar imágenes o delegarle tareas del negocio.
           </p>
         </div>
       </div>
 
-      <Section title="Trabajador Digital Nubi" description="Activa o desactiva al instante el asistente de voz y automatización sin afectar tus datos.">
+      <Section title="Trabajador Digital Nubi" description="Activa o desactiva al instante el asistente inteligente sin afectar tus datos.">
         <Row title="Asistente y trabajador digital" description="Si lo apagas, vuelve a ser solo el botón clásico de soporte." htmlFor="m-arm">
           <Switch
             id="m-arm"
@@ -239,88 +204,20 @@ export function MascotSettingsPanel() {
             }}
           />
         </Row>
-        <Row title="Al tocar a Nubi o presionar Alt+Espacio" description="Habla directo al instante con clic o Alt+Espacio, sin ruido de fondo." htmlFor="m-arm-tap">
-          <Choice
-            id="m-arm-tap"
-            value={settings.armTapMode || "direct"}
-            onChange={(v) => save({ armTapMode: v as "direct" | "chat" }, "Modo al tocar actualizado")}
-            options={[
-              { value: "direct", label: "Voz directa (Alt+Espacio / toque)" },
-              { value: "chat", label: "Abrir chat completo" },
-            ]}
-          />
-        </Row>
-        <Row title="Voz de Nubi" description="Voz oficial usada cuando Nubi te habla dentro del punto de venta." htmlFor="m-arm-voice">
-          <Button
-            id="m-arm-voice"
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={testingAudio || !settings.visible}
-            onClick={() => void testFishAudioVoice()}
-          >
-            <IconVolume size={14} />
-            {testingAudio ? "Reproduciendo..." : "Probar audio"}
-          </Button>
-        </Row>
-        <Row title="Conversación continua (sin volver a tocarlo)" description="Al terminar de hablar, Nubi deja el micrófono abierto 6 segundos para seguir conversando o confirmar acciones por voz." htmlFor="m-arm-continuous">
-          <Switch
-            id="m-arm-continuous"
-            checked={settings.armContinuous !== false}
-            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
-            onCheckedChange={(v) => save({ armContinuous: v }, v ? "Conversación continua activada" : "Conversación continua apagada")}
-          />
-        </Row>
-        <Row title="Escucha autónoma 24/7 por Huella Vocal (opcional)" description="Ideal solo en oficinas silenciosas o con diadema. En mostradores con ruido usa toque o Alt+Espacio para respuesta en ~2 s." htmlFor="m-arm-guard">
-          <Switch
-            id="m-arm-guard"
-            checked={!!settings.armVoiceGuard}
-            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
-            onCheckedChange={(v) => save({ armVoiceGuard: v }, v ? "Escucha autónoma 24/7 activada" : "Modo rápido por toque / Alt+Espacio")}
-          />
-        </Row>
-        <Row title="Oído y sensibilidad en mostrador" description="Calibración entre voz bajita cercana y rechazo de ruido o voces ajenas en caja." htmlFor="m-arm-sensitivity">
-          <Choice
-            id="m-arm-sensitivity"
-            value={settings.armVoiceSensitivity || "balanced"}
-            onChange={(v) => save({ armVoiceSensitivity: v as VoiceSensitivity }, "Sensibilidad de voz actualizada")}
-            options={[
-              { value: "balanced", label: "Balanceado (54% · Rec.)" },
-              { value: "flexible", label: "Oído potente / Voz baja (46%)" },
-              { value: "strict", label: "Caja ruidosa / Estricto (62%)" },
-            ]}
-          />
-        </Row>
-        <Row title="Ignorar charla con clientes" description="En Modo Guardia, si hablas con un cliente sobre otra cosa (bolsas, saludo casual), Nubi permanece en silencio." htmlFor="m-arm-intent">
-          <Switch
-            id="m-arm-intent"
-            checked={settings.armGuardIntentFilter !== false}
-            disabled={!settings.armVoiceGuard}
-            onCheckedChange={(v) => save({ armGuardIntentFilter: v }, v ? "Filtro de charla con clientes activo" : "Responderá cualquier frase tuya")}
-          />
-        </Row>
-        <Row title="Ejecución directa al dar orden clara" description="Con tu voz autorizada, Nubi ejecuta ventas, gastos, cambios de precio o imágenes de una vez sin preguntarte dos veces (salvo eliminaciones o cierres)." htmlFor="m-arm-autoexec">
+        <Row title="Ejecución directa al dar orden" description="Al enviar una instrucción escrita, Nubi registra ventas, gastos, cambios de precio o imágenes de una vez (salvo eliminaciones)." htmlFor="m-arm-autoexec">
           <Switch
             id="m-arm-autoexec"
             checked={settings.armAutoExecute !== false}
             disabled={!settings.visible || settings.armEnabled === false || rolledBack}
-            onCheckedChange={(v) => save({ armAutoExecute: v }, v ? "Ejecución directa activada" : "Pedirá confirmación en todo")}
+            onCheckedChange={(v) => save({ armAutoExecute: v }, v ? "Ejecución directa activada" : "Pedirá confirmación antes de ejecutar")}
           />
         </Row>
-        <Row title="Iniciativa proactiva por voz" description="Si Nubi detecta caja abierta muchas horas, stock agotado o deudas vencidas, te avisa por voz y te pregunta si deseas actuar." htmlFor="m-arm-proactive">
-          <Switch
-            id="m-arm-proactive"
-            checked={settings.armProactiveVoice !== false}
-            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
-            onCheckedChange={(v) => save({ armProactiveVoice: v }, v ? "Iniciativa proactiva activada" : "Iniciativa proactiva apagada")}
-          />
-        </Row>
-        <Row title="Navegación autónoma en internet" description="Nubi decide por criterio propio cuándo buscar en internet en tiempo real (tendencias, precios, ideas para tu negocio) y cuándo usar solo su IA." htmlFor="m-arm-web">
+        <Row title="Búsqueda autónoma en internet" description="Nubi decide cuándo buscar en internet en tiempo real (tendencias, precios, imágenes o ideas para tu negocio)." htmlFor="m-arm-web">
           <Switch
             id="m-arm-web"
             checked={settings.armWebSearch !== false}
             disabled={!settings.visible || settings.armEnabled === false || rolledBack}
-            onCheckedChange={(v) => save({ armWebSearch: v }, v ? "Navegación autónoma en internet activada" : "Solo IA local y datos del negocio")}
+            onCheckedChange={(v) => save({ armWebSearch: v }, v ? "Búsqueda en internet activada" : "Solo datos locales del negocio")}
           />
         </Row>
         <Row title="Contabilidad autónoma al día" description="Cada 15 min concilia en segundo plano ventas sin asiento contable y sincroniza la tasa BCV sin interrumpir al cajero." htmlFor="m-arm-accounting">
@@ -331,7 +228,7 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => save({ armAutoAccounting: v }, v ? "Conciliación contable autónoma activada" : "Contabilidad autónoma pausada")}
           />
         </Row>
-        <Row title="CRM y cobranza autónoma por WhatsApp" description="Hace seguimiento a deudas vencidas en horario laboral (8 a. m.–8 p. m.) o deja borradores listos si WhatsApp está desconectado." htmlFor="m-arm-wacrm">
+        <Row title="CRM y cobranza autónoma por WhatsApp" description="Hace seguimiento a deudas vencidas en horario laboral (8 a. m.–8 p. m.) y prepara mensajes listos para enviar en 1 clic." htmlFor="m-arm-wacrm">
           <Switch
             id="m-arm-wacrm"
             checked={settings.armAutoWhatsappCrm !== false}
@@ -339,7 +236,6 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => save({ armAutoWhatsappCrm: v }, v ? "CRM autónomo de WhatsApp activado" : "CRM autónomo de WhatsApp pausado")}
           />
         </Row>
-        <VoiceBiometricsCard sensitivity={(settings.armVoiceSensitivity || "balanced") as VoiceSensitivity} />
         {raasUsage && (
           <div className="space-y-3 px-5 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

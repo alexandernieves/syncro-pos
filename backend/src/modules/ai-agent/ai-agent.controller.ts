@@ -99,13 +99,9 @@ export class AiAgentController {
     @Body('webSearch') webSearch?: boolean,
     @Body('route') route?: string,
     @Body('voiceMode') voiceMode?: boolean,
-    @Body('armMode') armMode?: boolean,
   ): Promise<any> {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
-    if ((voiceMode || armMode) && businessId && !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
-      throw new ForbiddenException('Debes registrar tu huella vocal primero para comunicarte con Nubi.');
-    }
     return this.aiAgentService.chat(userId, businessId, message, sessionId || 'default', branchId, isAdsMode, webSearch, route, !!voiceMode);
   }
 
@@ -133,17 +129,6 @@ export class AiAgentController {
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
-
-    if ((voiceMode || armMode) && businessId && !(await this.voiceBiometrics.hasActiveProfile(businessId))) {
-      res.write(`data: ${JSON.stringify({
-        done: true,
-        requiresEnrollment: true,
-        message: '🔒 Registra tu huella vocal primero en Configuración → Mascota para comunicarte con Nubi.',
-        action: null,
-      })}\n\n`);
-      res.end();
-      return;
-    }
 
     if (isAdsMode) {
       await this.aiAgentService.adsChatStream(
@@ -199,7 +184,9 @@ export class AiAgentController {
         (phase, detail) => {
           res.write(`data: ${JSON.stringify({ phase, detail })}\n\n`);
         },
-        !!voiceMode
+        !!voiceMode,
+        screenshot || null,
+        !!armMode,
       );
     }
   }
