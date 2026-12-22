@@ -116,6 +116,8 @@ export class AiAgentService {
   private readonly geminiModelsCache = new Map<string, { at: number; models: string[] }>();
   private readonly deprecatedGeminiModels = new Set<string>();
   private readonly businessContextCache = new Map<string, { at: number; data: BusinessContext }>();
+  private workingGeminiModel: string | null = null;
+  private readonly workingFishAttempts = new Map<string, { refId?: string; model?: string; at: number }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -346,15 +348,15 @@ export class AiAgentService {
             }
           });
 
-      // 8.5 Direct Autonomous Execution for unambiguous authorized voice orders (non-destructive)
+      // 8.5 Direct Autonomous Execution for unambiguous authorized voice orders (close_shift included when ordered/confirmed by voice)
       let finalMessage = message;
       let finalAction: AgentAction | null = action;
       let autoExecuted = false;
       if (
         action &&
-        action.autoExecute === true &&
+        action.autoExecute !== false &&
         voiceMode &&
-        !['delete_product', 'close_shift', 'navigate', 'info'].includes(action.type)
+        !['delete_product', 'navigate', 'info'].includes(action.type)
       ) {
         const enrolledVoiceCount = await this.prisma.voiceProfile.count({ where: { businessId, enabled: true } }).catch(() => 0);
         const armAutoExecute = mascotSettings.armAutoExecute !== false;
@@ -863,7 +865,9 @@ export class AiAgentService {
           }
 
           const expectedCash = activeShift.openingBalance + cashPayments;
-          const reportedCash = action.data.reportedCash;
+          const rawRep = action.data?.reportedCash;
+          const parsedRep = rawRep !== undefined && rawRep !== null && rawRep !== '' ? Number(rawRep) : NaN;
+          const reportedCash = Number.isFinite(parsedRep) ? parsedRep : expectedCash;
           const difference = reportedCash - expectedCash;
 
           await (this.prisma as any).shift.update({
@@ -1739,8 +1743,8 @@ Tu misión es:
 - NUNCA uses emojis ni caracteres especiales (sin ✅ ❌ 💰 📊 ni similares) — tus respuestas deben ser texto limpio legible en voz alta
 - No uses asteriscos ni markdown de formato; escribe en texto plano con puntos o guiones para listas
 - EJECUCIÓN DIRECTA SIN FASTIDIAR ("autoExecute"):
-  * Si el usuario te da una orden directa y completa con todos los datos necesarios (ej: "Nubi vende 2 Coca Colas por pago móvil", "registra un gasto de 10 dólares en hielo", "cambia el precio del Colgate a 3 dólares", "búscale una imagen a la harina", "crea la categoría Bebidas", "actualiza la tasa BCV", "anota un abono de 20 dólares a María", "crea el producto...", "dile al desarrollador en soporte que necesitamos..."), incluye "autoExecute": true dentro del JSON \`\`\`action\`\`\` y responde en presente directo como "Correcto, enseguida registro esa venta" o "Listo, enseguida le escribo al desarrollador". El sistema la ejecutará automáticamente en el acto sin volver a preguntarle.
-  * Pon "autoExecute": false para "delete_product", "close_shift", o cuando TÚ propones una mejora/idea nueva al comerciante con "contact_support" esperando que te confirme antes de enviarla al desarrollador.
+  * Si el usuario te da una orden directa y completa o confirma cerrar caja (ej: "Nubi vende 2 Coca Colas por pago móvil", "registra un gasto de 10 dólares en hielo", "cambia el precio del Colgate a 3 dólares", "búscale una imagen a la harina", "crea la categoría Bebidas", "actualiza la tasa BCV", "anota un abono de 20 dólares a María", "cierra la caja", "sí, ciérrala", "dile al desarrollador en soporte que necesitamos..."), incluye "autoExecute": true dentro del JSON \`\`\`action\`\`\` y responde en presente directo como "Listo, caja cerrada" o "Listo, venta registrada". El sistema la ejecutará inmediatamente sin mostrar botones.
+  * Pon "autoExecute": false ÚNICAMENTE para "delete_product", o cuando TÚ propones una mejora nueva al comerciante con "contact_support" esperando su sí por voz.
   * Si falta un dato clave (ej: no indicó método de pago, hay ambigüedad entre productos o no dijo cuánto efectivo contó al cerrar caja), NO generes \`\`\`action\`\`\` todavía; pregúntale brevemente por voz qué falta.
   * Para "navigate" abre la pantalla directo sin pedir confirmación.
 - NAVEGACIÓN AUTÓNOMA EN INTERNET (CRITERIO PROPIO):
@@ -2027,6 +2031,9 @@ ${otherInfo}`;
     if (status === 404) {
       this.deprecatedGeminiModels.add(model);
       this.geminiModelsCache.clear();
+      if (this.workingGeminiModel === model) this.workingGeminiModel = null;
+    } else if (status === 429 || status === 503) {
+      if (this.workingGeminiModel === model) this.workingGeminiModel = null;
     }
   }
 
@@ -2099,10 +2106,13 @@ ${otherInfo}`;
       'gemini-2.5-flash-lite',
       'gemini-2.5-flash',
     ];
-    return Array.from(new Set([...discovered, ...defaults]))
+    const ordered = Array.from(new Set([...discovered, ...defaults]))
       .filter((m) => !this.deprecatedGeminiModels.has(m))
-      .sort((a, b) => this.rankGeminiModel(a, preferLite) - this.rankGeminiModel(b, preferLite))
-      .slice(0, 8);
+      .sort((a, b) => this.rankGeminiModel(a, preferLite) - this.rankGeminiModel(b, preferLite));
+    if (preferLite && this.workingGeminiModel && !this.deprecatedGeminiModels.has(this.workingGeminiModel)) {
+      return Array.from(new Set([this.workingGeminiModel, ...ordered])).slice(0, 8);
+    }
+    return ordered.slice(0, 8);
   }
 
   private queryNeedsWebSearch(userMessage: string): boolean {
@@ -2268,6 +2278,7 @@ ${otherInfo}`;
           processLine(buffer);
         }
         if (fullText.trim()) {
+          if (!useSearch) this.workingGeminiModel = model;
           if (businessId) {
             const inRate = model.includes('lite') ? 0.1 / 1e6 : 0.3 / 1e6;
             const outRate = model.includes('lite') ? 0.4 / 1e6 : 2.5 / 1e6;
@@ -2630,14 +2641,24 @@ ${otherInfo}`;
         return cached.buf;
       }
 
-      const attempts: Array<{ refId?: string; model?: string }> = [
+      const fishCacheKey = `${fishKey.slice(-6)}:${primaryRefId}`;
+      const cachedWorking = this.workingFishAttempts.get(fishCacheKey);
+      const baseAttempts: Array<{ refId?: string; model?: string }> = [
         { refId: primaryRefId, model: 's1' },
       ];
       if (primaryRefId !== fishVoices.verity_es) {
-        attempts.push({ refId: fishVoices.verity_es, model: 's1' });
+        baseAttempts.push({ refId: fishVoices.verity_es, model: 's1' });
       }
-      attempts.push({ refId: undefined, model: 's1' });
-      attempts.push({ refId: undefined, model: undefined });
+      baseAttempts.push({ refId: undefined, model: 's1' });
+      baseAttempts.push({ refId: undefined, model: undefined });
+
+      const attempts: Array<{ refId?: string; model?: string }> =
+        cachedWorking && Date.now() - cachedWorking.at < 15 * 60_000
+          ? [
+              { refId: cachedWorking.refId, model: cachedWorking.model },
+              ...baseAttempts.filter((a) => a.refId !== cachedWorking.refId || a.model !== cachedWorking.model),
+            ]
+          : baseAttempts;
 
       for (const att of attempts) {
         try {
@@ -2656,12 +2677,13 @@ ${otherInfo}`;
             method: 'POST',
             headers,
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(35_000),
+            signal: AbortSignal.timeout(15_000),
           });
 
           if (fishRes.ok) {
             const buf = Buffer.from(await fishRes.arrayBuffer());
             if (buf.length > 0) {
+              this.workingFishAttempts.set(fishCacheKey, { refId: att.refId, model: att.model, at: Date.now() });
               if (this.ttsCache.size >= TTS_CACHE_MAX) {
                 const firstKey = this.ttsCache.keys().next().value;
                 if (firstKey) this.ttsCache.delete(firstKey);
@@ -2835,6 +2857,327 @@ ${otherInfo}`;
       }
     }
     return { text: '', error: lastError || 'No se pudo transcribir' };
+  }
+
+  private buildVoiceMultimodalPrompt(
+    context: BusinessContext,
+    options: {
+      route?: string;
+      proactiveContext?: string;
+      guardMode: boolean;
+      allowWebSearch: boolean;
+      armAutoExecute: boolean;
+    },
+  ): string {
+    const shiftLine = context.activeShift
+      ? `Turno ABIERTO desde ${context.activeShift.openedAtFormatted} (${context.activeShift.branch?.name || 'Principal'}), fondo $${context.activeShift.openingBalance?.toFixed(2)}, efectivo esperado $${context.activeShift.expectedCash?.toFixed(2)}.`
+      : 'Sin turno abierto.';
+    const rateLine = context.settings
+      ? `Negocio: ${context.settings.businessName || 'Syncro POS'} | Tasa BCV USD: ${Number(context.settings.exchangeRate || 0).toFixed(2)} Bs | EUR: ${Number(context.settings.exchangeRateEur || 0).toFixed(2)} Bs.`
+      : '';
+    const salesLine = `Hoy: ${context.todayStats.totalSales} ventas por $${context.todayStats.totalRevenue?.toFixed(2)} (${JSON.stringify(context.todayStats.byPaymentMethod)}). Balance contable: $${context.accountingStats.recentBalance?.toFixed(2)}. Bajo stock: ${context.lowStockStats?.totalLowStock || 0} alertas.`;
+
+    const catalog = (context.products || [])
+      .slice(0, 35)
+      .map(
+        (p) =>
+          `${p.name}[${p.id}]:${(p.variants || [])
+            .slice(0, 3)
+            .map((v: any) => `${v.name}(${v.id},$${v.price},stk:${v.stock})`)
+            .join('|')}`,
+      )
+      .join('; ');
+    const clients = (context.clients || [])
+      .slice(0, 20)
+      .map((c) => `${c.name}[${c.id},deuda:$${Number(c.currentDebt || 0).toFixed(2)}]`)
+      .join('; ');
+    const cats = (context.categories || []).slice(0, 20).map((c) => `${c.name}[${c.id}]`).join('; ');
+    const sups = (context.suppliers || []).slice(0, 15).map((s) => `${s.name}[${s.id}]`).join('; ');
+
+    return `Eres Nubi, trabajador operativo ARM por voz de Syncro POS (español venezolano). Escucha el audio WAV del usuario autorizado y responde EN UNA SOLA SALIDA ultracorta (máximo 1-2 frases, <150 caracteres, SIN emojis ni markdown).
+
+FILTROS DE VOZ:
+- Si solo dijo una llamada corta sin orden ("Nubi", "Oye Nubi", "¿Me escuchas?"), responde exactamente: DESPERTAR_NUBI
+${options.guardMode ? '- Si es obvio e inequívoco que habla con un cliente del mostrador ("tome su vuelto", "¿lleva bolsa?"), responde exactamente: CHARLA_EXTERNA\n' : ''}- Si solo hay ruido/TV sin palabras dirigidas a ti, responde exactamente: SIN_VOZ
+${options.allowWebSearch ? '- Si necesita búsqueda real en internet/noticias/precios externos que no están abajo, responde: WEB_SEARCH: <consulta corta>\n' : ''}${options.proactiveContext ? `- CONTEXTO PREVIO (tú preguntaste): "${options.proactiveContext}". Si responde afirmativamente ("sí", "dale", "ciérrala", "hazlo"), EJECUTA esa acción inmediatamente con "autoExecute": true.\n` : ''}${options.route ? `- Pantalla actual: ${options.route}\n` : ''}
+DATOS EN VIVO:
+${rateLine}
+${shiftLine}
+${salesLine}
+Productos: ${catalog || 'N/A'}
+Clientes: ${clients || 'N/A'}
+Categorías: ${cats || 'N/A'}
+Proveedores: ${sups || 'N/A'}
+
+EJECUCIÓN INMEDIATA:
+- Si pide o confirma una acción (ventas, gastos, ingresos, cerrar caja, crear/editar producto, buscar imagen, crear cliente, abono, tasa BCV, soporte, abrir pantalla), genera al final el bloque \`\`\`action\`\`\` con "autoExecute": ${options.armAutoExecute ? 'true' : 'false'} y confirma en presente/pasado corto ("Listo, caja cerrada", "Listo, venta registrada").
+- Para close_shift: si no dijo el monto exacto contado, usa expectedCash (${context.activeShift?.expectedCash?.toFixed(2) ?? 0}) en reportedCash y ciérrala de una vez con "autoExecute": true.
+- Solo pon "autoExecute": false si pide delete_product o si TÚ sugieres contactar soporte sin confirmación.
+Tipos: register_expense(description,amount,category), register_income(description,amount,category), close_shift(reportedCash), create_category(name), create_supplier(name), create_product(name,price,cost,stock,minStock,imageSearchQuery), edit_product(productId,price,cost,stock,name,imageSearchQuery), delete_product(productId,productName), create_sale(items:[{variantId,quantity}],paymentMethod:CASH|CARD|TRANSFER|PAGO_MOVIL|BINANCE|ZINLI|PAYPAL|CREDIT|WALLET,currency:USD|VES|EUR|COP,clientId), create_client(name,phone,documentId), edit_client(clientId,phone), register_client_payment(clientId,amount,notes), sync_bcv_rate(), contact_support(subject,message,category), navigate(path:/dashboard|/pos|/dashboard/inventario|/dashboard/clientes|/dashboard/productos|/dashboard/contabilidad|/dashboard/contabilidad/gastos|/dashboard/contabilidad/tasas|/dashboard/contabilidad/turnos|/dashboard/soporte|/dashboard/configuracion?section=mascota).`;
+  }
+
+  /**
+   * Single-pass multimodal voice turn: Audio -> Gemini (answer + action) -> autoExecute -> Fish Audio TTS.
+   * Cuts total latency from ~21s down to ~2-3s by avoiding separate STT + LLM + TTS HTTP waterfalls.
+   */
+  async processVoiceTurn(params: {
+    userId: string;
+    businessId: string;
+    audioBase64: string;
+    sessionId: string;
+    branchId?: string;
+    route?: string;
+    voiceKey?: string;
+    guardMode: boolean;
+    proactiveContext?: string;
+  }): Promise<{
+    message: string;
+    action: AgentAction | null;
+    autoExecuted: boolean;
+    audioBase64?: string;
+    ttsError?: string;
+    wakeOnly?: boolean;
+    ignored?: string;
+    error?: string;
+  }> {
+    const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
+    if (!geminiKey) {
+      return {
+        message: '⚠️ Configura GEMINI_API_KEY en Syncro Finanzas → Motor de IA.',
+        action: null,
+        autoExecuted: false,
+        error: 'Falta GEMINI_API_KEY',
+      };
+    }
+
+    const cleanData = params.audioBase64.includes(',') ? params.audioBase64.split(',').pop() || '' : params.audioBase64;
+    if (!cleanData) {
+      return { message: '', action: null, autoExecuted: false, ignored: 'no_speech' };
+    }
+
+    const [context, history, mascotProfile] = await Promise.all([
+      this.getBusinessContext(params.userId, params.businessId),
+      this.getHistory(params.businessId, params.userId, params.sessionId, 4, true),
+      this.prisma.mascotProfile.findUnique({ where: { userId: params.userId }, select: { settings: true } }).catch(() => null),
+    ]);
+
+    const mascotSettings = (mascotProfile?.settings as any) || {};
+    const allowWebSearch = mascotSettings.armWebSearch !== false;
+    const armAutoExecute = mascotSettings.armAutoExecute !== false;
+
+    const voicePrompt = this.buildVoiceMultimodalPrompt(context, {
+      route: params.route,
+      proactiveContext: params.proactiveContext,
+      guardMode: params.guardMode,
+      allowWebSearch,
+      armAutoExecute,
+    });
+
+    const historyContents = history
+      .slice(-4)
+      .map((m) => ({
+        role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+        parts: [{ text: String(m.content || '').trim() }],
+      }))
+      .filter((m) => m.parts[0].text && !m.parts[0].text.startsWith('⚠️'));
+    while (historyContents.length > 0 && historyContents[0].role !== 'user') historyContents.shift();
+
+    const contents: any[] = [
+      ...historyContents,
+      {
+        role: 'user',
+        parts: [
+          { text: 'Escucha y responde o ejecuta lo pedido.' },
+          { inlineData: { mimeType: 'audio/wav', data: cleanData } },
+        ],
+      },
+    ];
+
+    const candidates = await this.getGeminiCandidateModels(geminiKey, true);
+    let rawOutput = '';
+    let lastError = '';
+
+    for (const model of candidates) {
+      if (this.deprecatedGeminiModels.has(model)) continue;
+      try {
+        const generationConfig: Record<string, any> = { maxOutputTokens: 340, temperature: 0.2 };
+        const tc = this.buildThinkingConfig(model, true);
+        if (tc) generationConfig.thinkingConfig = tc;
+        const body = {
+          systemInstruction: { parts: [{ text: voicePrompt }] },
+          contents,
+          generationConfig,
+        };
+        let res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(18_000),
+          },
+        );
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          if (res.status === 400 && /thinking/i.test(errText) && generationConfig.thinkingConfig) {
+            delete generationConfig.thinkingConfig;
+            res = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(18_000),
+              },
+            );
+          }
+          if (!res.ok) {
+            this.markGeminiModelStatus(model, res.status);
+            lastError = `HTTP ${res.status} (${model})${errText ? `: ${errText.slice(0, 120)}` : ''}`;
+            continue;
+          }
+        }
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('').trim() || '';
+        if (text) {
+          this.workingGeminiModel = model;
+          rawOutput = text;
+          if (data?.usageMetadata) {
+            const inRate = model.includes('lite') ? 0.1 / 1e6 : 0.3 / 1e6;
+            const outRate = model.includes('lite') ? 0.4 / 1e6 : 2.5 / 1e6;
+            const inTok = Number(data.usageMetadata.promptTokenCount ?? 400) || 400;
+            const outTok = Number(data.usageMetadata.candidatesTokenCount ?? 60) || 60;
+            void this.recordRaasUsage(params.businessId, {
+              geminiCalls: 1,
+              inputTokens: inTok,
+              outputTokens: outTok,
+              geminiCostUsd: inTok * inRate + outTok * outRate,
+            });
+          }
+          break;
+        }
+      } catch (err: any) {
+        lastError = `${model}: ${err?.message || 'error'}`;
+      }
+    }
+
+    if (!rawOutput) {
+      return {
+        message: `⚠️ Google Gemini no pudo responder (${lastError || 'error temporal'}).`,
+        action: null,
+        autoExecuted: false,
+        error: lastError || 'No se pudo procesar tu voz',
+      };
+    }
+
+    if (/^despertar[_\s-]?nubi$/i.test(rawOutput)) {
+      return { message: '', action: null, autoExecuted: false, wakeOnly: true };
+    }
+    if (/^charla[_\s-]?externa$/i.test(rawOutput)) {
+      return { message: '', action: null, autoExecuted: false, ignored: 'external_chatter' };
+    }
+    if (/^sin[_\s-]?voz$/i.test(rawOutput)) {
+      return { message: '', action: null, autoExecuted: false, ignored: 'no_speech' };
+    }
+
+    const webMatch = rawOutput.match(/^WEB_SEARCH:\s*(.+)$/i);
+    if (webMatch && allowWebSearch) {
+      const searchQ = webMatch[1].trim();
+      const grounded = await this.callGeminiStream(
+        'Eres Nubi, asistente de voz de Syncro POS. Responde en 1-2 frases muy cortas (<150 chars), texto plano sin emojis ni markdown.',
+        history,
+        searchQ,
+        () => undefined,
+        geminiKey,
+        params.businessId,
+        true,
+        true,
+      );
+      if (grounded.text) rawOutput = grounded.text;
+    }
+
+    const { message, action } = this.parseResponse(rawOutput);
+    let finalMessage = message;
+    let finalAction: AgentAction | null = action;
+    let autoExecuted = false;
+
+    // Save chat turn asynchronously so DB write doesn't block response
+    const persistTurn = async () => {
+      if (params.sessionId !== 'default') {
+        const exists = await this.prisma.aiChatSession.findUnique({ where: { id: params.sessionId }, select: { id: true } });
+        if (!exists) {
+          await this.prisma.aiChatSession
+            .create({
+              data: {
+                id: params.sessionId,
+                businessId: params.businessId,
+                userId: params.userId,
+                title: 'Voz directa Nubi',
+                branchId: params.branchId,
+              },
+            })
+            .catch(() => undefined);
+        }
+      }
+      await this.prisma.aiChatMessage
+        .createMany({
+          data: [
+            { businessId: params.businessId, userId: params.userId, sessionId: params.sessionId, role: 'user', content: '[AUDIO]Orden de voz' },
+            {
+              businessId: params.businessId,
+              userId: params.userId,
+              sessionId: params.sessionId,
+              role: 'assistant',
+              content: finalMessage,
+              actionJson: action ? JSON.stringify(action) : null,
+            },
+          ],
+        })
+        .catch(() => undefined);
+    };
+
+    if (
+      action &&
+      armAutoExecute &&
+      !['info', 'navigate'].includes(action.type) &&
+      (action.type !== 'delete_product' || action.autoExecute === true)
+    ) {
+      const execRes = await this.confirmAction(
+        params.userId,
+        params.businessId,
+        params.branchId || '',
+        action,
+        undefined,
+        'AUTO_VOICE',
+      );
+      if (execRes.success) {
+        autoExecuted = true;
+      } else {
+        finalMessage = execRes.message.replace(/^⚠️\s*/, '');
+        finalAction = null;
+      }
+    }
+
+    void persistTurn();
+
+    let audioBase64: string | undefined;
+    let ttsError: string | undefined;
+    if (finalMessage.trim()) {
+      try {
+        const audioBuf = await this.textToSpeech(finalMessage, params.voiceKey, params.businessId, true);
+        audioBase64 = audioBuf.toString('base64');
+      } catch (err: any) {
+        ttsError = err?.message || 'Error generando voz Fish Audio';
+      }
+    }
+
+    return {
+      message: finalMessage,
+      action: finalAction,
+      autoExecuted,
+      audioBase64,
+      ttsError,
+    };
   }
 
   private async recordRaasUsage(

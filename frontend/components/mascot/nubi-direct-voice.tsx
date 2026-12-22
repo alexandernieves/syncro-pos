@@ -7,7 +7,6 @@ import { API_URL } from "@/lib/constants";
 import { type ArmVoiceId, type VoiceSensitivity, useMascotSettings } from "@/lib/mascot";
 import { encodePcmChunksToWavBase64 } from "@/lib/voice-wav";
 import { type OrbState } from "@/components/ui/thinking-orb";
-import { Button } from "@/components/ui/button";
 
 type ArmAction = {
   type:
@@ -43,8 +42,8 @@ type DirectStage =
   | "speaking"
   | "ready";
 
-const AFFIRMATIVE_RE = /^(s[ií]|dale|ok|vale|listo|hazlo|confirma|conf[ií]rmalo|apru[eé]balo|adelante|claro|por favor|ejec[uú]talo)[.!?\s]*$/i;
-const NEGATIVE_RE = /^(no|cancela|canc[eé]lalo|olv[ií]dalo|d[eé]jalo|mejor no)[.!?\s]*$/i;
+const AFFIRMATIVE_RE = /^(s[ií]|dale|ok|vale|listo|hazlo|confirma|conf[ií]rmalo|apru[eé]balo|adelante|claro|ci[eé]rrala|cierra|ejec[uú]talo|por favor)\b/i;
+const NEGATIVE_RE = /^(no|cancela|canc[eé]lalo|olv[ií]dalo|d[eé]jalo|mejor no)\b/i;
 
 /** Soft 2-tone wake chime when Nubi hears the authorized voice summon it autonomously. */
 function playWakeChime() {
@@ -342,65 +341,9 @@ export function NubiDirectVoice() {
   const confirmActionRef = useRef<() => Promise<void>>(async () => {});
   const dismissActionRef = useRef<() => Promise<void>>(async () => {});
 
-  const speakCompact = useCallback(
-    async (text: string, hasAction: boolean) => {
-      const { token } = getAuth();
-      const afterSpeech = () => {
-        if (stageRef.current === "closed") return;
-        if (continuousRef.current) {
-          setDirectStage("ready");
-          broadcastState(hasAction ? "working" : "searching", "happy");
-          followUpTimerRef.current = window.setTimeout(() => {
-            if (stageRef.current === "ready") {
-              startListeningRef.current({ followUp: true });
-            }
-          }, 160);
-        } else {
-          setDirectStage("ready");
-          broadcastState(hasAction ? "working" : "idle", hasAction ? "happy" : undefined);
-          if (!hasAction) scheduleAutoClose(1500);
-        }
-      };
-
-      const cleanText = text.trim();
-      if (!token || !cleanText) {
-        afterSpeech();
-        return;
-      }
-
+  const playMp3Buffer = useCallback(
+    async (arrayBuf: ArrayBuffer, cleanText: string, afterSpeech: () => void) => {
       try {
-        guardPauseRef.current = true;
-        setDirectStage("speaking");
-        broadcastState("using", "happy");
-
-        const res = await fetch(`${API_URL}/ai-agent/tts`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ text: cleanText, voice: voiceKey, compact: true, armMode: true }),
-        });
-
-        if (!res.ok) {
-          const errBody = await res.json().catch(() => null);
-          const msg = errBody?.error || errBody?.message || `Error Fish Audio (HTTP ${res.status})`;
-          if (errBody?.requiresEnrollment) {
-            notifyEnrollmentRequired();
-            return;
-          }
-          toast.error(msg, { duration: 6000 });
-          if (!speakBrowserFallback(cleanText, afterSpeech)) {
-            afterSpeech();
-          }
-          return;
-        }
-
-        const arrayBuf = await res.arrayBuffer();
-        if (!arrayBuf || arrayBuf.byteLength < 64) {
-          toast.error("Fish Audio devolvió un audio vacío.");
-          if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
-          return;
-        }
-
-        // Prefer already-unlocked WebAudio context so autonomous Guard Mode doesn't hit HTMLAudio autoplay restrictions
         const ctx = playbackCtxRef.current;
         if (ctx && ctx.state !== "closed") {
           try {
@@ -452,15 +395,91 @@ export function NubiDirectVoice() {
         const nameErr = String(err?.name || "");
         if (nameErr === "NotAllowedError") {
           toast.info("Haz un clic en Syncro una vez para desbloquear la voz automática de Nubi.", { duration: 4000 });
-        } else {
-          toast.error("No se pudo reproducir el audio de Fish Audio.");
         }
         if (!speakBrowserFallback(cleanText, afterSpeech)) {
           afterSpeech();
         }
       }
     },
-    [broadcastState, notifyEnrollmentRequired, scheduleAutoClose, setDirectStage, voiceKey],
+    [],
+  );
+
+  const speakCompact = useCallback(
+    async (text: string, hasAction: boolean, preloadedBase64?: string, preloadedTtsErr?: string) => {
+      const { token } = getAuth();
+      const afterSpeech = () => {
+        if (stageRef.current === "closed") return;
+        if (continuousRef.current) {
+          setDirectStage("ready");
+          broadcastState(hasAction ? "working" : "searching", "happy");
+          followUpTimerRef.current = window.setTimeout(() => {
+            if (stageRef.current === "ready") {
+              startListeningRef.current({ followUp: true });
+            }
+          }, 160);
+        } else {
+          setDirectStage("ready");
+          broadcastState(hasAction ? "working" : "idle", hasAction ? "happy" : undefined);
+          if (!hasAction) scheduleAutoClose(1500);
+        }
+      };
+
+      const cleanText = text.trim();
+      if (!token || !cleanText) {
+        afterSpeech();
+        return;
+      }
+
+      guardPauseRef.current = true;
+      setDirectStage("speaking");
+      broadcastState("using", "happy");
+
+      if (preloadedBase64) {
+        const bin = atob(preloadedBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        await playMp3Buffer(bytes.buffer, cleanText, afterSpeech);
+        return;
+      }
+
+      if (preloadedTtsErr) {
+        toast.error(preloadedTtsErr, { duration: 5000 });
+        if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_URL}/ai-agent/tts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ text: cleanText, voice: voiceKey, compact: true, armMode: true }),
+        });
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          const msg = errBody?.error || errBody?.message || `Error Fish Audio (HTTP ${res.status})`;
+          if (errBody?.requiresEnrollment) {
+            notifyEnrollmentRequired();
+            return;
+          }
+          toast.error(msg, { duration: 6000 });
+          if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
+          return;
+        }
+
+        const arrayBuf = await res.arrayBuffer();
+        if (!arrayBuf || arrayBuf.byteLength < 64) {
+          toast.error("Fish Audio devolvió un audio vacío.");
+          if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
+          return;
+        }
+        await playMp3Buffer(arrayBuf, cleanText, afterSpeech);
+      } catch {
+        toast.error("No se pudo reproducir el audio de Fish Audio.");
+        if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
+      }
+    },
+    [broadcastState, notifyEnrollmentRequired, playMp3Buffer, scheduleAutoClose, setDirectStage, voiceKey],
   );
 
   const runCommand = useCallback(
@@ -607,25 +626,40 @@ export function NubiDirectVoice() {
     async (chunks: Float32Array[], sampleRate: number, opts?: { followUp?: boolean; viaGuard?: boolean }) => {
       const followUp = !!opts?.followUp;
       const wavBase64 = encodePcmChunksToWavBase64(chunks, sampleRate);
-      if (!wavBase64 || wavBase64.length < 2200) {
+      if (!wavBase64 || wavBase64.length < 2000) {
         finishInteraction();
         return;
       }
 
-      setDirectStage("transcribing");
+      const { token, branchId } = getAuth();
+      if (!token) {
+        finishInteraction();
+        return;
+      }
+
+      clearTimers();
+      stopAudio();
+      guardPauseRef.current = true;
+      setDirectStage("thinking");
       broadcastState("reasoning", "thinking");
 
-      try {
-        const { token } = getAuth();
-        const endpoint = opts?.viaGuard ? "/ai-agent/voice-guard-check" : "/ai-agent/transcribe";
-        const bodyPayload = opts?.viaGuard
-          ? { audio: wavBase64, sensitivity, intentFilter: false }
-          : { audio: wavBase64, mimeType: "audio/wav", sensitivity };
+      const currentProactive = proactiveContextRef.current || undefined;
+      proactiveContextRef.current = null;
 
-        const res = await fetch(`${API_URL}${endpoint}`, {
+      try {
+        const res = await fetch(`${API_URL}/ai-agent/voice-turn`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify(bodyPayload),
+          body: JSON.stringify({
+            audio: wavBase64,
+            sensitivity,
+            intentFilter: opts?.viaGuard ? guardIntentFilter : false,
+            sessionId: sessionRef.current,
+            branchId: branchId || undefined,
+            route: pathname || undefined,
+            voice: voiceKey,
+            proactiveContext: currentProactive,
+          }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.status === 403 || data?.requiresEnrollment) {
@@ -637,31 +671,78 @@ export function NubiDirectVoice() {
           finishInteraction();
           return;
         }
-        if (data?.ignored === "voice_mismatch" || data?.matched === false) {
-          if (!followUp) {
+        if (data?.matched === false) {
+          if (!followUp && !opts?.viaGuard) {
             const pct = typeof data?.score === "number" ? ` (${Math.round(data.score * 100)}%)` : "";
             toast.error(`Voz no autorizada${pct}.`);
           }
           finishInteraction();
           return;
         }
-        if (data?.error && !data?.text?.trim()) {
+        if (data?.wakeOnly) {
+          playWakeChime();
+          void startListeningRef.current({ followUp: false });
+          return;
+        }
+        if (data?.ignored === "external_chatter" || data?.ignored === "no_speech") {
+          finishInteraction();
+          return;
+        }
+        if (data?.error && !data?.message?.trim()) {
           toast.error(String(data.error), { duration: 6000 });
           finishInteraction();
           return;
         }
-        if (data?.text?.trim()) {
-          void runCommand(data.text.trim());
-        } else {
-          if (!followUp) broadcastState("idle", "sad");
+
+        const msgText = String(data?.message || "").trim();
+        if (!msgText) {
           finishInteraction();
+          return;
         }
+
+        if (data?.action?.type === "navigate" && typeof data.action.data?.path === "string" && data.action.data.path.startsWith("/")) {
+          const targetPath = data.action.data.path;
+          window.setTimeout(() => router.push(targetPath), 100);
+          await speakCompact(msgText, false, data?.audioBase64, data?.ttsError);
+          return;
+        }
+
+        if (data?.autoExecuted) {
+          broadcastState("working", "happy");
+          setPendingAction(null);
+          setActionDone(null);
+          await speakCompact(msgText, false, data?.audioBase64, data?.ttsError);
+          return;
+        }
+
+        if (msgText.startsWith("⚠️")) {
+          toast.error(msgText.replace(/^⚠️\s*/, ""), { duration: 8000 });
+        }
+
+        const followUpAct = data?.action && data.action.type !== "info" ? data.action : null;
+        if (followUpAct) {
+          proactiveContextRef.current = `${msgText} (Acción sugerida: ${followUpAct.label})`;
+        }
+        await speakCompact(msgText, false, data?.audioBase64, data?.ttsError);
       } catch {
         toast.error("Error de red al procesar voz.");
         finishInteraction();
       }
     },
-    [broadcastState, finishInteraction, notifyEnrollmentRequired, runCommand, sensitivity, setDirectStage],
+    [
+      broadcastState,
+      clearTimers,
+      finishInteraction,
+      guardIntentFilter,
+      notifyEnrollmentRequired,
+      pathname,
+      router,
+      sensitivity,
+      setDirectStage,
+      speakCompact,
+      stopAudio,
+      voiceKey,
+    ],
   );
 
   /**
@@ -797,7 +878,7 @@ export function NubiDirectVoice() {
           }
 
           if (
-            (hasSpoken && now - lastSoundAt > 720) ||
+            (hasSpoken && now - lastSoundAt > 560) ||
             (!hasSpoken && now - startedAt > noSpeechTimeoutMs) ||
             now - startedAt > maxDurationMs
           ) {
@@ -976,64 +1057,9 @@ export function NubiDirectVoice() {
 
         const sendSegment = async (chunksToVerify: Float32Array[]) => {
           if (disposed || guardCheckingRef.current || guardPauseRef.current) return;
-          const { token } = getAuth();
-          if (!token) return;
-          const wavBase64 = encodePcmChunksToWavBase64(chunksToVerify, ctx.sampleRate);
-          if (!wavBase64 || wavBase64.length < 2400) {
-            broadcastState("idle");
-            return;
-          }
-
           guardCheckingRef.current = true;
-          broadcastState("reasoning", "thinking");
-
           try {
-            const res = await fetch(`${API_URL}/ai-agent/voice-guard-check`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-              body: JSON.stringify({
-                audio: wavBase64,
-                sensitivity,
-                intentFilter: guardIntentFilter,
-              }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (disposed) return;
-
-            if (data?.requiresEnrollment) {
-              notifyEnrollmentRequired();
-              return;
-            }
-            if (!res.ok) {
-              toast.error(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
-              broadcastState("idle");
-              return;
-            }
-            if (!data.matched) {
-              broadcastState("idle");
-              return;
-            }
-
-            if (data.wakeOnly) {
-              playWakeChime();
-              void startListeningRef.current({ followUp: false });
-              return;
-            }
-
-            if (data.error && !data.text?.trim()) {
-              toast.error(String(data.error), { duration: 6000 });
-              broadcastState("idle");
-              return;
-            }
-
-            if (data.ignored === "external_chatter" || !data.text?.trim()) {
-              broadcastState("idle");
-              return;
-            }
-
-            void runCommand(data.text.trim());
-          } catch {
-            broadcastState("idle");
+            await processCapturedWav(chunksToVerify, ctx.sampleRate, { followUp: false, viaGuard: true });
           } finally {
             guardCheckingRef.current = false;
           }
@@ -1068,7 +1094,7 @@ export function NubiDirectVoice() {
             }
             const noSpeechMs = manualSession.followUp ? 5500 : 7500;
             if (
-              (manualSession.hasSpoken && now - manualSession.lastSoundAt > 720) ||
+              (manualSession.hasSpoken && now - manualSession.lastSoundAt > 560) ||
               (!manualSession.hasSpoken && now - manualSession.startedAt > noSpeechMs) ||
               now - manualSession.startedAt > 12000
             ) {
@@ -1119,12 +1145,12 @@ export function NubiDirectVoice() {
           utterance.push(frame);
           if (rms > threshold) lastSpeechAt = now;
 
-          if (now - lastSpeechAt >= 700 || now - capStart >= 8500) {
+          if (now - lastSpeechAt >= 550 || now - capStart >= 8500) {
             const captured = utterance;
             const durMs = now - capStart;
             capturing = false;
             utterance = [];
-            if (durMs >= 480) {
+            if (durMs >= 500) {
               void sendSegment(captured);
             } else {
               broadcastState("idle");
@@ -1260,11 +1286,11 @@ export function NubiDirectVoice() {
         playWakeChime();
         broadcastState("working", sug.mood || "thinking");
         if (sug.followUpAction) {
-          setPendingAction({ msgId: `proactive-${Date.now()}`, action: sug.followUpAction });
+          proactiveContextRef.current = `${sug.text} (Acción sugerida: ${sug.followUpAction.label})`;
         } else {
           proactiveContextRef.current = sug.text;
         }
-        await speakCompact(sug.text, !!sug.followUpAction);
+        await speakCompact(sug.text, false);
       } catch {
         /* ignore proactive poll error */
       }
@@ -1299,12 +1325,8 @@ export function NubiDirectVoice() {
       guardPauseRef.current = true;
       playWakeChime();
       broadcastState("working", "happy");
-      proactiveContextRef.current = `Respuesta de Equipo Syncro en soporte: ${raw}`;
-      setPendingAction({
-        msgId: `support-${Date.now()}`,
-        action: { type: "navigate", label: "Abrir chat de soporte", data: { path: "/dashboard/soporte" } },
-      });
-      await speakCompact(announcement, true);
+      proactiveContextRef.current = `Respuesta de Equipo Syncro en soporte: ${raw}. ¿Quieres que abra el chat?`;
+      await speakCompact(announcement, false);
     };
 
     window.addEventListener("nubi:support-reply", onSupportReply);
@@ -1391,37 +1413,6 @@ export function NubiDirectVoice() {
   confirmActionRef.current = handleConfirm;
   dismissActionRef.current = handleDismiss;
 
-  // Render nothing during normal voice interaction — Nubi communicates through its Thinking Orbs + Fish Audio voice.
-  // Show only a minimal pill when an operational action awaits confirmation (also confirmable by voice "sí"/"no").
-  if (!pendingAction || actionDone !== null) return null;
-
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      onMouseEnter={() => {
-        if (autoHideRef.current) window.clearTimeout(autoHideRef.current);
-      }}
-      className="fixed bottom-28 right-5 z-[55] w-[min(290px,calc(100vw-32px))] rounded-2xl border border-primary/30 bg-background/95 p-3 text-xs shadow-xl backdrop-blur-md"
-    >
-      <p className="font-semibold text-foreground">{pendingAction.action.label}</p>
-      <div className="mt-2 flex gap-2">
-        <Button
-          size="sm"
-          onClick={() => void handleConfirm()}
-          className="h-7 flex-1 rounded-lg bg-emerald-600 text-[11px] text-white hover:bg-emerald-700"
-        >
-          Confirmar
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void handleDismiss()}
-          className="h-7 flex-1 rounded-lg text-[11px]"
-        >
-          Cancelar
-        </Button>
-      </div>
-    </div>
-  );
+  // Pure invisible voice engine: Nubi responds and executes directly by voice via Thinking Orbs + Fish Audio (zero clickable confirmation badges).
+  return null;
 }

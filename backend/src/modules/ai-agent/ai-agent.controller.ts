@@ -464,6 +464,77 @@ export class AiAgentController {
   }
 
   /**
+   * Single-turn multimodal voice endpoint: voiceprint verify -> Gemini Audio+Action -> autoExecute -> Fish Audio TTS.
+   */
+  @Post('voice-turn')
+  @HttpCode(200)
+  async voiceTurn(
+    @Req() req: any,
+    @Body('audio') audio: string,
+    @Body('sensitivity') sensitivity?: VoiceSensitivity,
+    @Body('intentFilter') intentFilter?: boolean,
+    @Body('sessionId') sessionId?: string,
+    @Body('branchId') branchId?: string,
+    @Body('route') route?: string,
+    @Body('voice') voice?: string,
+    @Body('proactiveContext') proactiveContext?: string,
+  ) {
+    const userId = req.user?.id || req.user?.sub;
+    const businessId = req.user?.businessId;
+    if (!businessId) throw new ForbiddenException('Negocio requerido.');
+
+    const match = await this.voiceBiometrics.verifyAudio(businessId, audio, sensitivity || 'balanced');
+    if (match.enrolledCount === 0) {
+      return {
+        matched: false,
+        requiresEnrollment: true,
+        score: 0,
+        threshold: match.threshold,
+        enrolledCount: 0,
+        reason: 'no_profiles',
+        message: '',
+        action: null,
+        autoExecuted: false,
+        error: 'Debes registrar tu huella vocal primero para comunicarte con Nubi.',
+      };
+    }
+    if (!match.matched) {
+      return {
+        matched: false,
+        score: match.score,
+        threshold: match.threshold,
+        enrolledCount: match.enrolledCount,
+        label: match.label,
+        reason: match.reason || 'voice_mismatch',
+        message: '',
+        action: null,
+        autoExecuted: false,
+      };
+    }
+
+    const result = await this.aiAgentService.processVoiceTurn({
+      userId,
+      businessId,
+      audioBase64: audio,
+      sessionId: sessionId || 'default',
+      branchId,
+      route,
+      voiceKey: voice,
+      guardMode: intentFilter !== false,
+      proactiveContext,
+    });
+
+    return {
+      matched: true,
+      score: match.score,
+      threshold: match.threshold,
+      enrolledCount: match.enrolledCount,
+      label: match.label,
+      ...result,
+    };
+  }
+
+  /**
    * Per-business RaaS consumption & estimated USD cost telemetry
    */
   @Get('raas-usage')
