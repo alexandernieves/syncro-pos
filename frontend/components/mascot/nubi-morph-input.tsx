@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useMascotSettings } from "@/lib/mascot";
+import { SyncroAvatar, type AvatarEmotion } from "@/components/syncro-avatar";
 
 type MorphAction = {
   type: string;
@@ -29,6 +30,9 @@ export type MorphAnchor = {
   y: number;
   size: number;
 };
+
+const MIN_TEXTAREA_H = 38;
+const MAX_TEXTAREA_H = 164;
 
 function getAuth() {
   try {
@@ -117,10 +121,9 @@ async function compressImageFile(file: File | Blob): Promise<string> {
 
 /**
  * Nubi Morph Input:
- * When clicked (or Alt+Space), Nubi seamlessly stretches into a glossy ceramic capsule input.
- * Its two living bead eyes sit in the top-center crest and track the cursor left-to-right
- * as the merchant types instructions, reads pasted invoice images (Cmd+V), and executes
- * business actions autonomously.
+ * Smoothly transforms the 3D sphere into a unified glazed-ceramic capsule input.
+ * The real 3D Nubi head blends seamlessly into the top-center of the capsule, tracking
+ * the typed text word-by-word and line-by-line while the textarea smoothly expands vertically.
  */
 export function NubiMorphInput({
   open,
@@ -145,48 +148,29 @@ export function NubiMorphInput({
   const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const [actionStatus, setActionStatus] = useState<"auto" | "confirmed" | "dismissed" | null>(null);
   const [sessionId, setSessionId] = useState(() => `nubi_morph_${Date.now()}`);
+  const [happyMood, setHappyMood] = useState(false);
 
-  // Reading eyes animation state
-  const [gaze, setGaze] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [blinking, setBlinking] = useState(false);
-  const [happySquint, setHappySquint] = useState(false);
+  // Multiline auto-grow + real 3D reading gaze
+  const [areaHeight, setAreaHeight] = useState(MIN_TEXTAREA_H);
+  const [caretIndex, setCaretIndex] = useState(0);
+  const [gaze, setGaze] = useState<{ x: number; y: number }>({ x: 0, y: 0.25 });
   const [focused, setFocused] = useState(false);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mirrorRef = useRef<HTMLDivElement>(null);
+  const caretMarkerRef = useRef<HTMLSpanElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const suggestions = useMemo(() => quickSuggestions(pathname), [pathname]);
-
-  // Periodic natural eye blink
-  useEffect(() => {
-    if (!open) return;
-    let t1 = 0;
-    let t2 = 0;
-    const schedule = () => {
-      t1 = window.setTimeout(() => {
-        setBlinking(true);
-        t2 = window.setTimeout(() => {
-          setBlinking(false);
-          schedule();
-        }, 130);
-      }, 2800 + Math.random() * 2400);
-    };
-    schedule();
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [open]);
 
   // Auto-focus when morphed open
   useEffect(() => {
     if (!open) return;
     const t = window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 80);
+      textareaRef.current?.focus();
+    }, 220);
     return () => window.clearTimeout(t);
   }, [open]);
 
@@ -214,47 +198,55 @@ export function NubiMorphInput({
     };
   }, [open, onOpenChange]);
 
-  // Update eyes position to read the typed text left-to-right at cursor
-  const updateReadingGaze = useCallback(
-    (textVal?: string) => {
+  // Measure multiline height & update real 3D reading gaze along wrapped lines
+  const measureAndSync = useCallback(
+    (nextVal?: string, nextCaret?: number) => {
+      const val = nextVal ?? input;
+      const el = textareaRef.current;
+
+      if (el) {
+        const prevH = el.style.height;
+        el.style.height = "auto";
+        const needed = Math.min(MAX_TEXTAREA_H, Math.max(MIN_TEXTAREA_H, el.scrollHeight));
+        el.style.height = prevH;
+        setAreaHeight(needed);
+      } else {
+        setAreaHeight(MIN_TEXTAREA_H);
+      }
+
       if (busy) {
-        setGaze({ x: 0, y: -2.2 });
+        setGaze({ x: 0, y: -0.35 });
         return;
       }
-      const el = inputRef.current;
-      const val = textVal ?? input;
-      if (!el) return;
-
       if (!val) {
-        setGaze(focused ? { x: -3.2, y: 2.2 } : { x: 0, y: 0 });
+        setGaze(focused ? { x: -0.45, y: 0.38 } : { x: 0, y: 0.22 });
         return;
       }
 
-      if (!measureCanvasRef.current) {
-        measureCanvasRef.current = document.createElement("canvas");
+      if (typeof nextCaret === "number") {
+        setCaretIndex(nextCaret);
       }
-      const ctx = measureCanvasRef.current.getContext("2d");
-      let caretPx = val.length * 7;
-      if (ctx) {
-        const cs = window.getComputedStyle(el);
-        ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-        const caret = el.selectionStart ?? val.length;
-        caretPx = ctx.measureText(val.slice(0, caret)).width;
-      }
-      const visibleX = Math.max(0, caretPx - el.scrollLeft);
-      const width = Math.max(120, el.clientWidth);
-      const normalized = Math.max(-1, Math.min(1, (visibleX / width) * 2 - 1));
-      setGaze({
-        x: Number((normalized * 4.4).toFixed(2)),
-        y: 2.8,
+
+      window.requestAnimationFrame(() => {
+        const mirror = mirrorRef.current;
+        const marker = caretMarkerRef.current;
+        if (!mirror || !marker) return;
+        const w = Math.max(120, mirror.clientWidth);
+        const h = Math.max(MIN_TEXTAREA_H, mirror.clientHeight);
+        const relX = Math.max(0, Math.min(1, marker.offsetLeft / w));
+        const relY = Math.max(0, Math.min(1, marker.offsetTop / Math.max(60, h)));
+        setGaze({
+          x: Number(((relX * 2 - 1) * 0.85).toFixed(2)),
+          y: Number((0.36 + relY * 0.42).toFixed(2)),
+        });
       });
     },
     [busy, focused, input],
   );
 
   useEffect(() => {
-    updateReadingGaze();
-  }, [busy, focused, input, updateReadingGaze]);
+    measureAndSync(input, textareaRef.current?.selectionStart ?? input.length);
+  }, [busy, focused, input, measureAndSync]);
 
   const clearConversation = () => {
     abortRef.current?.abort();
@@ -266,10 +258,10 @@ export function NubiMorphInput({
     setActionStatus(null);
     setImagePreview(null);
     setSessionId(`nubi_morph_${Date.now()}`);
-    inputRef.current?.focus();
+    textareaRef.current?.focus();
   };
 
-  const handlePaste = async (e: React.ClipboardEvent<HTMLInputElement>) => {
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = Array.from(e.clipboardData?.items || []);
     const imgItem = items.find((i) => i.type.startsWith("image/"));
     if (!imgItem) return;
@@ -309,7 +301,11 @@ export function NubiMorphInput({
       }
 
       const attachedImg = imagePreview;
-      if (!rawText) setInput("");
+      if (!rawText) {
+        setInput("");
+        setAreaHeight(MIN_TEXTAREA_H);
+        setCaretIndex(0);
+      }
       setImagePreview(null);
       setBusy(true);
       setPhaseLabel(attachedImg ? "Leyendo imagen..." : "Consultando tu negocio...");
@@ -391,15 +387,15 @@ export function NubiMorphInput({
 
         if (autoExecuted) {
           setActionStatus("auto");
-          setHappySquint(true);
-          window.setTimeout(() => setHappySquint(false), 1600);
+          setHappyMood(true);
+          window.setTimeout(() => setHappyMood(false), 1800);
           window.dispatchEvent(new Event("nubi-worker:updated"));
         } else if (finalAction && !["navigate", "info"].includes(finalAction.type)) {
           setPendingAction(finalAction);
           setActionMsgId(savedId);
         } else if (finalText) {
-          setHappySquint(true);
-          window.setTimeout(() => setHappySquint(false), 1100);
+          setHappyMood(true);
+          window.setTimeout(() => setHappyMood(false), 1300);
         }
 
         setPhaseLabel(null);
@@ -410,7 +406,7 @@ export function NubiMorphInput({
         }
       } finally {
         setBusy(false);
-        window.setTimeout(() => inputRef.current?.focus(), 40);
+        window.setTimeout(() => textareaRef.current?.focus(), 40);
       }
     },
     [busy, imagePreview, input, pathname, router, sessionId],
@@ -440,8 +436,8 @@ export function NubiMorphInput({
       if (data.success) {
         setActionStatus("confirmed");
         setPendingAction(null);
-        setHappySquint(true);
-        window.setTimeout(() => setHappySquint(false), 1600);
+        setHappyMood(true);
+        window.setTimeout(() => setHappyMood(false), 1800);
         window.dispatchEvent(new Event("nubi-worker:updated"));
         toast.success(data.message);
       } else {
@@ -469,17 +465,18 @@ export function NubiMorphInput({
     }
   };
 
-  // Layout geometry relative to Nubi's current position on screen
+  // Layout geometry anchored gracefully to Nubi's position on screen
   const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-  const pillW = Math.min(460, vw - 32);
+  const pillW = Math.min(470, vw - 32);
   const onRightSide = anchor.x + anchor.size / 2 > vw / 2;
   const left = Math.max(16, Math.min(vw - pillW - 16, onRightSide ? anchor.x + anchor.size - pillW : anchor.x));
-  const openBelow = anchor.y + anchor.size / 2 < vh * 0.56;
-  const top = Math.max(48, Math.min(vh - 96, anchor.y + 14));
+  const openBelow = anchor.y + anchor.size / 2 < vh * 0.54;
+  const top = Math.max(64, Math.min(vh - 110, anchor.y + 12));
 
-  const eyeScaleY = blinking ? 0.12 : happySquint ? 0.62 : busy ? 0.82 : 1;
+  const nubiEmotion: AvatarEmotion | undefined = busy ? "thinking" : happyMood ? "happy" : undefined;
   const showPanel = busy || !!replyText || !!pendingAction || actionStatus === "auto" || actionStatus === "confirmed" || !input;
+  const canSend = !busy && (!!input.trim() || !!imagePreview);
 
   return (
     <AnimatePresence>
@@ -490,8 +487,8 @@ export function NubiMorphInput({
           data-paper
           initial={{
             opacity: 0,
-            scaleX: 0.24,
-            scaleY: 1.35,
+            scaleX: 0.22,
+            scaleY: 1.25,
             borderRadius: 999,
           }}
           animate={{
@@ -502,15 +499,13 @@ export function NubiMorphInput({
           }}
           exit={{
             opacity: 0,
-            scaleX: 0.24,
-            scaleY: 1.35,
+            scaleX: 0.22,
+            scaleY: 1.25,
             borderRadius: 999,
           }}
           transition={{
-            type: "spring",
-            stiffness: 430,
-            damping: 30,
-            mass: 0.78,
+            duration: 0.58,
+            ease: [0.16, 1, 0.3, 1],
           }}
           style={{
             position: "fixed",
@@ -522,82 +517,91 @@ export function NubiMorphInput({
           }}
           className="pointer-events-auto select-none font-sans"
         >
-          {/* Main Glossy Ceramic Capsule Input */}
+          {/* Unified Porcelain Ceramic Sphere-Capsule */}
           <div
             className={cn(
-              "relative rounded-[30px] px-4 pt-5 pb-3 transition-shadow duration-300",
-              busy && "ring-2 ring-emerald-400/50",
+              "relative rounded-[30px] px-4 pt-9 pb-3 transition-shadow duration-500",
+              busy && "ring-2 ring-primary/35",
             )}
             style={{
-              background: "radial-gradient(120% 180% at 30% 0%, #ffffff 0%, #f4f7fa 58%, #dde3ea 100%)",
+              background: "radial-gradient(120% 170% at 35% 0%, #ffffff 0%, #f4f7fa 58%, #e2e7ee 100%)",
               boxShadow:
-                "0 24px 55px -12px rgba(15, 23, 42, 0.34), 0 0 0 1px rgba(255,255,255,0.92), inset 0 2px 3px rgba(255,255,255,0.95), inset 0 -5px 12px rgba(148,163,184,0.28)",
+                "0 26px 58px -14px rgba(15, 23, 42, 0.30), 0 0 0 1px rgba(255,255,255,0.95), inset 0 2px 3px rgba(255,255,255,0.98), inset 0 -6px 14px rgba(148,163,184,0.24)",
             }}
           >
-            {/* Top-center sculpted ceramic crest containing Nubi's reading bead eyes */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute -top-[21px] left-1/2 flex h-[34px] w-[86px] -translate-x-1/2 items-center justify-center rounded-t-full"
+            {/* Real 3D Nubi head seamlessly melted into the top-center of the ceramic capsule */}
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.78 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.78 }}
+              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              className="pointer-events-none absolute -top-[42px] left-1/2 -translate-x-1/2"
               style={{
-                background: "radial-gradient(100% 140% at 38% 18%, #ffffff 0%, #f5f7fa 68%, #e9eef3 100%)",
-                boxShadow: "0 -6px 14px -4px rgba(15, 23, 42, 0.14), inset 0 2px 3px rgba(255,255,255,0.95)",
+                maskImage: "linear-gradient(to bottom, #000000 58%, rgba(0,0,0,0.65) 75%, transparent 94%)",
+                WebkitMaskImage: "linear-gradient(to bottom, #000000 58%, rgba(0,0,0,0.65) 75%, transparent 94%)",
               }}
             >
-              {/* Soft specular ceramic gloss on forehead */}
-              <span className="absolute left-5 top-1.5 h-2 w-7 -rotate-6 rounded-full bg-white/95 blur-[1px]" />
+              <SyncroAvatar
+                size={84}
+                emotion={nubiEmotion}
+                gazeOverride={gaze}
+                noSleep
+                title={name}
+              />
+            </motion.div>
 
-              {/* Left & Right black glazed bead eyes tracking the typed text */}
-              <div className="relative mt-2 flex items-center gap-[14px]">
-                {[0, 1].map((idx) => (
-                  <motion.div
-                    key={idx}
-                    animate={{
-                      x: gaze.x,
-                      y: gaze.y,
-                      scaleY: eyeScaleY,
+            {/* Specular highlight across the porcelain top rim */}
+            <span className="pointer-events-none absolute left-8 top-2 h-2.5 w-24 rounded-full bg-white/85 blur-[2px]" />
+
+            {/* Auto-growing multiline input + subtle ceramic controls */}
+            <div className="flex items-end gap-2">
+              <div className="relative min-w-0 flex-1">
+                {/* Invisible mirror to measure caret (x, y) inside wrapped lines accurately */}
+                <div
+                  ref={mirrorRef}
+                  aria-hidden
+                  className="pointer-events-none invisible absolute inset-x-0 top-0 whitespace-pre-wrap break-words px-1 py-1.5 text-[14px] font-medium leading-[1.45]"
+                >
+                  {input.slice(0, caretIndex)}
+                  <span ref={caretMarkerRef}>&#8203;</span>
+                  {input.slice(caretIndex)}
+                </div>
+
+                <motion.div
+                  animate={{ height: areaHeight }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    value={input}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const pos = e.target.selectionStart ?? val.length;
+                      setInput(val);
+                      measureAndSync(val, pos);
                     }}
-                    transition={{ type: "spring", stiffness: 460, damping: 28, mass: 0.45 }}
-                    className="relative h-[14px] w-[11.5px] rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.2)]"
-                    style={{
-                      background: "radial-gradient(circle at 35% 30%, #4a4a52 0%, #0b0b0d 55%, #000000 100%)",
+                    onClick={(e) => measureAndSync(undefined, e.currentTarget.selectionStart ?? input.length)}
+                    onKeyUp={(e) => measureAndSync(undefined, e.currentTarget.selectionStart ?? input.length)}
+                    onSelect={(e) => measureAndSync(undefined, e.currentTarget.selectionStart ?? input.length)}
+                    onFocus={() => setFocused(true)}
+                    onBlur={() => setFocused(false)}
+                    onPaste={(e) => void handlePaste(e)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void sendCommand();
+                      }
                     }}
-                  >
-                    {/* Crisp white bead eye glint */}
-                    <span className="absolute left-[2.5px] top-[2.5px] size-[3px] rounded-full bg-white/90" />
-                  </motion.div>
-                ))}
-              </div>
-            </div>
-
-            {/* Capsule specular highlight */}
-            <span className="pointer-events-none absolute left-6 top-1.5 h-2.5 w-24 rounded-full bg-white/85 blur-[2px]" />
-
-            {/* Input row */}
-            <div className="flex items-center gap-2">
-              <div className="relative flex min-w-0 flex-1 items-center">
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={input}
-                  onChange={(e) => {
-                    setInput(e.target.value);
-                    updateReadingGaze(e.target.value);
-                  }}
-                  onClick={() => updateReadingGaze()}
-                  onKeyUp={() => updateReadingGaze()}
-                  onSelect={() => updateReadingGaze()}
-                  onFocus={() => setFocused(true)}
-                  onBlur={() => setFocused(false)}
-                  onPaste={(e) => void handlePaste(e)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void sendCommand();
-                    }
-                  }}
-                  placeholder={`Dile a ${name} qué hacer o pega una imagen...`}
-                  className="w-full bg-transparent px-1 py-1 text-[14px] font-medium text-stone-800 outline-none placeholder:text-stone-400"
-                />
+                    placeholder={`Dile a ${name} qué hacer o pega una imagen...`}
+                    style={{ height: areaHeight }}
+                    className={cn(
+                      "w-full resize-none bg-transparent px-1 py-1.5 text-[14px] font-medium leading-[1.45] text-stone-800 outline-none placeholder:text-stone-400",
+                      areaHeight >= MAX_TEXTAREA_H ? "overflow-y-auto" : "overflow-hidden",
+                    )}
+                  />
+                </motion.div>
               </div>
 
               <input
@@ -608,45 +612,52 @@ export function NubiMorphInput({
                 onChange={(e) => void handleFileChange(e)}
               />
 
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                title="Adjuntar o pegar imagen (Cmd+V)"
-                className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-white/80 hover:text-stone-800"
-              >
-                <IconPaperclip size={16} />
-              </button>
-
-              {(replyText || pendingAction) && !busy && (
+              <div className="flex shrink-0 items-center gap-1 pb-0.5">
                 <button
                   type="button"
-                  onClick={clearConversation}
-                  title="Limpiar respuesta"
-                  className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-400 transition hover:bg-white/80 hover:text-stone-700"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Adjuntar o pegar imagen (Cmd+V)"
+                  className="flex size-8 items-center justify-center rounded-full text-stone-500 transition hover:bg-white/80 hover:text-stone-800"
                 >
-                  <IconTrash size={14} />
+                  <IconPaperclip size={16} />
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => void sendCommand()}
-                disabled={busy || (!input.trim() && !imagePreview)}
-                aria-label={`Enviar orden a ${name}`}
-                className="flex size-9 shrink-0 items-center justify-center rounded-full bg-stone-900 text-white shadow-sm transition hover:bg-stone-800 disabled:opacity-35"
-              >
-                {busy ? <IconLoader2 size={16} className="animate-spin" /> : <IconSend size={15} />}
-              </button>
+                {(replyText || pendingAction) && !busy && (
+                  <button
+                    type="button"
+                    onClick={clearConversation}
+                    title="Limpiar respuesta"
+                    className="flex size-8 items-center justify-center rounded-full text-stone-400 transition hover:bg-white/80 hover:text-stone-700"
+                  >
+                    <IconTrash size={14} />
+                  </button>
+                )}
 
-              <button
-                type="button"
-                onClick={() => onOpenChange(false)}
-                aria-label={`Cerrar ${name}`}
-                title="Cerrar (Esc)"
-                className="flex size-7 shrink-0 items-center justify-center rounded-full text-stone-400 transition hover:bg-white/80 hover:text-stone-700"
-              >
-                <IconX size={14} />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => void sendCommand()}
+                  disabled={!canSend}
+                  aria-label={`Enviar orden a ${name}`}
+                  className={cn(
+                    "flex size-8 items-center justify-center rounded-full transition-all duration-200",
+                    canSend
+                      ? "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90"
+                      : "bg-stone-200/80 text-stone-400",
+                  )}
+                >
+                  {busy ? <IconLoader2 size={15} className="animate-spin" /> : <IconSend size={14} />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenChange(false)}
+                  aria-label={`Cerrar ${name}`}
+                  title="Cerrar (Esc)"
+                  className="flex size-7 items-center justify-center rounded-full text-stone-400 transition hover:bg-white/80 hover:text-stone-700"
+                >
+                  <IconX size={14} />
+                </button>
+              </div>
             </div>
 
             {/* Attached image thumbnail pill */}
@@ -672,22 +683,22 @@ export function NubiMorphInput({
                 initial={{ opacity: 0, y: openBelow ? -6 : 6, scale: 0.97 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: openBelow ? -4 : 4, scale: 0.97 }}
-                transition={{ duration: 0.18 }}
+                transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
                 className={cn(
                   "rounded-[24px] px-4 py-3 text-[13px] leading-relaxed text-stone-800",
                   openBelow ? "mt-2" : "mb-2",
                 )}
                 style={{
                   position: openBelow ? "relative" : "absolute",
-                  bottom: openBelow ? undefined : "calc(100% + 18px)",
+                  bottom: openBelow ? undefined : "calc(100% + 44px)",
                   left: 0,
                   right: 0,
                   background: "radial-gradient(120% 140% at 25% 0%, #ffffff 0%, #f6f8fb 60%, #e8edf2 100%)",
                   boxShadow:
-                    "0 18px 40px -12px rgba(15,23,42,0.28), 0 0 0 1px rgba(255,255,255,0.9), inset 0 2px 0 rgba(255,255,255,0.92)",
+                    "0 18px 40px -12px rgba(15,23,42,0.26), 0 0 0 1px rgba(255,255,255,0.92), inset 0 2px 0 rgba(255,255,255,0.92)",
                 }}
               >
-                {/* Idle quick suggestions when there's no active answer */}
+                {/* Idle quick suggestions */}
                 {!busy && !replyText && !pendingAction && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-stone-500">
@@ -721,7 +732,6 @@ export function NubiMorphInput({
                   </div>
                 )}
 
-                {/* Working phase status */}
                 {busy && phaseLabel && (
                   <p className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
                     <IconLoader2 size={12} className="animate-spin" />
@@ -729,14 +739,12 @@ export function NubiMorphInput({
                   </p>
                 )}
 
-                {/* Assistant response */}
                 {replyText && (
                   <div className="max-h-56 overflow-y-auto whitespace-pre-wrap pr-1 text-[13px] text-stone-800">
                     {replyText}
                   </div>
                 )}
 
-                {/* Auto-executed confirmation pill */}
                 {(actionStatus === "auto" || actionStatus === "confirmed") && (
                   <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                     <IconCheck size={12} />
@@ -744,7 +752,6 @@ export function NubiMorphInput({
                   </div>
                 )}
 
-                {/* Explicit confirm pill (only when destructive or autoExecute is off) */}
                 {pendingAction && (
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white/90 px-3 py-2">
                     <span className="text-xs font-medium text-stone-800">{pendingAction.label}</span>

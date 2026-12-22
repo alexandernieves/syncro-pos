@@ -36,6 +36,8 @@ export function SyncroAvatar({
   festive,
   outfit,
   orbState,
+  gazeOverride,
+  noSleep,
   className,
   title = "Syncro",
 }: {
@@ -49,6 +51,10 @@ export function SyncroAvatar({
   outfit?: MascotOutfit;
   /** Translucent Thinking Orbs core state (null = solid ceramic Nubi) */
   orbState?: OrbState | null;
+  /** Explicit normalized gaze target for reading text */
+  gazeOverride?: { x: number; y: number } | null;
+  /** Prevent falling asleep */
+  noSleep?: boolean;
   className?: string;
   title?: string;
 }) {
@@ -58,7 +64,7 @@ export function SyncroAvatar({
   return (
     <div role="img" aria-label={title} className={cn("relative shrink-0", className)} style={{ width: size, height: size }}>
       {webgl ? (
-        <SyncroMascot3D pose={pose} emotion={emotion} festive={festive} outfit={outfit} orbState={orbState} />
+        <SyncroMascot3D pose={pose} emotion={emotion} festive={festive} outfit={outfit} orbState={orbState} gazeOverride={gazeOverride} noSleep={noSleep} />
       ) : webgl === false ? (
         <SyncroFace className="absolute inset-x-0 bottom-0 m-auto" size={size} />
       ) : null}

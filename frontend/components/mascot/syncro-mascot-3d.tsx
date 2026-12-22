@@ -349,7 +349,7 @@ const ORB_PALETTES: Record<string, { base: string; glow: string; shell: string }
   retrying: { base: "#fda4af", glow: "#f43f5e", shell: "#fff1f2" },
 };
 
-function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, onCue, follow, lookAt, orbState }: { emotion?: MascotEmotion; pose: MascotPose; still: boolean; noSleep?: boolean; onCue?: (c: PodiumCue) => void; follow?: React.RefObject<HTMLDivElement | null>; lookAt?: React.RefObject<HTMLElement | null>; anchor: React.RefObject<HTMLDivElement | null>; poke: React.RefObject<number>; outfit: MascotOutfit; timeline?: number; orbState?: OrbState | null }) {
+function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, onCue, follow, lookAt, orbState, gazeOverride }: { emotion?: MascotEmotion; pose: MascotPose; still: boolean; noSleep?: boolean; onCue?: (c: PodiumCue) => void; follow?: React.RefObject<HTMLDivElement | null>; lookAt?: React.RefObject<HTMLElement | null>; anchor: React.RefObject<HTMLDivElement | null>; poke: React.RefObject<number>; outfit: MascotOutfit; timeline?: number; orbState?: OrbState | null; gazeOverride?: { x: number; y: number } | null }) {
   // "Polished skin": white glazed ceramic with a clear coat; when `orbState` is active it opens into
   // a translucent milky porcelain shell showing the live 3D Thinking Orbs dot-sphere inside.
   const mat = useMemo(
@@ -415,6 +415,8 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
   const followV = useMemo(() => new THREE.Vector3(), []);
   const cueRef = useRef(onCue);
   cueRef.current = onCue;
+  const gazeOverrideRef = useRef(gazeOverride);
+  gazeOverrideRef.current = gazeOverride;
   const act = useRef({
     level: 0, x: 0, y: 0, rot: 0, queue: [] as Seg[], seg: null as Seg | null, t0: 0,
     from: { x: 0, y: 0, rot: 0 }, rotTo: 0, land: -10, laughUntil: 0, puffAt: -10, gone: false, appearAt: -10,
@@ -544,7 +546,11 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
     // ── Where it looks ────────────────────────────────────────────────────────────────────────
     let tx: number;
     let ty: number;
-    if (rect && pointerFresh) {
+    const override = gazeOverrideRef.current;
+    if (override) {
+      tx = THREE.MathUtils.clamp(override.x, -1, 1);
+      ty = THREE.MathUtils.clamp(override.y, -0.6, 1);
+    } else if (rect && pointerFresh) {
       tx = THREE.MathUtils.clamp((pointer.x - (rect.left + rect.width / 2)) / 520, -1, 1);
       ty = THREE.MathUtils.clamp((pointer.y - (rect.top + rect.height * 0.45)) / 520, -1, 1);
     } else if (level || noSleep) {
@@ -571,11 +577,14 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
       tx = Math.sin(t * 0.23) * 0.3;
       ty = Math.sin(t * 0.17) * 0.12;
     }
-    if (feeling === "thinking") tx = 0.5;
-    if (feeling === "sleepy" || still) tx = 0;
-    ty = feeling === "thinking" || feeling === "sad" || feeling === "sleepy" ? look.lookY : ty + look.lookY;
-    b.lx += (tx - b.lx) * ease(3);
-    b.ly += (ty - b.ly) * ease(3);
+    if (!override) {
+      if (feeling === "thinking") tx = 0.5;
+      if (feeling === "sleepy" || still) tx = 0;
+      ty = feeling === "thinking" || feeling === "sad" || feeling === "sleepy" ? look.lookY : ty + look.lookY;
+    }
+    const gazeSpeed = override ? 9 : 3;
+    b.lx += (tx - b.lx) * ease(gazeSpeed);
+    b.ly += (ty - b.ly) * ease(gazeSpeed);
 
     // Micro-saccades: tiny quick jumps of the eyes now and then
     if (!still && feeling !== "sleepy" && t > b.nextSaccade) {
@@ -1356,7 +1365,7 @@ const CAMERA_Z = (5 * (1 + 2 * ROOM)) / 1.15;
  * its own: follows the cursor, smiles when the pointer is over it, gets startled when poked, dozes
  * off when nobody moves the mouse for a while, and shows a short mood now and then.
  */
-export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit, timeline, noSleep, onCue, follow, lookAt, orbState }: { pose?: MascotPose; emotion?: MascotEmotion; festive?: boolean; outfit?: MascotOutfit; /** Freezes the tree animation at this second (previews) */ timeline?: number; /** Never dozes off (phones: no mouse to wake it, e.g. the SyncroCredit PWA) */ noSleep?: boolean; /** Podium shows: when to show a speech bubble */ onCue?: (c: PodiumCue) => void; /** An element (laid over the canvas) kept on top of Nubi's head */ follow?: React.RefObject<HTMLDivElement | null>; /** Something on the page it glances at now and then */ lookAt?: React.RefObject<HTMLElement | null>; /** Live Thinking Orbs translucent core inside Nubi */ orbState?: OrbState | null }) {
+export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit, timeline, noSleep, onCue, follow, lookAt, orbState, gazeOverride }: { pose?: MascotPose; emotion?: MascotEmotion; festive?: boolean; outfit?: MascotOutfit; /** Freezes the tree animation at this second (previews) */ timeline?: number; /** Never dozes off (phones: no mouse to wake it, e.g. the SyncroCredit PWA) */ noSleep?: boolean; /** Podium shows: when to show a speech bubble */ onCue?: (c: PodiumCue) => void; /** An element (laid over the canvas) kept on top of Nubi's head */ follow?: React.RefObject<HTMLDivElement | null>; /** Something on the page it glances at now and then */ lookAt?: React.RefObject<HTMLElement | null>; /** Live Thinking Orbs translucent core inside Nubi */ orbState?: OrbState | null; /** Explicit 3D gaze target [-1..1] */ gazeOverride?: { x: number; y: number } | null }) {
   // `festive` is the older switch: Santa's outfit
   const wearing: MascotOutfit = outfit ?? (festive ? "santa" : "none");
   const anchor = useRef<HTMLDivElement>(null);
@@ -1386,7 +1395,7 @@ export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit
         onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
       >
         <Studio />
-        <Head emotion={emotion} pose={pose} still={still} anchor={anchor} poke={poke} outfit={wearing} timeline={timeline} noSleep={noSleep} onCue={onCue} follow={follow} lookAt={lookAt} orbState={orbState} />
+        <Head emotion={emotion} pose={pose} still={still} anchor={anchor} poke={poke} outfit={wearing} timeline={timeline} noSleep={noSleep} onCue={onCue} follow={follow} lookAt={lookAt} orbState={orbState} gazeOverride={gazeOverride} />
       </Canvas>
       </div>
     </div>

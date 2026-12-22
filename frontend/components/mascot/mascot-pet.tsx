@@ -657,8 +657,8 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
         ref={rootRef}
         data-mascot-ignore
         className={cn(
-          "pointer-events-none fixed left-0 top-0 z-[45] will-change-transform transition-opacity duration-150",
-          morphOpen && "opacity-0",
+          "pointer-events-none fixed left-0 top-0 z-[45] will-change-transform transition-all duration-300 ease-out",
+          morphOpen && "scale-90 opacity-0",
         )}
         style={{ width: SIZE, height: SIZE }}
       >
