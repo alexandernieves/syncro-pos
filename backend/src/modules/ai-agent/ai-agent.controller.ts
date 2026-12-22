@@ -567,6 +567,22 @@ export class AiAgentController {
   }
 
   /**
+   * Mark a queued WhatsApp CRM debt reminder as sent or dismissed
+   */
+  @Post('worker/resolve-draft')
+  @HttpCode(200)
+  async resolveWorkerDraft(
+    @Req() req: any,
+    @Body('clientId') clientId: string,
+    @Body('outcome') outcome?: 'sent' | 'dismissed',
+  ) {
+    const businessId = req.user?.businessId;
+    const userId = req.user?.id || req.user?.sub;
+    if (!businessId || !userId || !clientId) throw new ForbiddenException('Datos requeridos.');
+    return this.digitalWorker.resolveDraft(businessId, userId, clientId, outcome === 'dismissed' ? 'dismissed' : 'sent');
+  }
+
+  /**
    * Clear all AI conversation history for this user
    */
   @Delete('history')

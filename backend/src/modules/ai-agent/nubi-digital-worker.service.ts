@@ -19,9 +19,12 @@ type CrmDraft = {
 type WorkerState = {
   lastRunAt?: string;
   lastAuditDay?: string;
+  lastCheckDay?: string;
+  lastSummary?: string;
   reconciledTotal?: number;
   crmSentTotal?: number;
   bcvSyncedTotal?: number;
+  checksTotal?: number;
   clientCooldowns?: Record<string, string>;
   pendingDrafts?: CrmDraft[];
 };
@@ -98,11 +101,51 @@ export class NubiDigitalWorkerService {
     const state = await this.loadWorkerState(businessId);
     return {
       lastRunAt: state.lastRunAt || null,
+      lastSummary: state.lastSummary || null,
       reconciledTotal: Number(state.reconciledTotal) || 0,
       crmSentTotal: Number(state.crmSentTotal) || 0,
       bcvSyncedTotal: Number(state.bcvSyncedTotal) || 0,
-      pendingDrafts: Array.isArray(state.pendingDrafts) ? state.pendingDrafts.slice(0, 5) : [],
+      checksTotal: Number(state.checksTotal) || 0,
+      pendingDrafts: Array.isArray(state.pendingDrafts) ? state.pendingDrafts.slice(0, 8) : [],
     };
+  }
+
+  async resolveDraft(
+    businessId: string,
+    userId: string,
+    clientId: string,
+    outcome: 'sent' | 'dismissed' = 'sent',
+  ) {
+    const state = await this.loadWorkerState(businessId);
+    const current = Array.isArray(state.pendingDrafts) ? state.pendingDrafts : [];
+    const target = current.find((d) => d.clientId === clientId);
+    state.pendingDrafts = current.filter((d) => d.clientId !== clientId);
+    state.clientCooldowns = {
+      ...(state.clientCooldowns || {}),
+      [clientId]: new Date().toISOString(),
+    };
+    if (outcome === 'sent') {
+      state.crmSentTotal = (Number(state.crmSentTotal) || 0) + 1;
+      await this.historyService
+        .logAction({
+          userId,
+          businessId,
+          action: 'NUBI_WHATSAPP_CRM',
+          entity: 'CLIENT',
+          entityId: clientId,
+          ipAddress: 'Nubi-Worker',
+          details: {
+            actorType: 'NUBI_ARM',
+            executionSource: 'AUTONOMOUS_WORKER',
+            label: target
+              ? `Cobro WhatsApp enviado a ${target.clientName} ($${Number(target.debtUsd || 0).toFixed(2)})`
+              : 'Cobro WhatsApp enviado',
+          },
+        })
+        .catch(() => undefined);
+    }
+    await this.saveWorkerState(businessId, state);
+    return this.getWorkerSummary(businessId);
   }
 
   async runForBusiness(
@@ -115,6 +158,7 @@ export class NubiDigitalWorkerService {
     crmSent: number;
     crmDrafts: number;
     auditAlerts: number;
+    summary: string;
   }> {
     const bizUsers = await this.prisma.user
       .findMany({
@@ -134,8 +178,9 @@ export class NubiDigitalWorkerService {
       : null;
 
     const mascotCfg = ((ownerProfile?.settings ?? {}) as Record<string, any>) || {};
+    const actorUserId = ownerProfile?.userId || bizUsers[0]?.id;
     if (mascotCfg.armEnabled === false) {
-      return { reconciledSales: 0, bcvSynced: false, crmSent: 0, crmDrafts: 0, auditAlerts: 0 };
+      return { reconciledSales: 0, bcvSynced: false, crmSent: 0, crmDrafts: 0, auditAlerts: 0, summary: '' };
     }
 
     const doAccounting = mascotCfg.armAutoAccounting !== false;
@@ -279,10 +324,10 @@ export class NubiDigitalWorkerService {
           if (sent.success) {
             crmSent += 1;
             cooldowns[c.id] = new Date().toISOString();
-            if (ownerProfile?.userId) {
+            if (actorUserId) {
               await this.historyService
                 .logAction({
-                  userId: ownerProfile.userId,
+                  userId: actorUserId,
                   businessId,
                   action: 'NUBI_WHATSAPP_CRM',
                   entity: 'CLIENT',
@@ -311,10 +356,64 @@ export class NubiDigitalWorkerService {
       }
     }
 
+    const vetDayStart = new Date(`${day}T00:00:00-04:00`);
+    const [todaySalesAgg, todayEntriesCount, debtorsCount] = await Promise.all([
+      this.prisma.sale.aggregate({
+        where: { businessId, status: 'COMPLETED', createdAt: { gte: vetDayStart } },
+        _count: { _all: true },
+        _sum: { total: true },
+      }),
+      this.prisma.accountingEntry.count({
+        where: { branch: { businessId }, createdAt: { gte: vetDayStart } },
+      }),
+      this.prisma.client.count({
+        where: { businessId, isActive: true, currentDebt: { gt: 0.5 } },
+      }),
+    ]);
+
+    const salesCount = todaySalesAgg._count._all || 0;
+    const salesTotal = Number(todaySalesAgg._sum.total || 0);
+    const rate = Number(setting?.exchangeRate || 0);
+    const summaryParts: string[] = [
+      salesCount > 0
+        ? `${salesCount} venta(s) hoy ($${salesTotal.toFixed(2)}) · ${todayEntriesCount} asientos al día`
+        : `Contabilidad verificada (${todayEntriesCount} asientos hoy)`,
+    ];
+    if (reconciledSales > 0) summaryParts.push(`${reconciledSales} conciliada(s)`);
+    if (rate > 1) summaryParts.push(`BCV Bs ${rate.toFixed(2)}`);
+    if (crmSent > 0) summaryParts.push(`${crmSent} cobro(s) WhatsApp enviados`);
+    else if (nextDrafts.length > 0) summaryParts.push(`${nextDrafts.length} cobro(s) WhatsApp listos`);
+    else if (debtorsCount > 0) summaryParts.push(`${debtorsCount} deuda(s) activas`);
+    if (auditAlerts > 0) summaryParts.push(`${auditAlerts} alerta(s)`);
+    const summary = summaryParts.join(' · ');
+
+    let checkLogged = false;
+    if ((force || state.lastCheckDay !== day) && actorUserId) {
+      await this.historyService
+        .logAction({
+          userId: actorUserId,
+          businessId,
+          action: 'NUBI_DAILY_CHECK',
+          entity: 'BUSINESS',
+          entityId: businessId,
+          ipAddress: 'Nubi-Worker',
+          details: {
+            actorType: 'NUBI_ARM',
+            executionSource: 'AUTONOMOUS_WORKER',
+            label: summary,
+          },
+        })
+        .catch(() => undefined);
+      state.lastCheckDay = day;
+      checkLogged = true;
+    }
+
     state.lastRunAt = new Date().toISOString();
+    state.lastSummary = summary;
     state.reconciledTotal = (Number(state.reconciledTotal) || 0) + reconciledSales;
     state.crmSentTotal = (Number(state.crmSentTotal) || 0) + crmSent;
     state.bcvSyncedTotal = (Number(state.bcvSyncedTotal) || 0) + (bcvSynced ? 1 : 0);
+    state.checksTotal = (Number(state.checksTotal) || 0) + (checkLogged ? 1 : 0);
     state.clientCooldowns = cooldowns;
     state.pendingDrafts = nextDrafts;
     await this.saveWorkerState(businessId, state);
@@ -325,6 +424,7 @@ export class NubiDigitalWorkerService {
       crmSent,
       crmDrafts: nextDrafts.length,
       auditAlerts,
+      summary,
     };
   }
 }

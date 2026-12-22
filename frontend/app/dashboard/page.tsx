@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { API_URL } from "@/lib/constants"
 import { useRouter } from "next/navigation";
 import { ChartAreaInteractive } from "@/components/chart-area-interactive";
+import { NubiWorkerDashboardCard } from "@/components/mascot/nubi-worker-dashboard-card";
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
@@ -834,6 +835,10 @@ export default function Page() {
           </div>
         </div>
       )}
+
+      <div className="px-4 lg:px-6">
+        <NubiWorkerDashboardCard />
+      </div>
 
       <div className="px-4 lg:px-6">
         <ChartAreaInteractive data={stats?.chartData} />

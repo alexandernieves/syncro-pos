@@ -3255,9 +3255,10 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
             createdAt: { gte: startOfMonthVet },
             details: { contains: 'NUBI_ARM' },
           },
-          select: { action: true, createdAt: true },
+          select: { id: true, action: true, details: true, createdAt: true },
+          orderBy: { createdAt: 'desc' },
         })
-        .catch(() => [] as { action: string; createdAt: Date }[]),
+        .catch(() => [] as { id: string; action: string; details: string | null; createdAt: Date }[]),
     ]);
 
     const raw = (existing?.data ?? {}) as Record<string, any>;
@@ -3299,6 +3300,22 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
     }
     const monthTotalTasks = nubiLogs.length;
 
+    const recentActivity = nubiLogs.slice(0, 10).map((log) => {
+      let label = log.action;
+      try {
+        const parsed = log.details ? JSON.parse(log.details) : null;
+        if (parsed?.label) label = String(parsed.label);
+      } catch {
+        /* fallback */
+      }
+      return {
+        id: log.id,
+        action: log.action,
+        label,
+        createdAt: log.createdAt,
+      };
+    });
+
     return {
       day,
       month,
@@ -3327,6 +3344,7 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
         supportBridges,
         estimatedMinutesSaved: Math.round(monthTotalTasks * 2.5),
       },
+      recentActivity,
     };
   }
 

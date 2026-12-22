@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { IconBrain, IconLoader2, IconSparkles, IconTrash, IconVolume } from "@tabler/icons-react";
+import { IconBrain, IconBrandWhatsapp, IconCheck, IconCopy, IconLoader2, IconSparkles, IconTrash, IconVolume } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { SyncroAvatar } from "@/components/syncro-avatar";
 import { ARM_VOICES, type ArmVoiceId, type MascotSettings, type VoiceSensitivity, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
 import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
+import { buildWaLink } from "@/components/mascot/nubi-worker-dashboard-card";
 
 const LEVELS = [
   { value: "less", label: "Menos" },
@@ -176,6 +177,7 @@ export function MascotSettingsPanel() {
       }
       const data = await res.json();
       await loadRaasUsage();
+      window.dispatchEvent(new Event("nubi-worker:updated"));
       toast.success(
         `Rutina lista: ${data.reconciledSales ?? 0} asientos contables, ${data.crmSent ?? 0} cobros WhatsApp${data.crmDrafts ? ` (${data.crmDrafts} en cola)` : ""}`,
       );
@@ -460,12 +462,57 @@ export function MascotSettingsPanel() {
                   </p>
                   <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
                     {raasUsage.worker.pendingDrafts.slice(0, 5).map((d) => (
-                      <div key={d.clientId} className="rounded-lg border bg-background/80 px-2.5 py-1.5 text-[11px]">
+                      <div key={d.clientId} className="rounded-lg border bg-background/80 px-2.5 py-2 text-[11px] space-y-1.5">
                         <div className="flex items-center justify-between gap-2 font-medium">
                           <span>{d.clientName} ({d.phone || "sin tel."})</span>
                           <span className="tabular-nums text-amber-600">${Number(d.debtUsd || 0).toFixed(2)}</span>
                         </div>
-                        <p className="mt-0.5 line-clamp-2 text-muted-foreground">{d.message}</p>
+                        <p className="line-clamp-2 text-muted-foreground">{d.message}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-6 px-2 text-[11px] text-emerald-700 dark:text-emerald-400"
+                            onClick={() => window.open(buildWaLink(d.phone, d.message), "_blank", "noopener,noreferrer")}
+                          >
+                            <IconBrandWhatsapp size={12} />
+                            Enviar WhatsApp
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(d.message);
+                              toast.success("Mensaje copiado");
+                            }}
+                          >
+                            <IconCopy size={12} />
+                            Copiar
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-[11px] text-emerald-600"
+                            onClick={async () => {
+                              const res = await apiFetch("/ai-agent/worker/resolve-draft", {
+                                method: "POST",
+                                body: JSON.stringify({ clientId: d.clientId, outcome: "sent" }),
+                              });
+                              if (res.ok) {
+                                await loadRaasUsage();
+                                window.dispatchEvent(new Event("nubi-worker:updated"));
+                                toast.success("Marcado como enviado");
+                              }
+                            }}
+                          >
+                            <IconCheck size={12} />
+                            Marcar enviado
+                          </Button>
+                        </div>
                       </div>
                     ))}
                   </div>
