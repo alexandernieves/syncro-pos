@@ -161,7 +161,7 @@ export function MascotSettingsPanel() {
       await loadRaasUsage();
       window.dispatchEvent(new Event("nubi-worker:updated"));
       toast.success(
-        `Rutina lista: ${data.reconciledSales ?? 0} asientos contables, ${data.crmSent ?? 0} cobros WhatsApp${data.crmDrafts ? ` (${data.crmDrafts} en cola)` : ""}`,
+        `Revisión lista: ${data.reconciledSales ?? 0} registros contables al día, ${data.crmSent ?? 0} cobros WhatsApp${data.crmDrafts ? ` (${data.crmDrafts} listos para enviar)` : ""}`,
       );
     } catch {
       toast.error("Error de conexión al ejecutar la rutina autónoma");
@@ -238,7 +238,7 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => save({ armWebSearch: v }, v ? "Búsqueda en internet activada" : "Solo datos locales del negocio")}
           />
         </Row>
-        <Row title="Contabilidad autónoma al día" description="Cada 15 min concilia en segundo plano ventas sin asiento contable y sincroniza la tasa BCV sin interrumpir al cajero." htmlFor="m-arm-accounting">
+        <Row title="Contabilidad autónoma al día" description="Cada 15 min revisa ventas pendientes en contabilidad y mantiene la tasa BCV al día sin interrumpir al cajero." htmlFor="m-arm-accounting">
           <Switch
             id="m-arm-accounting"
             checked={settings.armAutoAccounting !== false}
@@ -255,83 +255,45 @@ export function MascotSettingsPanel() {
           />
         </Row>
         {raasUsage && (
-          <div className="space-y-3 px-5 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-sm font-semibold">Trabajo hecho por {name} (Mes actual)</p>
+          <div className="space-y-4 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-semibold">Actividad de {name} este mes</p>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                      settings.armEnabled !== false && !rolledBack
+                        ? "bg-emerald-500/12 text-emerald-700"
+                        : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        settings.armEnabled !== false && !rolledBack ? "bg-emerald-500 animate-pulse" : "bg-stone-400",
+                      )}
+                    />
+                    {settings.armEnabled !== false && !rolledBack ? "Activo cada 15 min" : "En pausa"}
+                  </span>
+                </div>
                 <p className="text-xs text-muted-foreground">
-                  Resumen auditado de tareas que {name} ejecutó por tu negocio
+                  {raasUsage.worker?.lastRunAt
+                    ? `Última revisión automática: ${new Date(raasUsage.worker.lastRunAt).toLocaleString("es-VE", {
+                        day: "2-digit",
+                        month: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}`
+                    : "Supervisa contabilidad, tasa BCV y cobranzas sin interrumpir la caja."}
                 </p>
               </div>
-              {raasUsage.workReport && (
-                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  ~{raasUsage.workReport.estimatedMinutesSaved} min operativos ahorrados
-                </span>
-              )}
-            </div>
-            {raasUsage.workReport && (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                <div className="rounded-xl border bg-emerald-500/5 p-2.5">
-                  <p className="text-[11px] text-muted-foreground">Tareas totales (hoy)</p>
-                  <p className="text-base font-bold tabular-nums text-emerald-600">
-                    {raasUsage.workReport.monthTotalTasks}{" "}
-                    <span className="text-xs font-normal text-muted-foreground">({raasUsage.workReport.todayTasks} hoy)</span>
-                  </p>
-                </div>
-                <div className="rounded-xl border bg-muted/25 p-2.5">
-                  <p className="text-[11px] text-muted-foreground">Ventas procesadas</p>
-                  <p className="text-base font-bold tabular-nums">{raasUsage.workReport.sales}</p>
-                </div>
-                <div className="rounded-xl border bg-muted/25 p-2.5">
-                  <p className="text-[11px] text-muted-foreground">Gastos e ingresos</p>
-                  <p className="text-base font-bold tabular-nums">{raasUsage.workReport.expensesAndIncome}</p>
-                </div>
-                <div className="rounded-xl border bg-muted/25 p-2.5">
-                  <p className="text-[11px] text-muted-foreground">Productos y compras</p>
-                  <p className="text-base font-bold tabular-nums">{raasUsage.workReport.inventoryAndProducts}</p>
-                </div>
-                <div className="rounded-xl border bg-muted/25 p-2.5">
-                  <p className="text-[11px] text-muted-foreground">Clientes y cobros</p>
-                  <p className="text-base font-bold tabular-nums">{raasUsage.workReport.clientsAndCredits}</p>
-                </div>
-                <div className="rounded-xl border bg-muted/25 p-2.5">
-                  <p className="text-[11px] text-muted-foreground">BCV / Caja / Soporte</p>
-                  <p className="text-base font-bold tabular-nums">
-                    {raasUsage.workReport.bcvAndOps + raasUsage.workReport.supportBridges}
-                  </p>
-                </div>
-              </div>
-            )}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <div className="rounded-xl border bg-muted/15 p-2">
-                <p className="text-[10px] text-muted-foreground">Consultas IA (mes)</p>
-                <p className="text-sm font-semibold tabular-nums">{raasUsage.monthCalls}</p>
-              </div>
-              <div className="rounded-xl border bg-muted/15 p-2">
-                <p className="text-[10px] text-muted-foreground">Acciones registradas</p>
-                <p className="text-sm font-semibold tabular-nums">{raasUsage.monthActionsConfirmed}</p>
-              </div>
-              <div className="rounded-xl border bg-muted/15 p-2">
-                <p className="text-[10px] text-muted-foreground">Audios (caché $0)</p>
-                <p className="text-sm font-semibold tabular-nums">
-                  {raasUsage.monthTtsCalls} <span className="text-[11px] font-normal text-muted-foreground">({raasUsage.monthTtsCachedHits})</span>
-                </p>
-              </div>
-              <div className="rounded-xl border bg-muted/15 p-2">
-                <p className="text-[10px] text-muted-foreground">Costo IA real</p>
-                <p className="text-sm font-semibold tabular-nums text-primary">${raasUsage.monthCostUsd.toFixed(4)}</p>
-              </div>
-            </div>
-            <div className="rounded-xl border bg-muted/20 p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold">Trabajador Digital Autónomo (Segundo plano · sin interrumpir caja)</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {raasUsage.worker?.lastRunAt
-                      ? `Última rutina: ${new Date(raasUsage.worker.lastRunAt).toLocaleString("es-VE")}`
-                      : "Corre automáticamente cada 15 minutos en el servidor"}
-                  </p>
-                </div>
+              <div className="flex items-center gap-2">
+                {raasUsage.workReport && (
+                  <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                    ~{raasUsage.workReport.estimatedMinutesSaved} min ahorrados
+                  </span>
+                )}
                 <Button
                   type="button"
                   size="sm"
@@ -340,91 +302,140 @@ export function MascotSettingsPanel() {
                   onClick={() => void runWorkerNow()}
                 >
                   {runningWorker ? <IconLoader2 size={14} className="animate-spin" /> : <IconSparkles size={14} />}
-                  {runningWorker ? "Ejecutando..." : "Ejecutar rutina ahora"}
+                  {runningWorker ? "Revisando..." : "Revisar ahora"}
                 </Button>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <div className="rounded-lg border bg-background/60 p-2">
-                  <p className="text-[10px] text-muted-foreground">Asientos conciliados</p>
-                  <p className="text-sm font-semibold tabular-nums">{raasUsage.worker?.reconciledTotal ?? 0}</p>
-                </div>
-                <div className="rounded-lg border bg-background/60 p-2">
-                  <p className="text-[10px] text-muted-foreground">Tasas BCV sincronizadas</p>
-                  <p className="text-sm font-semibold tabular-nums">{raasUsage.worker?.bcvSyncedTotal ?? 0}</p>
-                </div>
-                <div className="rounded-lg border bg-background/60 p-2">
-                  <p className="text-[10px] text-muted-foreground">Cobros WhatsApp</p>
-                  <p className="text-sm font-semibold tabular-nums">{raasUsage.worker?.crmSentTotal ?? 0}</p>
-                </div>
-                <div className="rounded-lg border bg-background/60 p-2">
-                  <p className="text-[10px] text-muted-foreground">Borradores en cola</p>
-                  <p className="text-sm font-semibold tabular-nums">{raasUsage.worker?.pendingDrafts?.length ?? 0}</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border bg-emerald-500/[0.04] p-3">
+                <p className="text-[11px] text-muted-foreground">Tareas completadas</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-emerald-700">
+                  {raasUsage.workReport?.monthTotalTasks ?? raasUsage.monthActionsConfirmed}
+                  {(raasUsage.workReport?.todayTasks ?? 0) > 0 && (
+                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                      ({raasUsage.workReport?.todayTasks} hoy)
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="rounded-xl border bg-background/70 p-3">
+                <p className="text-[11px] text-muted-foreground">Ventas y contabilidad</p>
+                <p className="mt-1 text-lg font-bold tabular-nums">
+                  {(raasUsage.workReport?.sales ?? 0) +
+                    (raasUsage.workReport?.expensesAndIncome ?? 0) +
+                    (raasUsage.worker?.reconciledTotal ?? 0)}
+                </p>
+              </div>
+              <div className="rounded-xl border bg-background/70 p-3">
+                <p className="text-[11px] text-muted-foreground">Clientes y cobros</p>
+                <p className="mt-1 text-lg font-bold tabular-nums">
+                  {(raasUsage.workReport?.clientsAndCredits ?? 0) + (raasUsage.worker?.crmSentTotal ?? 0)}
+                </p>
+              </div>
+              <div className="rounded-xl border bg-background/70 p-3">
+                <p className="text-[11px] text-muted-foreground">Inventario y tasa BCV</p>
+                <p className="mt-1 text-lg font-bold tabular-nums">
+                  {(raasUsage.workReport?.inventoryAndProducts ?? 0) + (raasUsage.worker?.bcvSyncedTotal ?? 0)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-1",
+                  settings.armAutoAccounting !== false
+                    ? "border-emerald-200 bg-emerald-500/8 text-emerald-700"
+                    : "border-border bg-muted/40 text-muted-foreground",
+                )}
+              >
+                <IconCheck size={12} />
+                Contabilidad y BCV: {settings.armAutoAccounting !== false ? "Al día" : "Pausado"}
+              </span>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-1",
+                  settings.armAutoWhatsappCrm !== false
+                    ? "border-emerald-200 bg-emerald-500/8 text-emerald-700"
+                    : "border-border bg-muted/40 text-muted-foreground",
+                )}
+              >
+                <IconBrandWhatsapp size={12} />
+                Cobranza clientes:{" "}
+                {(raasUsage.worker?.pendingDrafts?.length ?? 0) > 0
+                  ? `${raasUsage.worker?.pendingDrafts.length} por enviar`
+                  : settings.armAutoWhatsappCrm !== false
+                    ? "Sin deudas pendientes"
+                    : "Pausada"}
+              </span>
+            </div>
+
+            {raasUsage.worker?.pendingDrafts && raasUsage.worker.pendingDrafts.length > 0 && (
+              <div className="space-y-2 rounded-xl border bg-muted/20 p-3">
+                <p className="text-xs font-medium text-foreground">
+                  Mensajes de cobranza listos para enviar ({raasUsage.worker.pendingDrafts.length})
+                </p>
+                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                  {raasUsage.worker.pendingDrafts.slice(0, 5).map((d) => (
+                    <div key={d.clientId} className="space-y-1.5 rounded-lg border bg-background/90 px-3 py-2 text-[11px]">
+                      <div className="flex items-center justify-between gap-2 font-medium">
+                        <span>
+                          {d.clientName} {d.phone ? `· ${d.phone}` : ""}
+                        </span>
+                        <span className="tabular-nums text-amber-600">${Number(d.debtUsd || 0).toFixed(2)}</span>
+                      </div>
+                      <p className="line-clamp-2 text-muted-foreground">{d.message}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-6 px-2 text-[11px] text-emerald-700"
+                          onClick={() => openWaDirectChat(d.phone, d.message)}
+                        >
+                          <IconBrandWhatsapp size={12} />
+                          Enviar WhatsApp
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(d.message);
+                            toast.success("Mensaje copiado");
+                          }}
+                        >
+                          <IconCopy size={12} />
+                          Copiar
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-[11px] text-emerald-600"
+                          onClick={async () => {
+                            const res = await apiFetch("/ai-agent/worker/resolve-draft", {
+                              method: "POST",
+                              body: JSON.stringify({ clientId: d.clientId, outcome: "sent" }),
+                            });
+                            if (res.ok) {
+                              await loadRaasUsage();
+                              window.dispatchEvent(new Event("nubi-worker:updated"));
+                              toast.success("Marcado como enviado");
+                            }
+                          }}
+                        >
+                          <IconCheck size={12} />
+                          Marcar enviado
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-              {raasUsage.worker?.pendingDrafts && raasUsage.worker.pendingDrafts.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  <p className="text-[11px] font-medium text-muted-foreground">
-                    Mensajes preparados (WhatsApp desconectado · listos para copiar/enviar):
-                  </p>
-                  <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
-                    {raasUsage.worker.pendingDrafts.slice(0, 5).map((d) => (
-                      <div key={d.clientId} className="rounded-lg border bg-background/80 px-2.5 py-2 text-[11px] space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 font-medium">
-                          <span>{d.clientName} ({d.phone || "sin tel."})</span>
-                          <span className="tabular-nums text-amber-600">${Number(d.debtUsd || 0).toFixed(2)}</span>
-                        </div>
-                        <p className="line-clamp-2 text-muted-foreground">{d.message}</p>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-[11px] text-emerald-700 dark:text-emerald-400"
-                            onClick={() => openWaDirectChat(d.phone, d.message)}
-                          >
-                            <IconBrandWhatsapp size={12} />
-                            Enviar WhatsApp
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 px-2 text-[11px]"
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(d.message);
-                              toast.success("Mensaje copiado");
-                            }}
-                          >
-                            <IconCopy size={12} />
-                            Copiar
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 px-2 text-[11px] text-emerald-600"
-                            onClick={async () => {
-                              const res = await apiFetch("/ai-agent/worker/resolve-draft", {
-                                method: "POST",
-                                body: JSON.stringify({ clientId: d.clientId, outcome: "sent" }),
-                              });
-                              if (res.ok) {
-                                await loadRaasUsage();
-                                window.dispatchEvent(new Event("nubi-worker:updated"));
-                                toast.success("Marcado como enviado");
-                              }
-                            }}
-                          >
-                            <IconCheck size={12} />
-                            Marcar enviado
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         )}
       </Section>
