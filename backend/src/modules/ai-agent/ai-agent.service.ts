@@ -2897,7 +2897,7 @@ ${otherInfo}`;
     return `Eres Nubi, trabajador operativo ARM por voz de Syncro POS (español venezolano). Escucha el audio WAV del usuario autorizado y responde EN UNA SOLA SALIDA ultracorta (máximo 1-2 frases, <150 caracteres, SIN emojis ni markdown).
 
 FILTROS DE VOZ:
-- Si solo dijo una llamada corta sin orden ("Nubi", "Oye Nubi", "¿Me escuchas?"), responde exactamente: DESPERTAR_NUBI
+- Si dijo ÚNICAMENTE una llamada sin pregunta ni saludo completo ("Nubi", "Oye Nubi", "¿Me escuchas?"), responde exactamente: DESPERTAR_NUBI. Si te saludó o preguntó algo ("Hola Nubi", "¿Cómo estás?", "¿Qué puedes hacer?"), respóndele cordialmente de una vez.
 ${options.guardMode ? '- Si es obvio e inequívoco que habla con un cliente del mostrador ("tome su vuelto", "¿lleva bolsa?"), responde exactamente: CHARLA_EXTERNA\n' : ''}- Si solo hay ruido/TV sin palabras dirigidas a ti, responde exactamente: SIN_VOZ
 - SI HAY VOCES CRUZADAS O INTERRUPCIONES: Si escuchas otra voz secundaria hablando al mismo tiempo o después de la voz principal autorizada, IGNORA por completo la voz secundaria y responde únicamente a la orden de la voz principal autorizada.
 ${options.allowWebSearch ? '- Si necesita búsqueda real en internet/noticias/precios externos que no están abajo, responde: WEB_SEARCH: <consulta corta>\n' : ''}${options.proactiveContext ? `- CONTEXTO PREVIO (tú preguntaste): "${options.proactiveContext}". Si responde afirmativamente ("sí", "dale", "ciérrala", "hazlo"), EJECUTA esa acción inmediatamente con "autoExecute": true.\n` : ''}${options.route ? `- Pantalla actual: ${options.route}\n` : ''}
@@ -3001,7 +3001,7 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
     for (const model of candidates) {
       if (this.deprecatedGeminiModels.has(model)) continue;
       try {
-        const generationConfig: Record<string, any> = { maxOutputTokens: 340, temperature: 0.2 };
+        const generationConfig: Record<string, any> = { maxOutputTokens: 650, temperature: 0.2 };
         const tc = this.buildThinkingConfig(model, true);
         if (tc) generationConfig.thinkingConfig = tc;
         const body = {
@@ -3153,10 +3153,15 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
       );
       if (execRes.success) {
         autoExecuted = true;
+        if (!finalMessage.trim()) {
+          finalMessage = execRes.message.replace(/^✅\s*/, '').trim() || 'Listo.';
+        }
       } else {
         finalMessage = execRes.message.replace(/^⚠️\s*/, '');
         finalAction = null;
       }
+    } else if (action && !finalMessage.trim()) {
+      finalMessage = action.label || 'Listo.';
     }
 
     void persistTurn();

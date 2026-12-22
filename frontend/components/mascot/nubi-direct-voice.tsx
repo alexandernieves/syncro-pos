@@ -349,7 +349,12 @@ export function NubiDirectVoice() {
         const ctx = playbackCtxRef.current;
         if (ctx && ctx.state !== "closed") {
           try {
-            if (ctx.state === "suspended") await ctx.resume();
+            if (ctx.state === "suspended") {
+              await Promise.race([
+                ctx.resume().catch(() => undefined),
+                new Promise<void>((r) => window.setTimeout(r, 150)),
+              ]);
+            }
             if (ctx.state === "running") {
               const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
               if (stageRef.current !== "speaking") return;
@@ -407,11 +412,17 @@ export function NubiDirectVoice() {
   );
 
   const speakCompact = useCallback(
-    async (text: string, hasAction: boolean, preloadedBase64?: string, preloadedTtsErr?: string) => {
+    async (
+      text: string,
+      hasAction: boolean,
+      preloadedBase64?: string,
+      preloadedTtsErr?: string,
+      forceFollowUp?: boolean,
+    ) => {
       const { token } = getAuth();
       const afterSpeech = () => {
         if (stageRef.current === "closed") return;
-        if (continuousRef.current) {
+        if (continuousRef.current || forceFollowUp) {
           setDirectStage("ready");
           broadcastState(hasAction ? "working" : "searching", "happy");
           followUpTimerRef.current = window.setTimeout(() => {
@@ -696,7 +707,7 @@ export function NubiDirectVoice() {
         proactiveContextRef.current = null;
         if (data?.wakeOnly) {
           playWakeChime();
-          void startListeningRef.current({ followUp: false });
+          await speakCompact("¿Sí, dime?", false, undefined, undefined, true);
           return;
         }
         if (data?.ignored === "external_chatter" || data?.ignored === "no_speech") {
@@ -845,7 +856,7 @@ export function NubiDirectVoice() {
 
           if (!shouldSend || stageRef.current === "closed") return;
 
-          if (!hasSpoken || speechFrames < 3 || lastSoundAt - speechStartAt < 220) {
+          if (!hasSpoken || speechFrames < 2) {
             if (!followUp) broadcastState("idle", "sad");
             finishInteraction();
             return;
@@ -897,10 +908,12 @@ export function NubiDirectVoice() {
               if (!hasSpoken) {
                 hasSpoken = true;
                 speechStartAt = now;
+                speechFrames = activeFrames;
                 chunks.push(...preRoll);
                 preRoll.length = 0;
+              } else {
+                speechFrames += 1;
               }
-              speechFrames += 1;
               lastSoundAt = now;
             }
           } else {
@@ -1038,6 +1051,7 @@ export function NubiDirectVoice() {
         let capStart = 0;
         let lastSpeechAt = 0;
         let activeFrames = 0;
+        let guardSpeechFrames = 0;
         let calSamples: number[] = [];
         let noiseFloor = 0.014;
         let calibrated = false;
@@ -1060,7 +1074,7 @@ export function NubiDirectVoice() {
           manualSession = null;
           activeCaptureStopRef.current = null;
           if (!m || !shouldSend || stageRef.current === "closed") return;
-          if (!m.hasSpoken || m.speechFrames < 3 || m.lastSoundAt - m.speechStartAt < 220) {
+          if (!m.hasSpoken || m.speechFrames < 2) {
             if (!m.followUp) broadcastState("idle", "sad");
             finishInteraction();
             return;
@@ -1140,7 +1154,7 @@ export function NubiDirectVoice() {
             proactiveContextRef.current = null;
             if (data?.wakeOnly) {
               playWakeChime();
-              void startListeningRef.current({ followUp: false });
+              await speakCompact("¿Sí, dime?", false, undefined, undefined, true);
               return;
             }
             const msgText = String(data?.message || "").trim();
@@ -1241,10 +1255,12 @@ export function NubiDirectVoice() {
                 if (!manualSession.hasSpoken) {
                   manualSession.hasSpoken = true;
                   manualSession.speechStartAt = now;
+                  manualSession.speechFrames = manualSession.activeFrames;
                   manualSession.chunks.push(...manualSession.preRoll);
                   manualSession.preRoll.length = 0;
+                } else {
+                  manualSession.speechFrames += 1;
                 }
-                manualSession.speechFrames += 1;
                 manualSession.lastSoundAt = now;
               }
             } else {
@@ -1288,6 +1304,7 @@ export function NubiDirectVoice() {
                 capturing = true;
                 capStart = now;
                 lastSpeechAt = now;
+                guardSpeechFrames = activeFrames;
                 utterance = [...preRoll];
                 preRoll.length = 0;
                 activeFrames = 0;
@@ -1301,15 +1318,19 @@ export function NubiDirectVoice() {
           }
 
           utterance.push(frame);
-          if (rms > threshold) lastSpeechAt = now;
+          if (rms > threshold) {
+            guardSpeechFrames += 1;
+            lastSpeechAt = now;
+          }
 
           if (now - lastSpeechAt >= 700 || now - capStart >= 8500) {
             const captured = utterance;
             const durMs = now - capStart;
-            const activeMs = lastSpeechAt - capStart;
+            const voiced = guardSpeechFrames;
             capturing = false;
+            guardSpeechFrames = 0;
             utterance = [];
-            if (durMs >= 500 && activeMs >= 180) {
+            if (durMs >= 500 && voiced >= 2) {
               void sendSegment(captured);
             } else {
               broadcastState("idle");
