@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation"
 import { type Icon, IconBrandWhatsapp, IconMail } from "@tabler/icons-react"
 import { GlobalSearch } from "@/components/global-search"
 import { useSupportUnread } from "@/components/support-notifier"
+import { playUiSound } from "@/lib/ui-sounds"
 
 import {
   SidebarGroup,
@@ -40,6 +41,7 @@ export function NavSecondary({
   const [isSearchOpen, setIsSearchOpen] = React.useState(false)
 
   const handleItemClick = (e: React.MouseEvent, item: { title: string, url: string }) => {
+    playUiSound("tick")
     if (item.title === "Ayuda") {
       e.preventDefault()
       setIsHelpOpen(true)

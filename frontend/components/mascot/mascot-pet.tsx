@@ -12,6 +12,7 @@ import { isChristmasSeason, isNubiArmRolledBack, pickOutfit, type MascotThought,
 import { currentAccountId } from "@/lib/auth-helpers";
 import type { MascotOutfit } from "@/components/mascot/syncro-mascot-3d";
 import { NubiMorphInput, type MorphAnchor } from "@/components/mascot/nubi-morph-input";
+import { playUiSound } from "@/lib/ui-sounds";
 
 /** Size of the head on screen. */
 const SIZE = 96;
@@ -151,6 +152,16 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
     },
     [side, top],
   );
+
+  const prevMorphOpenRef = useRef(false);
+  useEffect(() => {
+    if (morphOpen && !prevMorphOpenRef.current) {
+      playUiSound("nubi-open");
+    } else if (!morphOpen && prevMorphOpenRef.current) {
+      playUiSound("modal-close");
+    }
+    prevMorphOpenRef.current = morphOpen;
+  }, [morphOpen]);
 
   useEffect(() => {
     if (!armActive) {

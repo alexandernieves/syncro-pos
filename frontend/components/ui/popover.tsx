@@ -4,10 +4,24 @@ import * as React from "react"
 import * as PopoverPrimitive from "@radix-ui/react-popover"
 
 import { cn } from "@/lib/utils"
+import { playUiSound } from "@/lib/ui-sounds"
 
 const Popover = PopoverPrimitive.Root
 
-const PopoverTrigger = PopoverPrimitive.Trigger
+const PopoverTrigger = React.forwardRef<
+  React.ElementRef<typeof PopoverPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Trigger>
+>(({ onPointerDown, ...props }, ref) => (
+  <PopoverPrimitive.Trigger
+    ref={ref}
+    onPointerDown={(e) => {
+      if (!props.disabled) playUiSound("button-dropdown")
+      onPointerDown?.(e)
+    }}
+    {...props}
+  />
+))
+PopoverTrigger.displayName = PopoverPrimitive.Trigger.displayName
 
 const PopoverContent = React.forwardRef<
   React.ElementRef<typeof PopoverPrimitive.Content>,

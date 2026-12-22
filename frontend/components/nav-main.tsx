@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation"
 import { IconCirclePlusFilled, IconMail, IconCornerDownRight, type Icon } from "@tabler/icons-react"
 import { ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { playUiSound } from "@/lib/ui-sounds"
 import { useNavProximity } from "@/components/use-nav-proximity"
 import { useSupportUnread } from "@/components/support-notifier"
 
@@ -241,6 +242,7 @@ export function NavMain({
                           data-kbd-nav
                           tooltip={item.title}
                           isActive={pathname === item.url || normalizedPathname === item.url}
+                          onClick={() => playUiSound("tick")}
                         >
                           {item.icon && <item.icon />}
                           <span className="syncro-idx">{String(itemIndex + 1).padStart(2, "0")}</span>
@@ -288,7 +290,13 @@ export function NavMain({
                                       : "text-muted-foreground hover:!text-primary hover:!bg-primary/5"
                                   )}
                                 >
-                                  <Link href={subItem.url} data-kbd-nav data-active={subActive ? "true" : undefined} className="flex w-full items-center">
+                                  <Link
+                                    href={subItem.url}
+                                    data-kbd-nav
+                                    data-active={subActive ? "true" : undefined}
+                                    onClick={() => playUiSound("tick")}
+                                    className="flex w-full items-center"
+                                  >
                                     <IconCornerDownRight 
                                       size={14} 
                                       stroke={2.5}
@@ -328,7 +336,7 @@ export function NavMain({
                           : pathname === item.url || pathname.startsWith(item.url + "/")
                       }
                     >
-                      <Link href={item.url} data-kbd-nav>
+                      <Link href={item.url} data-kbd-nav onClick={() => playUiSound("tick")}>
                         {item.icon && <item.icon />}
                         <span className="syncro-idx">{String(itemIndex + 1).padStart(2, "0")}</span>
                         <span>{item.title}</span>

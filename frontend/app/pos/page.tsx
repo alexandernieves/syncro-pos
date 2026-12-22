@@ -42,6 +42,7 @@ import {
   IconPackage, IconScale, IconLock, IconDiscount, IconInfoCircle, IconShieldCheck, IconShieldLock, IconBuildingStore, IconBrandWhatsapp
 } from "@tabler/icons-react";
 import { formatWhatsAppNumber } from "@/lib/phone-countries";
+import { playUiSound } from "@/lib/ui-sounds";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { Calendar } from "@/components/ui/calendar";
@@ -2280,6 +2281,7 @@ export default function POSPage() {
           createdAt: Date.now()
         });
 
+        playUiSound("slide-confirm");
         toast.success("Venta guardada localmente (pendiente de sincronizar)", {
           description: "La venta se subirá al sistema automáticamente cuando se recupere la conexión.",
           duration: 6000
@@ -2301,6 +2303,7 @@ export default function POSPage() {
 
       if (res.ok) {
         const createdSale = await res.json();
+        playUiSound("slide-confirm");
         toast.success("Venta realizada con éxito");
         finishSale(buildReceipt(createdSale?.id || `VENTA-${Date.now()}`, paymentsToEvaluate));
 
@@ -2603,7 +2606,10 @@ export default function POSPage() {
 
   const addToCartRef = useRef<(p: any) => void>(() => {});
   addToCartRef.current = (p: any) => addToCart(p);
-  const handleSelectProductCard = useCallback((p: any) => addToCartRef.current(p), []);
+  const handleSelectProductCard = useCallback((p: any) => {
+    playUiSound("tap-soft");
+    addToCartRef.current(p);
+  }, []);
   const handleHoverProductCard = useCallback(() => {
     setGridIndex((prev) => (prev >= 0 ? -1 : prev));
   }, []);

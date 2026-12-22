@@ -5,8 +5,38 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
+import { playUiSound } from "@/lib/ui-sounds"
 
-const AlertDialog = AlertDialogPrimitive.Root
+function AlertDialog({
+  open,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
+  const prevOpenRef = React.useRef<boolean>(false)
+
+  React.useLayoutEffect(() => {
+    if (open === undefined) return
+    if (open && !prevOpenRef.current) {
+      playUiSound("modal-open")
+    } else if (!open && prevOpenRef.current) {
+      playUiSound("modal-close")
+    }
+    prevOpenRef.current = !!open
+  }, [open])
+
+  return (
+    <AlertDialogPrimitive.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (open === undefined) {
+          playUiSound(next ? "modal-open" : "modal-close")
+        }
+        onOpenChange?.(next)
+      }}
+      {...props}
+    />
+  )
+}
 
 const AlertDialogTrigger = AlertDialogPrimitive.Trigger
 
@@ -101,10 +131,14 @@ AlertDialogDescription.displayName =
 const AlertDialogAction = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Action>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Action>
->(({ className, ...props }, ref) => (
+>(({ className, onClick, ...props }, ref) => (
   <AlertDialogPrimitive.Action
     ref={ref}
     className={cn(buttonVariants(), className)}
+    onClick={(e) => {
+      playUiSound("slide-confirm")
+      onClick?.(e)
+    }}
     {...props}
   />
 ))
@@ -113,7 +147,7 @@ AlertDialogAction.displayName = AlertDialogPrimitive.Action.displayName
 const AlertDialogCancel = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Cancel>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Cancel>
->(({ className, ...props }, ref) => (
+>(({ className, onClick, ...props }, ref) => (
   <AlertDialogPrimitive.Cancel
     ref={ref}
     className={cn(
@@ -121,6 +155,10 @@ const AlertDialogCancel = React.forwardRef<
       "mt-2 sm:mt-0",
       className
     )}
+    onClick={(e) => {
+      playUiSound("modal-close")
+      onClick?.(e)
+    }}
     {...props}
   />
 ))

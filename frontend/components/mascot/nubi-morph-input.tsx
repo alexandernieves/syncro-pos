@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useMascotSettings } from "@/lib/mascot";
+import { playUiSound } from "@/lib/ui-sounds";
 
 type MorphAction = {
   type: string;
@@ -331,6 +332,7 @@ export function NubiMorphInput({
     try {
       const compressed = await compressImageFile(blob);
       setImagePreview(compressed);
+      playUiSound("options");
       toast.success("Imagen adjuntada — escribe qué quieres que Nubi haga con ella");
     } catch {
       toast.error("No se pudo adjuntar la imagen");
@@ -344,6 +346,7 @@ export function NubiMorphInput({
     try {
       const compressed = await compressImageFile(file);
       setImagePreview(compressed);
+      playUiSound("options");
     } catch {
       toast.error("No se pudo leer el archivo");
     }
@@ -353,6 +356,7 @@ export function NubiMorphInput({
   const toggleMicDictation = async () => {
     if (transcribing) return;
     if (recording) {
+      playUiSound("switch-off");
       recorderRef.current?.stop();
       setRecording(false);
       return;
@@ -360,6 +364,7 @@ export function NubiMorphInput({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      playUiSound("switch-on");
       micStreamRef.current = stream;
       audioChunksRef.current = [];
       const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
@@ -483,6 +488,7 @@ export function NubiMorphInput({
     try {
       await navigator.clipboard?.writeText(text);
       setCopiedId(msgId);
+      playUiSound("options");
       toast.success("Respuesta copiada");
       window.setTimeout(() => setCopiedId((cur) => (cur === msgId ? null : cur)), 1800);
     } catch {
@@ -509,6 +515,7 @@ export function NubiMorphInput({
       setImagePreview(null);
       setBusy(true);
       setPhaseLabel("Pensando...");
+      playUiSound("nubi-send");
 
       const userMsgId = `u_${Date.now()}`;
       const botMsgId = `a_${Date.now() + 1}`;
@@ -605,7 +612,10 @@ export function NubiMorphInput({
         }
 
         if (autoExecuted) {
+          playUiSound("fish");
           window.dispatchEvent(new Event("nubi-worker:updated"));
+        } else if (finalText) {
+          playUiSound("nubi-reply");
         }
       } catch (err: any) {
         if (err?.name !== "AbortError") {
@@ -630,6 +640,7 @@ export function NubiMorphInput({
     if (!msg.action) return;
     const { token, branchId } = getAuth();
     if (!token) return;
+    playUiSound("slide-confirm");
     setBusy(true);
     setPhaseLabel(`Ejecutando: ${msg.action.label}...`);
     try {
@@ -648,6 +659,7 @@ export function NubiMorphInput({
       });
       const data = await res.json();
       if (data.success) {
+        playUiSound("fish");
         setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, actionStatus: "confirmed" } : m)));
         window.dispatchEvent(new Event("nubi-worker:updated"));
         toast.success(data.message);

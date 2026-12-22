@@ -4,9 +4,38 @@ import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { playUiSound } from "@/lib/ui-sounds"
 
-function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+function Dialog({
+  open,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  const prevOpenRef = React.useRef<boolean>(false)
+
+  React.useLayoutEffect(() => {
+    if (open === undefined) return
+    if (open && !prevOpenRef.current) {
+      playUiSound("modal-open")
+    } else if (!open && prevOpenRef.current) {
+      playUiSound("modal-close")
+    }
+    prevOpenRef.current = !!open
+  }, [open])
+
+  return (
+    <DialogPrimitive.Root
+      data-slot="dialog"
+      open={open}
+      onOpenChange={(next) => {
+        if (open === undefined) {
+          playUiSound(next ? "modal-open" : "modal-close")
+        }
+        onOpenChange?.(next)
+      }}
+      {...props}
+    />
+  )
 }
 
 function DialogTrigger({ ...props }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
