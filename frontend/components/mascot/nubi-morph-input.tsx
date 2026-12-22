@@ -899,7 +899,7 @@ export function NubiMorphInput({
                         ? "Escuchando voz..."
                         : transcribing
                           ? "Convirtiendo voz a texto..."
-                          : `Dile a ${name} qué hacer o pega una imagen...`
+                          : `Dile a ${name} qué hacer`
                     }
                     style={{ height: areaHeight }}
                     className={cn(
