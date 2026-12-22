@@ -155,6 +155,21 @@ export default function ProductosPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  useEffect(() => {
+    const onNubiChange = async () => {
+      if (!navigator.onLine) return;
+      try {
+        await pullRemoteData(null);
+        const updatedProducts = await db.products.toArray();
+        setProducts(updatedProducts as any);
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener("nubi:data-changed", onNubiChange);
+    return () => window.removeEventListener("nubi:data-changed", onNubiChange);
+  }, [pullRemoteData]);
+
   // Auto-focus hidden input for laser scanner
   useEffect(() => {
     if (scannerOpen && !useCamera) {

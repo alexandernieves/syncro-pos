@@ -239,6 +239,14 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     await fetchRates();
   };
 
+  useEffect(() => {
+    const onNubiChange = () => {
+      void fetchRates(true);
+    };
+    window.addEventListener("nubi:data-changed", onNubiChange);
+    return () => window.removeEventListener("nubi:data-changed", onNubiChange);
+  }, [fetchRates]);
+
   return (
     <CurrencyContext.Provider value={{ 
       currency, 

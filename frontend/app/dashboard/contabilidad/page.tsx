@@ -151,6 +151,17 @@ export default function AccountingPage() {
     }
   }, [selectedBranchId, startDate, endDate]);
 
+  useEffect(() => {
+    const onNubiChange = () => {
+      if (startDate && endDate) {
+        void fetchData();
+        void fetchFinancialStatements();
+      }
+    };
+    window.addEventListener("nubi:data-changed", onNubiChange);
+    return () => window.removeEventListener("nubi:data-changed", onNubiChange);
+  });
+
   const fetchFinancialStatements = async () => {
     if (!startDate || !endDate) return;
     setLoadingFS(true);

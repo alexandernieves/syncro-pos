@@ -1360,6 +1360,50 @@ export default function POSPage() {
     }
   }, [activeShift, loadData]);
 
+  // Real-time silent sync whenever Nubi executes an action in the system (no page refresh needed)
+  useEffect(() => {
+    if (!mounted || !token) return;
+    const onNubiDataChanged = async () => {
+      if (!navigator.onLine) return;
+      try {
+        await pullRemoteData();
+        const [updatedProducts, updatedClients] = await Promise.all([
+          db.products.toArray(),
+          db.clients.toArray(),
+        ]);
+        setProducts(updatedProducts as any);
+        setClients(updatedClients as any);
+
+        const currentToken = localStorage.getItem("token") || "";
+        const h = { Authorization: `Bearer ${currentToken}`, "Content-Type": "application/json" };
+        const [sRes, hRes] = await Promise.all([
+          fetch(`${API}/settings?t=${Date.now()}`, { headers: h }).catch(() => null),
+          fetch(`${API}/sales?t=${Date.now()}`, { headers: h }).catch(() => null),
+        ]);
+        if (sRes?.ok) {
+          const sData = await sRes.json().catch(() => null);
+          if (sData) {
+            setSettings(sData);
+            if (sData.taxRate !== undefined && sData.taxRate !== null) {
+              setTaxRate(Number(sData.taxRate));
+            }
+          }
+        }
+        if (hRes?.ok) {
+          const hData = await hRes.json().catch(() => null);
+          if (Array.isArray(hData)) setSalesHistory(hData);
+        }
+        void checkShift();
+        void refreshRates?.();
+        void fetchWaitlist();
+      } catch {
+        /* ignore background refresh failure */
+      }
+    };
+    window.addEventListener("nubi:data-changed", onNubiDataChanged);
+    return () => window.removeEventListener("nubi:data-changed", onNubiDataChanged);
+  }, [mounted, token, pullRemoteData, checkShift, refreshRates]);
+
   // BARCODE SCANNER GLOBAL LISTENER
 
   // ── Laser scanner as a keyboard ─────────────────────────────────────────

@@ -631,6 +631,14 @@ export default function Page() {
     fetchStats();
   }, [selectedDate]);
 
+  useEffect(() => {
+    const onNubiChange = () => {
+      void fetchStats();
+    };
+    window.addEventListener("nubi:data-changed", onNubiChange);
+    return () => window.removeEventListener("nubi:data-changed", onNubiChange);
+  });
+
   const fetchStats = async () => {
     try {
       const branchId = localStorage.getItem("currentBranchId") || "";

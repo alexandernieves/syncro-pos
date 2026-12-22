@@ -614,6 +614,8 @@ export function NubiMorphInput({
         if (autoExecuted) {
           playUiSound("fish");
           window.dispatchEvent(new Event("nubi-worker:updated"));
+          window.dispatchEvent(new CustomEvent("nubi:data-changed", { detail: { action: finalAction } }));
+          router.refresh();
         } else if (finalText) {
           playUiSound("nubi-reply");
         }
@@ -662,6 +664,8 @@ export function NubiMorphInput({
         playUiSound("fish");
         setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, actionStatus: "confirmed" } : m)));
         window.dispatchEvent(new Event("nubi-worker:updated"));
+        window.dispatchEvent(new CustomEvent("nubi:data-changed", { detail: { action: msg.action } }));
+        router.refresh();
         toast.success(data.message);
       } else {
         toast.error(data.message || "No se pudo ejecutar");
@@ -1023,16 +1027,6 @@ export function NubiMorphInput({
                   )}
                 >
                   {busy ? <IconLoader2 size={15} className="animate-spin" /> : <IconSend size={14} />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenChange(false)}
-                  aria-label={`Cerrar ${name}`}
-                  title="Cerrar (Esc)"
-                  className="flex size-7 items-center justify-center rounded-full text-stone-400 transition hover:bg-white/80 hover:text-stone-700"
-                >
-                  <IconX size={14} />
                 </button>
               </div>
             </div>

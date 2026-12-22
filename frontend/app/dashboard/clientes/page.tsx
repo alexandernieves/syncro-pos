@@ -253,6 +253,15 @@ export default function ClientsPage() {
     loadSubmissions();
   }, [load, loadSubmissions]);
 
+  useEffect(() => {
+    const onNubiChange = () => {
+      void load();
+      void loadSubmissions();
+    };
+    window.addEventListener("nubi:data-changed", onNubiChange);
+    return () => window.removeEventListener("nubi:data-changed", onNubiChange);
+  }, [load, loadSubmissions]);
+
   const totalSalesValue = clients.reduce((acc, c) => acc + (c.sales?.reduce((sum: number, s: any) => sum + (s.total || 0), 0) || 0), 0);
   const totalSalesCount = clients.reduce((acc, c) => acc + (c.sales?.length || 0), 0);
   const ticketPromedio = totalSalesCount > 0 ? totalSalesValue / totalSalesCount : 0;

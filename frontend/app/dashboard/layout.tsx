@@ -33,6 +33,12 @@ export default function DashboardLayout({
   }, [pathname]);
 
   useEffect(() => {
+    const onNubiChange = () => router.refresh();
+    window.addEventListener("nubi:data-changed", onNubiChange);
+    return () => window.removeEventListener("nubi:data-changed", onNubiChange);
+  }, [router]);
+
+  useEffect(() => {
     if (!isAuthenticated) return;
 
     const runProactiveCheck = async () => {
