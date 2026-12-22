@@ -672,9 +672,8 @@ export function NubiDirectVoice() {
           return;
         }
         if (data?.matched === false) {
-          if (!followUp && !opts?.viaGuard) {
-            const pct = typeof data?.score === "number" ? ` (${Math.round(data.score * 100)}%)` : "";
-            toast.error(`Voz no autorizada${pct}.`);
+          if (!followUp && !opts?.viaGuard && typeof data?.score === "number" && data.score >= 0.22) {
+            toast.error(`Voz no autorizada (${Math.round(data.score * 100)}%).`);
           }
           finishInteraction();
           return;
@@ -793,13 +792,16 @@ export function NubiDirectVoice() {
         proc.connect(zeroGain);
         zeroGain.connect(ctx.destination);
 
+        const preRoll: Float32Array[] = [];
         const chunks: Float32Array[] = [];
         const startedAt = Date.now();
         const calSamples: number[] = [];
         let calibrated = false;
         let speechThreshold = 0.032;
         let activeFrames = 0;
+        let speechFrames = 0;
         let hasSpoken = false;
+        let speechStartAt = 0;
         let lastSoundAt = startedAt;
         let closed = false;
 
@@ -827,7 +829,7 @@ export function NubiDirectVoice() {
 
           if (!shouldSend || stageRef.current === "closed") return;
 
-          if (!hasSpoken) {
+          if (!hasSpoken || speechFrames < 3 || lastSoundAt - speechStartAt < 220) {
             if (!followUp) broadcastState("idle", "sad");
             finishInteraction();
             return;
@@ -845,8 +847,7 @@ export function NubiDirectVoice() {
 
         proc.onaudioprocess = (ev) => {
           if (closed) return;
-          const input = ev.inputBuffer.getChannelData(0);
-          chunks.push(new Float32Array(input));
+          const input = new Float32Array(ev.inputBuffer.getChannelData(0));
 
           let sum = 0;
           for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
@@ -858,19 +859,32 @@ export function NubiDirectVoice() {
             if (now - startedAt >= 320) {
               calibrated = true;
               const avgNoise = calSamples.reduce((a, b) => a + b, 0) / Math.max(1, calSamples.length);
-              const floorMin = sensitivity === "strict" ? 0.020 : sensitivity === "flexible" ? 0.007 : 0.011;
-              const mult = sensitivity === "strict" ? 2.0 : sensitivity === "flexible" ? 1.45 : 1.7;
-              const pad = sensitivity === "strict" ? 0.010 : sensitivity === "flexible" ? 0.003 : 0.006;
+              const floorMin = sensitivity === "strict" ? 0.032 : sensitivity === "flexible" ? 0.015 : 0.024;
+              const mult = sensitivity === "strict" ? 2.0 : sensitivity === "flexible" ? 1.5 : 1.8;
+              const pad = sensitivity === "strict" ? 0.012 : sensitivity === "flexible" ? 0.006 : 0.010;
               speechThreshold = Math.min(0.16, Math.max(floorMin, avgNoise * mult + pad));
             }
             return;
           }
 
+          if (!hasSpoken) {
+            preRoll.push(input);
+            if (preRoll.length > 6) preRoll.shift();
+          } else {
+            chunks.push(input);
+          }
+
           if (rms > speechThreshold) {
             activeFrames += 1;
-            const reqFrames = sensitivity === "flexible" ? 1 : 2;
+            const reqFrames = sensitivity === "flexible" ? 2 : 3;
             if (activeFrames >= reqFrames) {
-              hasSpoken = true;
+              if (!hasSpoken) {
+                hasSpoken = true;
+                speechStartAt = now;
+                chunks.push(...preRoll);
+                preRoll.length = 0;
+              }
+              speechFrames += 1;
               lastSoundAt = now;
             }
           } else {
@@ -878,7 +892,7 @@ export function NubiDirectVoice() {
           }
 
           if (
-            (hasSpoken && now - lastSoundAt > 560) ||
+            (hasSpoken && now - lastSoundAt > 720) ||
             (!hasSpoken && now - startedAt > noSpeechTimeoutMs) ||
             now - startedAt > maxDurationMs
           ) {
@@ -1016,9 +1030,12 @@ export function NubiDirectVoice() {
         let manualSession: {
           followUp: boolean;
           startedAt: number;
+          speechStartAt: number;
           lastSoundAt: number;
           hasSpoken: boolean;
           activeFrames: number;
+          speechFrames: number;
+          preRoll: Float32Array[];
           chunks: Float32Array[];
         } | null = null;
 
@@ -1027,7 +1044,7 @@ export function NubiDirectVoice() {
           manualSession = null;
           activeCaptureStopRef.current = null;
           if (!m || !shouldSend || stageRef.current === "closed") return;
-          if (!m.hasSpoken) {
+          if (!m.hasSpoken || m.speechFrames < 3 || m.lastSoundAt - m.speechStartAt < 220) {
             if (!m.followUp) broadcastState("idle", "sad");
             finishInteraction();
             return;
@@ -1045,9 +1062,12 @@ export function NubiDirectVoice() {
           manualSession = {
             followUp,
             startedAt: now,
+            speechStartAt: 0,
             lastSoundAt: now,
             hasSpoken: false,
             activeFrames: 0,
+            speechFrames: 0,
+            preRoll: [],
             chunks: [],
           };
           activeCaptureStopRef.current = (send: boolean) => finishManualSession(send);
@@ -1074,19 +1094,30 @@ export function NubiDirectVoice() {
           const rms = Math.sqrt(sum / Math.max(1, frame.length));
           const now = Date.now();
 
-          const floorMin = sensitivity === "strict" ? 0.020 : sensitivity === "flexible" ? 0.007 : 0.011;
-          const mult = sensitivity === "strict" ? 2.0 : sensitivity === "flexible" ? 1.45 : 1.7;
-          const pad = sensitivity === "strict" ? 0.010 : sensitivity === "flexible" ? 0.003 : 0.006;
+          const floorMin = sensitivity === "strict" ? 0.032 : sensitivity === "flexible" ? 0.015 : 0.024;
+          const mult = sensitivity === "strict" ? 2.0 : sensitivity === "flexible" ? 1.5 : 1.8;
+          const pad = sensitivity === "strict" ? 0.012 : sensitivity === "flexible" ? 0.006 : 0.010;
           const threshold = Math.min(0.16, Math.max(floorMin, noiseFloor * mult + pad));
-          const reqFrames = sensitivity === "flexible" ? 1 : 2;
+          const reqFrames = sensitivity === "flexible" ? 2 : 3;
 
-          // Active manual/follow-up capture reusing the open mic stream
+          // Active manual/follow-up capture reusing the open mic stream (only keeps clean speech + preRoll)
           if (manualSession && stageRef.current === "recording") {
-            manualSession.chunks.push(frame);
+            if (!manualSession.hasSpoken) {
+              manualSession.preRoll.push(frame);
+              if (manualSession.preRoll.length > 6) manualSession.preRoll.shift();
+            } else {
+              manualSession.chunks.push(frame);
+            }
             if (rms > threshold) {
               manualSession.activeFrames += 1;
               if (manualSession.activeFrames >= reqFrames) {
-                manualSession.hasSpoken = true;
+                if (!manualSession.hasSpoken) {
+                  manualSession.hasSpoken = true;
+                  manualSession.speechStartAt = now;
+                  manualSession.chunks.push(...manualSession.preRoll);
+                  manualSession.preRoll.length = 0;
+                }
+                manualSession.speechFrames += 1;
                 manualSession.lastSoundAt = now;
               }
             } else {
@@ -1094,7 +1125,7 @@ export function NubiDirectVoice() {
             }
             const noSpeechMs = manualSession.followUp ? 5500 : 7500;
             if (
-              (manualSession.hasSpoken && now - manualSession.lastSoundAt > 560) ||
+              (manualSession.hasSpoken && now - manualSession.lastSoundAt > 720) ||
               (!manualSession.hasSpoken && now - manualSession.startedAt > noSpeechMs) ||
               now - manualSession.startedAt > 12000
             ) {
@@ -1145,12 +1176,13 @@ export function NubiDirectVoice() {
           utterance.push(frame);
           if (rms > threshold) lastSpeechAt = now;
 
-          if (now - lastSpeechAt >= 550 || now - capStart >= 8500) {
+          if (now - lastSpeechAt >= 700 || now - capStart >= 8500) {
             const captured = utterance;
             const durMs = now - capStart;
+            const activeMs = lastSpeechAt - capStart;
             capturing = false;
             utterance = [];
-            if (durMs >= 500) {
+            if (durMs >= 500 && activeMs >= 180) {
               void sendSegment(captured);
             } else {
               broadcastState("idle");
@@ -1210,6 +1242,19 @@ export function NubiDirectVoice() {
       stopGuardWatcher,
     ],
   );
+
+  // Pause Guard Mode while user tests or enrolls voiceprint in Configuración → Mascota
+  useEffect(() => {
+    const onBusy = (e: Event) => {
+      const busy = !!(e as CustomEvent).detail?.busy;
+      guardPauseRef.current = busy;
+      if (!busy && guardArmedRef.current && stageRef.current === "guard") {
+        broadcastState("idle", "happy");
+      }
+    };
+    window.addEventListener("nubi-voice:guard-busy", onBusy);
+    return () => window.removeEventListener("nubi-voice:guard-busy", onBusy);
+  }, [broadcastState]);
 
   // Sync enrolled profiles and auto-arm immediately when enrolled
   useEffect(() => {

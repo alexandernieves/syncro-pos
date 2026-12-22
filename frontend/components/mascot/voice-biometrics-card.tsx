@@ -98,6 +98,7 @@ export function VoiceBiometricsCard({
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setRecordingStep(stepIndex);
+    window.dispatchEvent(new CustomEvent("nubi-voice:guard-busy", { detail: { busy: true } }));
     try {
       const res = await recordVoiceWavSample({
         maxMs: 5500,
@@ -126,6 +127,7 @@ export function VoiceBiometricsCard({
       setRecordingStep(null);
       setLevel(0);
       setVoiceActive(false);
+      window.dispatchEvent(new CustomEvent("nubi-voice:guard-busy", { detail: { busy: false } }));
     }
   };
 
@@ -166,6 +168,7 @@ export function VoiceBiometricsCard({
     abortRef.current = ctrl;
     setTesting(true);
     setTestResult(null);
+    window.dispatchEvent(new CustomEvent("nubi-voice:guard-busy", { detail: { busy: true } }));
     try {
       const cap = await recordVoiceWavSample({
         maxMs: 4500,
@@ -196,6 +199,7 @@ export function VoiceBiometricsCard({
       setTesting(false);
       setLevel(0);
       setVoiceActive(false);
+      window.dispatchEvent(new CustomEvent("nubi-voice:guard-busy", { detail: { busy: false } }));
     }
   };
 
