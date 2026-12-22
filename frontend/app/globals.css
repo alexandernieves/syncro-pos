@@ -349,6 +349,20 @@ html[data-mode="dark"] [data-sonner-toaster][data-sonner-theme] {
 html[data-mode="dark"] [data-sonner-toaster] [data-description] {
   color: var(--muted-foreground);
 }
+html[data-mode="dark"] [data-sonner-toaster] [data-close-button] {
+  background-color: var(--popover) !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+  color: #ffffff !important;
+}
+html[data-mode="dark"] [data-sonner-toaster] [data-close-button]:hover {
+  background-color: color-mix(in oklab, #ffffff 12%, var(--popover)) !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
+  color: #ffffff !important;
+}
+html[data-mode="dark"] [data-sonner-toaster] [data-close-button] svg {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
 
 /* Fondo del chat de WhatsApp: oscuro, con los dibujitos apenas marcados. */
 html[data-mode="dark"]:not([data-syncro-theme="atardecer"]) {
