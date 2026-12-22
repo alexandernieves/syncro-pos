@@ -2994,7 +2994,7 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
       },
     ];
 
-    const candidates = await this.getGeminiCandidateModels(geminiKey, true);
+    const candidates = (await this.getGeminiCandidateModels(geminiKey, true)).slice(0, 3);
     let rawOutput = '';
     let lastError = '';
 
@@ -3015,7 +3015,7 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(18_000),
+            signal: AbortSignal.timeout(7_500),
           },
         );
         if (!res.ok) {
@@ -3028,7 +3028,7 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
-                signal: AbortSignal.timeout(18_000),
+                signal: AbortSignal.timeout(7_500),
               },
             );
           }
@@ -3058,6 +3058,7 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
           break;
         }
       } catch (err: any) {
+        if (this.workingGeminiModel === model) this.workingGeminiModel = null;
         lastError = `${model}: ${err?.message || 'error'}`;
       }
     }

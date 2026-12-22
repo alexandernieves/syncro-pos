@@ -1052,10 +1052,60 @@ export function NubiDirectVoice() {
         let lastSpeechAt = 0;
         let activeFrames = 0;
         let guardSpeechFrames = 0;
+        let peakGuardRms = 0;
+        let probeSent = false;
+        let probeMatched = false;
+        let probeFlushCount = 0;
+        let lastProbeAt = 0;
+        let bargeCooldownUntil = 0;
         let calSamples: number[] = [];
         let noiseFloor = 0.014;
         let calibrated = false;
         const mountedAt = Date.now();
+
+        const quickGuardProbe = async (chunksSnapshot: Float32Array[]) => {
+          if (disposed || guardPauseRef.current || !capturing) return;
+          const wavBase64 = encodePcmChunksToWavBase64(chunksSnapshot, ctx.sampleRate);
+          if (!wavBase64 || wavBase64.length < 2000) return;
+          const { token } = getAuth();
+          if (!token) return;
+          try {
+            const res = await fetch(`${API_URL}/ai-agent/voice-profiles/test`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ audio: wavBase64, sensitivity, quick: true }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (disposed || !capturing) return;
+            if (data?.matched) {
+              probeMatched = true;
+              broadcastState("searching", "happy");
+            } else {
+              // Prune stranger audio immediately so crowd chatter never hogs a 5-8s capture window
+              probeFlushCount += 1;
+              if (probeFlushCount >= 3) {
+                capturing = false;
+                utterance = [];
+                preRoll.length = 0;
+                guardSpeechFrames = 0;
+                peakGuardRms = 0;
+                probeSent = false;
+                probeMatched = false;
+                probeFlushCount = 0;
+                broadcastState("idle");
+              } else {
+                utterance = utterance.slice(-9);
+                capStart = Date.now() - 350;
+                lastSpeechAt = Date.now();
+                guardSpeechFrames = 2;
+                peakGuardRms = 0;
+                probeSent = false;
+              }
+            }
+          } catch {
+            /* ignore transient probe failure */
+          }
+        };
 
         let manualSession: {
           followUp: boolean;
@@ -1141,6 +1191,7 @@ export function NubiDirectVoice() {
             });
             const data = await res.json().catch(() => ({}));
             if (disposed || !res.ok || data?.matched !== true) {
+              bargeCooldownUntil = Date.now() + 1400;
               // Stranger or speaker echo -> Nubi keeps speaking without interruption!
               return;
             }
@@ -1200,7 +1251,7 @@ export function NubiDirectVoice() {
           const reqFrames = sensitivity === "flexible" ? 2 : 3;
 
           // Monitor for authorized barge-in while Nubi is speaking (strangers ignored)
-          if (stageRef.current === "speaking" && !bargeCheckingRef.current) {
+          if (stageRef.current === "speaking" && !bargeCheckingRef.current && now >= bargeCooldownUntil) {
             const bargeThreshold = Math.min(0.22, Math.max(threshold * 1.65, 0.042));
             if (!bargeCapturing) {
               bargePreRoll.push(frame);
@@ -1305,6 +1356,10 @@ export function NubiDirectVoice() {
                 capStart = now;
                 lastSpeechAt = now;
                 guardSpeechFrames = activeFrames;
+                peakGuardRms = rms;
+                probeSent = false;
+                probeMatched = false;
+                probeFlushCount = 0;
                 utterance = [...preRoll];
                 preRoll.length = 0;
                 activeFrames = 0;
@@ -1312,25 +1367,37 @@ export function NubiDirectVoice() {
               }
             } else {
               activeFrames = 0;
-              noiseFloor = noiseFloor * 0.992 + rms * 0.008;
+              noiseFloor = noiseFloor * 0.97 + rms * 0.03;
             }
             return;
           }
 
           utterance.push(frame);
-          if (rms > threshold) {
+          peakGuardRms = Math.max(peakGuardRms * 0.995, rms);
+          const fgThreshold = Math.max(threshold, peakGuardRms * 0.35);
+          if (rms > fgThreshold) {
             guardSpeechFrames += 1;
             lastSpeechAt = now;
           }
 
-          if (now - lastSpeechAt >= 700 || now - capStart >= 8500) {
+          if (!probeSent && !probeMatched && now - capStart >= 1000 && now - lastProbeAt >= 800) {
+            probeSent = true;
+            lastProbeAt = now;
+            void quickGuardProbe([...utterance]);
+          }
+
+          if (now - lastSpeechAt >= 650 || now - capStart >= 5000) {
             const captured = utterance;
             const durMs = now - capStart;
             const voiced = guardSpeechFrames;
             capturing = false;
             guardSpeechFrames = 0;
+            peakGuardRms = 0;
+            probeSent = false;
+            probeMatched = false;
+            probeFlushCount = 0;
             utterance = [];
-            if (durMs >= 500 && voiced >= 2) {
+            if (durMs >= 480 && voiced >= 2) {
               void sendSegment(captured);
             } else {
               broadcastState("idle");

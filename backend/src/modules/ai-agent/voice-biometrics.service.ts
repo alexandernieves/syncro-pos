@@ -420,6 +420,7 @@ export class VoiceBiometricsService {
     businessId: string,
     audioBase64: string,
     sensitivity: VoiceSensitivity = 'balanced',
+    options?: { quick?: boolean },
   ): Promise<{
     matched: boolean;
     score: number;
@@ -465,13 +466,13 @@ export class VoiceBiometricsService {
       let bestProfile = fullRes.profile;
       let isolatedAudioBase64: string | undefined;
 
-      // Sliding-window isolation: if a stranger talked right after/around you in the same clip,
-      // find your authorized windows and strip out the stranger's voice before Gemini hears the audio.
-      if (durationSec > 1.75 && fullRes.score < threshold + 0.14) {
-        const winLen = Math.round(1.35 * 16000);
-        const stepLen = Math.round(0.6 * 16000);
+      // Sliding-window isolation: max 5 evenly spaced 1.4s windows (<120ms) so multi-speaker room noise never stalls ONNX.
+      if (!options?.quick && durationSec > 1.75 && fullRes.score < threshold + 0.14) {
+        const winLen = Math.round(1.4 * 16000);
+        const usable = Math.max(1, samples.length - winLen);
+        const stepLen = Math.max(Math.round(0.65 * 16000), Math.ceil(usable / 4));
         const matchedRanges: Array<[number, number]> = [];
-        for (let start = 0; start + Math.round(0.8 * 16000) <= samples.length; start += stepLen) {
+        for (let start = 0, wCount = 0; wCount < 5 && start + Math.round(0.8 * 16000) <= samples.length; start += stepLen, wCount++) {
           const end = Math.min(samples.length, start + winLen);
           const slice = samples.subarray(start, end);
           let sq = 0;

@@ -401,10 +401,11 @@ export class AiAgentController {
     @Req() req: any,
     @Body('audio') audio: string,
     @Body('sensitivity') sensitivity?: VoiceSensitivity,
+    @Body('quick') quick?: boolean,
   ) {
     const businessId = req.user?.businessId;
     if (!businessId) throw new ForbiddenException('Negocio requerido.');
-    return this.voiceBiometrics.verifyAudio(businessId, audio, sensitivity || 'balanced');
+    return this.voiceBiometrics.verifyAudio(businessId, audio, sensitivity || 'balanced', { quick: !!quick });
   }
 
   /**
