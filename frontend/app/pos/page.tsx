@@ -3168,7 +3168,7 @@ export default function POSPage() {
 
           {view === "pos" ? (
             <div
-              className="flex-1 overflow-y-auto pr-1"
+              className="flex-1 overflow-y-auto px-1 pt-1 pb-2"
               onScroll={(e) => {
                 if (productLimit >= filteredProducts.length) return;
                 const el = e.currentTarget;
