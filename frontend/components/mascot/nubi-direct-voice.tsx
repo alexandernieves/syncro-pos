@@ -1477,7 +1477,7 @@ export function NubiDirectVoice() {
     const onChanged = () => {
       void checkHasProfiles().then((has) => {
         if (!has && guardArmedRef.current) stopGuardWatcher();
-        else if (has && settings?.armVoiceGuard !== false && !guardCleanupRef.current) {
+        else if (has && settings?.armVoiceGuard === true && !guardCleanupRef.current) {
           void startGuardWatcher({ silent: true });
         }
       });
@@ -1488,7 +1488,7 @@ export function NubiDirectVoice() {
 
   // Autonomous Guard Mode: arm on load if permitted, or silently on first user gesture anywhere on screen
   useEffect(() => {
-    if (settings?.armVoiceGuard === false) {
+    if (!settings?.armVoiceGuard) {
       if (guardArmedRef.current) stopGuardWatcher();
       return;
     }
@@ -1616,11 +1616,22 @@ export function NubiDirectVoice() {
       if (guardArmedRef.current) stopGuardWatcher();
       else void startGuardWatcher();
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "Space") {
+        e.preventDefault();
+        if (stageRef.current !== "listening" && stageRef.current !== "recording") {
+          playWakeChime();
+        }
+        onToggle();
+      }
+    };
     window.addEventListener("nubi-direct:toggle", onToggle);
     window.addEventListener("nubi-guard:toggle", onGuardToggle);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("nubi-direct:toggle", onToggle);
       window.removeEventListener("nubi-guard:toggle", onGuardToggle);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [finishInteraction, startGuardWatcher, startListening, stopAudio, stopGuardWatcher, stopMic]);
 

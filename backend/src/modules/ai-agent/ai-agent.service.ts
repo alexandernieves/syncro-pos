@@ -3289,12 +3289,12 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
         a === 'NUBI_RECONCILE'
       ) {
         inventoryAndProducts += 1;
-      } else if (a === 'NUBI_CREATE_CLIENT' || a === 'NUBI_EDIT_CLIENT' || a === 'NUBI_CLIENT_PAYMENT') {
+      } else if (a === 'NUBI_CREATE_CLIENT' || a === 'NUBI_EDIT_CLIENT' || a === 'NUBI_CLIENT_PAYMENT' || a === 'NUBI_WHATSAPP_CRM') {
         clientsAndCredits += 1;
       } else if (a === 'NUBI_CONTACT_SUPPORT') {
         supportBridges += 1;
       } else {
-        bcvAndOps += 1;
+        bcvAndOps += 1; // incluye NUBI_ACCOUNTING_RECONCILE, NUBI_SYNC_BCV, cierres
       }
     }
     const monthTotalTasks = nubiLogs.length;

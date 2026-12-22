@@ -42,6 +42,8 @@ export type MascotSettings = {
   armAutoExecute: boolean;
   armProactiveVoice: boolean;
   armWebSearch: boolean;
+  armAutoAccounting: boolean;
+  armAutoWhatsappCrm: boolean;
 };
 
 export const MASCOT_DEFAULTS: MascotSettings = {
@@ -64,12 +66,14 @@ export const MASCOT_DEFAULTS: MascotSettings = {
   armTapMode: "direct",
   armVoice: "custom_nubi",
   armContinuous: true,
-  armVoiceGuard: true,
+  armVoiceGuard: false,
   armVoiceSensitivity: "balanced",
   armGuardIntentFilter: true,
   armAutoExecute: true,
   armProactiveVoice: true,
   armWebSearch: true,
+  armAutoAccounting: true,
+  armAutoWhatsappCrm: true,
 };
 
 const ARM_ROLLBACK_KEY = "syncro_nubi_arm_rollback";

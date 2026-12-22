@@ -665,7 +665,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
         <button
           type="button"
           aria-label={armActive ? `Abrir ${name} ARM` : unread ? `Hablar con el Equipo Syncro, ${unread} sin leer` : "Hablar con el Equipo Syncro"}
-          title={armActive ? `${name} · toca para hablarle directo, o arrástralo` : `${name} · clic para hablar con el Equipo Syncro, o arrástralo y lánzalo`}
+          title={armActive ? `${name} · toca o presiona Alt+Espacio para hablarle, o arrástralo` : `${name} · clic para hablar con el Equipo Syncro, o arrástralo y lánzalo`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

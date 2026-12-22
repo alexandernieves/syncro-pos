@@ -65,6 +65,7 @@ export function MascotSettingsPanel() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [preview, setPreview] = useState(false);
   const [rolledBack, setRolledBack] = useState(() => isNubiArmRolledBack());
+  const [runningWorker, setRunningWorker] = useState(false);
   const [raasUsage, setRaasUsage] = useState<{
     monthCalls: number;
     monthTtsCalls: number;
@@ -82,14 +83,35 @@ export function MascotSettingsPanel() {
       supportBridges: number;
       estimatedMinutesSaved: number;
     };
+    worker?: {
+      lastRunAt: string | null;
+      reconciledTotal: number;
+      crmSentTotal: number;
+      bcvSyncedTotal: number;
+      pendingDrafts: {
+        clientId: string;
+        clientName: string;
+        phone: string;
+        debtUsd: number;
+        message: string;
+        createdAt: string;
+      }[];
+    } | null;
   } | null>(null);
+
+  const loadRaasUsage = async () => {
+    try {
+      const r = await apiFetch("/ai-agent/raas-usage");
+      if (r.ok) setRaasUsage(await r.json());
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     const onRb = (e: Event) => setRolledBack(!!(e as CustomEvent).detail?.rolledBack);
     window.addEventListener("nubi-arm:rollback-changed", onRb);
-    apiFetch("/ai-agent/raas-usage").then(async (r) => {
-      if (r.ok) setRaasUsage(await r.json());
-    }).catch(() => undefined);
+    void loadRaasUsage();
     return () => window.removeEventListener("nubi-arm:rollback-changed", onRb);
   }, []);
 
@@ -139,6 +161,28 @@ export function MascotSettingsPanel() {
       toast.error(e?.message || "No se pudo reproducir la voz de Fish Audio");
     } finally {
       setTestingAudio(false);
+    }
+  };
+
+  const runWorkerNow = async () => {
+    if (runningWorker) return;
+    setRunningWorker(true);
+    try {
+      const res = await apiFetch("/ai-agent/worker/run-now", { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err?.message || `No se pudo ejecutar la rutina (HTTP ${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      await loadRaasUsage();
+      toast.success(
+        `Rutina lista: ${data.reconciledSales ?? 0} asientos contables, ${data.crmSent ?? 0} cobros WhatsApp${data.crmDrafts ? ` (${data.crmDrafts} en cola)` : ""}`,
+      );
+    } catch {
+      toast.error("Error de conexión al ejecutar la rutina autónoma");
+    } finally {
+      setRunningWorker(false);
     }
   };
 
@@ -194,13 +238,13 @@ export function MascotSettingsPanel() {
             }}
           />
         </Row>
-        <Row title="Al tocar a Nubi" description="Habla directo o abre el chat completo (también escucha autónomo sin tocarlo)." htmlFor="m-arm-tap">
+        <Row title="Al tocar a Nubi o presionar Alt+Espacio" description="Habla directo al instante con clic o Alt+Espacio, sin ruido de fondo." htmlFor="m-arm-tap">
           <Choice
             id="m-arm-tap"
             value={settings.armTapMode || "direct"}
             onChange={(v) => save({ armTapMode: v as "direct" | "chat" }, "Modo al tocar actualizado")}
             options={[
-              { value: "direct", label: "Voz directa (Autónomo + toque)" },
+              { value: "direct", label: "Voz directa (Alt+Espacio / toque)" },
               { value: "chat", label: "Abrir chat completo" },
             ]}
           />
@@ -233,12 +277,12 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => save({ armContinuous: v }, v ? "Conversación continua activada" : "Conversación continua apagada")}
           />
         </Row>
-        <Row title="Escucha autónoma por Huella Vocal (sin tocar)" description="Nubi detecta automáticamente cuando tu voz autorizada le habla y se activa sin tocar nada (\$0 en otras voces)." htmlFor="m-arm-guard">
+        <Row title="Escucha autónoma 24/7 por Huella Vocal (opcional)" description="Ideal solo en oficinas silenciosas o con diadema. En mostradores con ruido usa toque o Alt+Espacio para respuesta en ~2 s." htmlFor="m-arm-guard">
           <Switch
             id="m-arm-guard"
-            checked={settings.armVoiceGuard !== false}
+            checked={!!settings.armVoiceGuard}
             disabled={!settings.visible || settings.armEnabled === false || rolledBack}
-            onCheckedChange={(v) => save({ armVoiceGuard: v }, v ? "Escucha autónoma activada" : "Escucha autónoma apagada")}
+            onCheckedChange={(v) => save({ armVoiceGuard: v }, v ? "Escucha autónoma 24/7 activada" : "Modo rápido por toque / Alt+Espacio")}
           />
         </Row>
         <Row title="Oído y sensibilidad en mostrador" description="Calibración entre voz bajita cercana y rechazo de ruido o voces ajenas en caja." htmlFor="m-arm-sensitivity">
@@ -283,6 +327,22 @@ export function MascotSettingsPanel() {
             checked={settings.armWebSearch !== false}
             disabled={!settings.visible || settings.armEnabled === false || rolledBack}
             onCheckedChange={(v) => save({ armWebSearch: v }, v ? "Navegación autónoma en internet activada" : "Solo IA local y datos del negocio")}
+          />
+        </Row>
+        <Row title="Contabilidad autónoma al día" description="Cada 15 min concilia en segundo plano ventas sin asiento contable y sincroniza la tasa BCV sin interrumpir al cajero." htmlFor="m-arm-accounting">
+          <Switch
+            id="m-arm-accounting"
+            checked={settings.armAutoAccounting !== false}
+            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
+            onCheckedChange={(v) => save({ armAutoAccounting: v }, v ? "Conciliación contable autónoma activada" : "Contabilidad autónoma pausada")}
+          />
+        </Row>
+        <Row title="CRM y cobranza autónoma por WhatsApp" description="Hace seguimiento a deudas vencidas en horario laboral (8 a. m.–8 p. m.) o deja borradores listos si WhatsApp está desconectado." htmlFor="m-arm-wacrm">
+          <Switch
+            id="m-arm-wacrm"
+            checked={settings.armAutoWhatsappCrm !== false}
+            disabled={!settings.visible || settings.armEnabled === false || rolledBack}
+            onCheckedChange={(v) => save({ armAutoWhatsappCrm: v }, v ? "CRM autónomo de WhatsApp activado" : "CRM autónomo de WhatsApp pausado")}
           />
         </Row>
         <VoiceBiometricsCard sensitivity={(settings.armVoiceSensitivity || "balanced") as VoiceSensitivity} />
@@ -353,6 +413,64 @@ export function MascotSettingsPanel() {
                 <p className="text-[10px] text-muted-foreground">Costo IA real</p>
                 <p className="text-sm font-semibold tabular-nums text-primary">${raasUsage.monthCostUsd.toFixed(4)}</p>
               </div>
+            </div>
+            <div className="rounded-xl border bg-muted/20 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold">Trabajador Digital Autónomo (Segundo plano · sin interrumpir caja)</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {raasUsage.worker?.lastRunAt
+                      ? `Última rutina: ${new Date(raasUsage.worker.lastRunAt).toLocaleString("es-VE")}`
+                      : "Corre automáticamente cada 15 minutos en el servidor"}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={runningWorker || settings.armEnabled === false || rolledBack}
+                  onClick={() => void runWorkerNow()}
+                >
+                  {runningWorker ? <IconLoader2 size={14} className="animate-spin" /> : <IconSparkles size={14} />}
+                  {runningWorker ? "Ejecutando..." : "Ejecutar rutina ahora"}
+                </Button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="rounded-lg border bg-background/60 p-2">
+                  <p className="text-[10px] text-muted-foreground">Asientos conciliados</p>
+                  <p className="text-sm font-semibold tabular-nums">{raasUsage.worker?.reconciledTotal ?? 0}</p>
+                </div>
+                <div className="rounded-lg border bg-background/60 p-2">
+                  <p className="text-[10px] text-muted-foreground">Tasas BCV sincronizadas</p>
+                  <p className="text-sm font-semibold tabular-nums">{raasUsage.worker?.bcvSyncedTotal ?? 0}</p>
+                </div>
+                <div className="rounded-lg border bg-background/60 p-2">
+                  <p className="text-[10px] text-muted-foreground">Cobros WhatsApp</p>
+                  <p className="text-sm font-semibold tabular-nums">{raasUsage.worker?.crmSentTotal ?? 0}</p>
+                </div>
+                <div className="rounded-lg border bg-background/60 p-2">
+                  <p className="text-[10px] text-muted-foreground">Borradores en cola</p>
+                  <p className="text-sm font-semibold tabular-nums">{raasUsage.worker?.pendingDrafts?.length ?? 0}</p>
+                </div>
+              </div>
+              {raasUsage.worker?.pendingDrafts && raasUsage.worker.pendingDrafts.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[11px] font-medium text-muted-foreground">
+                    Mensajes preparados (WhatsApp desconectado · listos para copiar/enviar):
+                  </p>
+                  <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+                    {raasUsage.worker.pendingDrafts.slice(0, 5).map((d) => (
+                      <div key={d.clientId} className="rounded-lg border bg-background/80 px-2.5 py-1.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2 font-medium">
+                          <span>{d.clientName} ({d.phone || "sin tel."})</span>
+                          <span className="tabular-nums text-amber-600">${Number(d.debtUsd || 0).toFixed(2)}</span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-muted-foreground">{d.message}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

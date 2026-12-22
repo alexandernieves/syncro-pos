@@ -35,8 +35,8 @@ export const MASCOT_DEFAULTS = {
   armVoice: 'custom_nubi',
   /** Continuous conversational loop after Nubi finishes speaking */
   armContinuous: true,
-  /** Voice biometric guard mode: wake autonomously for enrolled voices without tapping */
-  armVoiceGuard: true,
+  /** Voice biometric guard mode: off by default so noisy counters use tap / Alt+Space cleanly; opt-in for quiet desks */
+  armVoiceGuard: false,
   /** Speaker match sensitivity: strict | balanced | flexible */
   armVoiceSensitivity: 'balanced',
   /** Filter out casual side-talk with customers when waking via Guard Mode */
@@ -47,6 +47,10 @@ export const MASCOT_DEFAULTS = {
   armProactiveVoice: true,
   /** Allow Nubi to autonomously decide when to browse Google Search in real time */
   armWebSearch: true,
+  /** Autonomous back-office worker: keep accounting reconciled without interrupting cashiers */
+  armAutoAccounting: true,
+  /** Autonomous back-office worker: follow up overdue clients via WhatsApp CRM */
+  armAutoWhatsappCrm: true,
 };
 export type MascotSettings = typeof MASCOT_DEFAULTS;
 

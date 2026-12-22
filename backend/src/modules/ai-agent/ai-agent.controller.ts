@@ -16,6 +16,7 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiAgentService } from './ai-agent.service';
 import { VoiceBiometricsService, type VoiceSensitivity } from './voice-biometrics.service';
+import { NubiDigitalWorkerService } from './nubi-digital-worker.service';
 
 @Controller('ai-agent')
 @UseGuards(JwtAuthGuard)
@@ -23,6 +24,7 @@ export class AiAgentController {
   constructor(
     private readonly aiAgentService: AiAgentService,
     private readonly voiceBiometrics: VoiceBiometricsService,
+    private readonly digitalWorker: NubiDigitalWorkerService,
   ) {}
 
   /**
@@ -546,7 +548,22 @@ export class AiAgentController {
   @Get('raas-usage')
   async getRaasUsage(@Req() req: any) {
     const businessId = req.user?.businessId;
-    return this.aiAgentService.getRaasUsage(businessId);
+    const [usage, worker] = await Promise.all([
+      this.aiAgentService.getRaasUsage(businessId),
+      businessId ? this.digitalWorker.getWorkerSummary(businessId) : Promise.resolve(null),
+    ]);
+    return usage ? { ...usage, worker } : null;
+  }
+
+  /**
+   * Manually run Nubi Digital Worker routine (accounting reconciliation + WhatsApp CRM follow-up)
+   */
+  @Post('worker/run-now')
+  @HttpCode(200)
+  async runWorkerNow(@Req() req: any) {
+    const businessId = req.user?.businessId;
+    if (!businessId) throw new ForbiddenException('Negocio requerido.');
+    return this.digitalWorker.runForBusiness(businessId, true);
   }
 
   /**
