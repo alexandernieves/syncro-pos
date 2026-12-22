@@ -169,20 +169,26 @@ export async function sendInvoiceWhatsApp(
   const nubiDesktop = typeof window !== "undefined" ? (window as any).electron?.nubiDesktop : null;
 
   if (nubiDesktop?.sendWhatsAppInvoice) {
-    const res = await nubiDesktop.sendWhatsAppInvoice({
-      phone: cleanPhone,
-      clientName: data.clientName,
-      caption,
-      imageDataUrl: image,
-    });
-    return {
-      whatsappInvoiceStatus: "SENT",
-      whatsappInvoiceTo: `+${cleanPhone}`,
-      whatsappInvoiceSentAt: new Date().toISOString(),
-      whatsappInvoiceError: null,
-      deliveryMode: res?.autoPasted ? "desktop-auto" : "desktop-paste",
-      needsAccessibility: !!res?.needsAccessibility,
-    };
+    try {
+      const res = await nubiDesktop.sendWhatsAppInvoice({
+        phone: cleanPhone,
+        clientName: data.clientName,
+        caption,
+        imageDataUrl: image,
+      });
+      if (res?.ok !== false) {
+        return {
+          whatsappInvoiceStatus: "SENT",
+          whatsappInvoiceTo: `+${cleanPhone}`,
+          whatsappInvoiceSentAt: new Date().toISOString(),
+          whatsappInvoiceError: null,
+          deliveryMode: res?.autoPasted ? "desktop-auto" : "desktop-paste",
+          needsAccessibility: !!res?.needsAccessibility,
+        };
+      }
+    } catch {
+      // WhatsApp Desktop app not installed on this computer — seamlessly fall back to WhatsApp Web + clipboard PNG.
+    }
   }
 
   await copyImageDataUrlToBrowserClipboard(image);
