@@ -1337,14 +1337,14 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
 }
 
 /** Soft studio light: a big softbox above, two strips on the sides, a key light and a cool rim. */
-function Studio() {
+function Studio({ lowPower = false }: { lowPower?: boolean }) {
   return (
     <>
       <ambientLight intensity={0.35} />
       <hemisphereLight args={["#ffffff", "#aeb6bf", 0.55]} />
       <directionalLight position={[3, 5, 4]} intensity={2} />
       <directionalLight position={[-4, 2.5, -3]} intensity={0.9} color="#e3ebff" />
-      <Environment resolution={256} frames={1}>
+      <Environment resolution={lowPower ? 64 : 128} frames={1}>
         <color attach="background" args={["#a3a9b0"]} />
         <Lightformer form="rect" intensity={3.2} position={[0, 6, 2]} scale={[8, 3, 1]} />
         <Lightformer form="rect" intensity={2.6} position={[-5, 1.5, 3]} scale={[1.4, 6, 1]} />
@@ -1372,6 +1372,11 @@ export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit
   const poke = useRef(0);
   const [visible, setVisible] = useState(true);
   const [still] = useState(() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [lowPower] = useState(
+    () =>
+      typeof navigator !== "undefined" &&
+      ((navigator.hardwareConcurrency || 8) <= 4 || /Windows/i.test(navigator.userAgent)),
+  );
 
   useEffect(() => {
     trackPointer();
@@ -1389,12 +1394,12 @@ export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit
       <div className="pointer-events-none absolute" style={{ inset: `-${ROOM * 100}%` }}>
       <Canvas
         frameloop={visible ? "always" : "never"}
-        dpr={[1, 2]}
-        gl={{ alpha: true, antialias: true, powerPreference: "low-power" }}
+        dpr={lowPower ? 1 : [1, 1.5]}
+        gl={{ alpha: true, antialias: !lowPower, powerPreference: "low-power" }}
         camera={{ fov: 30, position: [0, 0.15, CAMERA_Z], near: 0.1, far: 50 }}
         onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
       >
-        <Studio />
+        <Studio lowPower={lowPower} />
         <Head emotion={emotion} pose={pose} still={still} anchor={anchor} poke={poke} outfit={wearing} timeline={timeline} noSleep={noSleep} onCue={onCue} follow={follow} lookAt={lookAt} orbState={orbState} gazeOverride={gazeOverride} />
       </Canvas>
       </div>

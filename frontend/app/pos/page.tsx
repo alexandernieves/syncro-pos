@@ -333,7 +333,7 @@ function PosNumpad({ onClose, onEnter }: { onClose: () => void, onEnter: (val: s
 
   return (
     <div
-      className="fixed z-[100] w-[280px] bg-background/95 backdrop-blur-md border border-border/50 rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.5)] flex flex-col overflow-hidden transition-shadow"
+      className="fixed z-[100] w-[280px] bg-background border border-border/60 rounded-3xl shadow-xl flex flex-col overflow-hidden"
       style={{ left: position.x, top: position.y, touchAction: 'none' }}
     >
       <div
@@ -490,7 +490,7 @@ function PosCalculator({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed z-[100] w-[384px] bg-background/95 backdrop-blur-md border border-border/50 rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.5)] flex flex-col overflow-hidden transition-shadow"
+      className="fixed z-[100] w-[384px] bg-background border border-border/60 rounded-3xl shadow-xl flex flex-col overflow-hidden"
       style={{ left: position.x, top: position.y, touchAction: 'none' }}
     >
       <div
@@ -546,15 +546,87 @@ function PosCalculator({ onClose }: { onClose: () => void }) {
   );
 }
 
+const POS_PRODUCT_PAGE_SIZE = 72;
+const POS_HISTORY_PAGE_SIZE = 50;
+
+const PosProductCard = React.memo(function PosProductCard({
+  product,
+  isSelected,
+  onSelect,
+  onHover,
+}: {
+  product: any;
+  isSelected: boolean;
+  onSelect: (product: any) => void;
+  onHover: () => void;
+}) {
+  return (
+    <Card
+      className={cn(
+        "group overflow-hidden rounded-xl border-none bg-card hover:ring-2 hover:ring-primary/40 transition-shadow cursor-pointer shadow-sm relative [content-visibility:auto] [contain-intrinsic-size:210px]",
+        product.totalStock <= 0 && "opacity-60",
+        isSelected && "ring-2 ring-primary",
+      )}
+      onMouseEnter={onHover}
+      onClick={() => onSelect(product)}
+    >
+      {product.totalStock <= 0 && (
+        <div className="absolute top-2 right-2 z-10">
+          <Badge variant="destructive" className="text-[8px] font-bold px-1.5 h-4">Agotado</Badge>
+        </div>
+      )}
+      <SyncroShopBadges
+        published={product.isPublishedOnSyncroShop}
+        featured={product.isFeaturedOnSyncroShop}
+        tone="solid"
+        className="absolute top-2 left-2 z-10 flex-col items-start"
+      />
+      <div className="aspect-square relative overflow-hidden bg-muted/30">
+        {product.image ? (
+          <img src={product.image} alt={product.name} loading="lazy" decoding="async" className="object-cover w-full h-full" />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-muted-foreground/20">
+            <IconBox size={40} stroke={1} />
+          </div>
+        )}
+      </div>
+      <div className="p-2 flex flex-col flex-1 justify-between gap-1">
+        <div className="flex flex-col h-full">
+          <p className="font-semibold text-[11px] leading-tight line-clamp-2" title={product.name}>{product.name}</p>
+          <div className="flex items-end justify-between mt-auto pt-2">
+            <span className="font-bold text-xs">${(product.variants?.[0]?.price || 0).toFixed(2)}</span>
+            <div className="flex flex-col items-end gap-0.5 mt-1 text-right shrink-0">
+              <p className="text-[9px] font-mono text-muted-foreground leading-none" title="SKU interno">
+                {product.variants?.[0]?.sku || "S/SKU"}
+              </p>
+              {product.variants?.[0]?.barcode && (
+                <p className="text-[8.5px] font-mono text-muted-foreground/60 flex items-center justify-end gap-1 leading-none" title="Código de barras">
+                  <IconBarcode size={10} stroke={1.5} />
+                  {product.variants[0].barcode}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </Card>
+  );
+});
+
 export default function POSPage() {
   const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
+  const deferredSearchTerm = React.useDeferredValue(searchTerm);
+  const [productLimit, setProductLimit] = useState(POS_PRODUCT_PAGE_SIZE);
   const [selectedClientId, setSelectedClientId] = useState<string>("consumidor-final");
 
-  const selectedClient = clients.find(c => (c.id || (c as any)._id) === selectedClientId);
+  const selectedClient = useMemo(
+    () => clients.find(c => (c.id || (c as any)._id) === selectedClientId),
+    [clients, selectedClientId],
+  );
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [processing, setProcessing] = useState(false);
@@ -760,9 +832,15 @@ export default function POSPage() {
   const [salesHistory, setSalesHistory] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historySearchTerm, setHistorySearchTerm] = useState("");
+  const deferredHistorySearchTerm = React.useDeferredValue(historySearchTerm);
+  const [historyLimit, setHistoryLimit] = useState(POS_HISTORY_PAGE_SIZE);
+
+  useEffect(() => {
+    setHistoryLimit(POS_HISTORY_PAGE_SIZE);
+  }, [deferredHistorySearchTerm]);
 
   const filteredSalesHistory = React.useMemo(() => {
-    const query = historySearchTerm.toLowerCase().trim();
+    const query = deferredHistorySearchTerm.toLowerCase().trim();
     if (!query) return salesHistory;
     return salesHistory.filter((sale) => {
       return (
@@ -772,7 +850,7 @@ export default function POSPage() {
         (typeof sale.client === "string" && sale.client.toLowerCase().includes(query))
       );
     });
-  }, [salesHistory, historySearchTerm]);
+  }, [salesHistory, deferredHistorySearchTerm]);
 
   // Payment confirmation states
   const [isConfirmPaymentOpen, setIsConfirmPaymentOpen] = useState(false);
@@ -2332,10 +2410,21 @@ export default function POSPage() {
   };
 
   const openReturnModal = async (sale: any) => {
-    setSelectedSaleForReturn(null);
-    setReturnQuantities({});
+    const hasPrefill = Array.isArray(sale?.items) && sale.items.length > 0;
     setReturnReason("");
-    setFetchingSaleDetails(true);
+    if (hasPrefill) {
+      const initialQtys: Record<string, number> = {};
+      sale.items.forEach((item: any) => {
+        if (item.variantId) initialQtys[item.variantId] = 0;
+      });
+      setSelectedSaleForReturn(sale);
+      setReturnQuantities(initialQtys);
+      setFetchingSaleDetails(false);
+    } else {
+      setSelectedSaleForReturn(null);
+      setReturnQuantities({});
+      setFetchingSaleDetails(true);
+    }
     setIsReturnModalOpen(true);
 
     try {
@@ -2350,14 +2439,16 @@ export default function POSPage() {
           if (item.variantId) initialQtys[item.variantId] = 0;
         });
         setReturnQuantities(initialQtys);
-      } else {
+      } else if (!hasPrefill) {
         toast.error("Error al obtener detalles de la venta");
         setIsReturnModalOpen(false);
       }
     } catch (error) {
       console.error("Error fetching sale details:", error);
-      toast.error("Error de conexión");
-      setIsReturnModalOpen(false);
+      if (!hasPrefill) {
+        toast.error("Error de conexión");
+        setIsReturnModalOpen(false);
+      }
     } finally {
       setFetchingSaleDetails(false);
     }
@@ -2469,25 +2560,46 @@ export default function POSPage() {
     toast.success("Ticket recuperado");
   };
 
-  const filteredProducts = products.filter(p => {
-    const matchesSearch = p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.variants?.some(v =>
-        v.sku?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        v.barcode?.toLowerCase().includes(searchTerm.toLowerCase())
-      );
+  useEffect(() => {
+    setProductLimit(POS_PRODUCT_PAGE_SIZE);
+  }, [deferredSearchTerm, showOnlyInStock]);
 
-    if (showOnlyInStock) {
-      return matchesSearch && p.totalStock > 0;
-    }
-    return matchesSearch;
-  });
+  const filteredProducts = useMemo(() => {
+    const q = deferredSearchTerm.trim().toLowerCase();
+    return products.filter(p => {
+      if (showOnlyInStock && p.totalStock <= 0) return false;
+      if (!q) return true;
+      if (p.name.toLowerCase().includes(q)) return true;
+      return !!p.variants?.some(v =>
+        v.sku?.toLowerCase().includes(q) ||
+        v.barcode?.toLowerCase().includes(q),
+      );
+    });
+  }, [products, deferredSearchTerm, showOnlyInStock]);
+
+  const visibleProducts = useMemo(
+    () => filteredProducts.slice(0, productLimit),
+    [filteredProducts, productLimit],
+  );
+
+  const visibleSalesHistory = useMemo(
+    () => filteredSalesHistory.slice(0, historyLimit),
+    [filteredSalesHistory, historyLimit],
+  );
+
+  const addToCartRef = useRef<(p: any) => void>(() => {});
+  addToCartRef.current = (p: any) => addToCart(p);
+  const handleSelectProductCard = useCallback((p: any) => addToCartRef.current(p), []);
+  const handleHoverProductCard = useCallback(() => {
+    setGridIndex((prev) => (prev >= 0 ? -1 : prev));
+  }, []);
 
   // Keyboard: arrows move through the product grid, Enter adds the selected one to the cart.
   // From the search box, arrow down enters the grid.
   const [gridIndex, setGridIndex] = useState(-1);
   const gridRef = useRef<HTMLDivElement>(null);
-  const gridState = useRef({ products: filteredProducts, index: gridIndex, add: (_p: any) => {} });
-  gridState.current = { products: filteredProducts, index: gridIndex, add: (p: any) => addToCart(p) };
+  const gridState = useRef({ products: visibleProducts, index: gridIndex, add: (_p: any) => {} });
+  gridState.current = { products: visibleProducts, index: gridIndex, add: (p: any) => addToCart(p) };
   useEffect(() => { setGridIndex(-1); }, [searchTerm]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -3037,7 +3149,16 @@ export default function POSPage() {
           </div>
 
           {view === "pos" ? (
-            <div className="flex-1 overflow-y-auto pr-1">
+            <div
+              className="flex-1 overflow-y-auto pr-1"
+              onScroll={(e) => {
+                if (productLimit >= filteredProducts.length) return;
+                const el = e.currentTarget;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
+                  setProductLimit((prev) => prev + POS_PRODUCT_PAGE_SIZE);
+                }
+              }}
+            >
               {loading ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
                   {[...Array(12)].map((_, i) => (
@@ -3056,62 +3177,32 @@ export default function POSPage() {
                   <p className="text-xl font-black text-center">Sin resultados</p>
                 </div>
               ) : (
-                <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 pb-8">
-                  {filteredProducts.map((p, i) => (
-                    <Card
-                      key={p.id}
-                      className={cn(
-                        "group overflow-hidden rounded-xl border-none bg-card hover:ring-2 hover:ring-primary/40 transition-all cursor-pointer shadow-sm relative",
-                        p.totalStock <= 0 && "opacity-60 grayscale-[0.5]",
-                        i === gridIndex && "ring-2 ring-primary"
-                      )}
-                      onMouseEnter={() => gridIndex >= 0 && setGridIndex(-1)}
-                      onClick={() => addToCart(p)}
-                    >
-                      {/* Badge de Agotado superpuesto */}
-                      {p.totalStock <= 0 && (
-                        <div className="absolute top-2 right-2 z-10">
-                          <Badge variant="destructive" className="text-[8px] font-bold px-1.5 h-4">Agotado</Badge>
-                        </div>
-                      )}
-                      {/* Syncro Shop Tag Badge */}
-                      <SyncroShopBadges
-                        published={p.isPublishedOnSyncroShop}
-                        featured={p.isFeaturedOnSyncroShop}
-                        tone="solid"
-                        className="absolute top-2 left-2 z-10 flex-col items-start"
+                <>
+                  <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 pb-4">
+                    {visibleProducts.map((p, i) => (
+                      <PosProductCard
+                        key={p.id}
+                        product={p}
+                        isSelected={i === gridIndex}
+                        onSelect={handleSelectProductCard}
+                        onHover={handleHoverProductCard}
                       />
-                      <div className="aspect-square relative overflow-hidden bg-muted/30">
-                        {p.image ? (
-                          <img src={p.image} alt={p.name} loading="lazy" decoding="async" className="object-cover w-full h-full transition-transform group-hover:scale-105" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-muted-foreground/20">
-                            <IconBox size={40} stroke={1} />
-                          </div>
-                        )}
-                      </div>
-                      <div className="p-2 flex flex-col flex-1 justify-between gap-1">
-                        <div className="flex flex-col h-full">
-                          <p className="font-semibold text-[11px] leading-tight line-clamp-2" title={p.name}>{p.name}</p>
-                          <div className="flex items-end justify-between mt-auto pt-2">
-                            <span className="font-bold text-xs">${(p.variants?.[0]?.price || 0).toFixed(2)}</span>
-                            <div className="flex flex-col items-end gap-0.5 mt-1 text-right shrink-0">
-                              <p className="text-[9px] font-mono text-muted-foreground leading-none" title="SKU interno">
-                                {p.variants?.[0]?.sku || 'S/SKU'}
-                              </p>
-                              {p.variants?.[0]?.barcode && (
-                                <p className="text-[8.5px] font-mono text-muted-foreground/60 flex items-center justify-end gap-1 leading-none" title="Código de barras">
-                                  <IconBarcode size={10} stroke={1.5} />
-                                  {p.variants[0].barcode}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </Card>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                  {visibleProducts.length < filteredProducts.length && (
+                    <div className="flex justify-center pb-8">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full text-xs font-semibold"
+                        onClick={() => setProductLimit((prev) => prev + POS_PRODUCT_PAGE_SIZE)}
+                      >
+                        Mostrar más productos ({filteredProducts.length - visibleProducts.length} restantes)
+                      </Button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           ) : (
@@ -3164,7 +3255,7 @@ export default function POSPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y bg-background/50">
-                        {filteredSalesHistory.map((sale) => (
+                        {visibleSalesHistory.map((sale) => (
                           <tr
                             key={sale.id}
                             className="hover:bg-muted/10 transition-colors group cursor-pointer"
@@ -3252,6 +3343,19 @@ export default function POSPage() {
                         ))}
                       </tbody>
                     </table>
+                    {visibleSalesHistory.length < filteredSalesHistory.length && (
+                      <div className="flex justify-center py-4">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="rounded-full text-xs font-semibold"
+                          onClick={() => setHistoryLimit((prev) => prev + POS_HISTORY_PAGE_SIZE)}
+                        >
+                          Cargar más ventas ({filteredSalesHistory.length - visibleSalesHistory.length} restantes)
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

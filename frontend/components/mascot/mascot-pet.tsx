@@ -345,6 +345,13 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       sz.lift += (targetLift - sz.lift) * Math.min(1, dt * 8);
     };
 
+    let prevRx = NaN;
+    let prevRy = NaN;
+    let prevBx = NaN;
+    let prevBy = NaN;
+    let prevLift = NaN;
+    let prevShadowK = NaN;
+
     const tick = (now: number) => {
       const total = Math.min(0.1, (now - last) / 1000);
       last = now;
@@ -356,12 +363,27 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       const sq = squash.current;
       const sz = size.current;
 
-      if (rootRef.current) rootRef.current.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
-      if (bodyRef.current) bodyRef.current.style.transform = `translateY(${(-sz.lift * 14).toFixed(2)}px) scale(${(sq.x * sz.s).toFixed(4)}, ${(sq.y * sz.s).toFixed(4)})`;
-      if (shadowRef.current) {
-        const k = sz.s * (1 + sz.lift * 0.25);
+      const rx = Math.round(p.x * 10) / 10;
+      const ry = Math.round(p.y * 10) / 10;
+      if (rootRef.current && (rx !== prevRx || ry !== prevRy)) {
+        prevRx = rx;
+        prevRy = ry;
+        rootRef.current.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
+      }
+      const bx = Math.round(sq.x * sz.s * 1000) / 1000;
+      const by = Math.round(sq.y * sz.s * 1000) / 1000;
+      const lift = Math.round(sz.lift * 14 * 10) / 10;
+      if (bodyRef.current && (bx !== prevBx || by !== prevBy || lift !== prevLift)) {
+        prevBx = bx;
+        prevBy = by;
+        prevLift = lift;
+        bodyRef.current.style.transform = `translateY(${-lift}px) scale(${bx}, ${by})`;
+      }
+      const k = Math.round(sz.s * (1 + sz.lift * 0.25) * 100) / 100;
+      if (shadowRef.current && k !== prevShadowK) {
+        prevShadowK = k;
         shadowRef.current.style.opacity = String(0.22 - sz.lift * 0.08);
-        shadowRef.current.style.transform = `translateX(-50%) scale(${k.toFixed(3)})`;
+        shadowRef.current.style.transform = `translateX(-50%) scale(${k})`;
       }
 
       // Bulb and badge on the side facing the middle of the screen (checked a few times a second)
