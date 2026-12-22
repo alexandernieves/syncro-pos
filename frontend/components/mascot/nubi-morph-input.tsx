@@ -690,29 +690,31 @@ export function NubiMorphInput({
   const floatingStack = messages.length > 0 && (
     <div
       className={cn(
-        "syncro-noscroll max-h-[min(52vh,400px)] space-y-2.5 overflow-y-auto px-0.5 py-1",
-        openBelow ? "mt-2" : "mb-2",
+        "syncro-noscroll max-h-[min(52vh,400px)] space-y-2.5 overflow-y-auto px-1.5 pt-2.5 pb-4",
+        openBelow ? "mt-1" : "mb-1",
       )}
-      style={
-        openBelow
-          ? undefined
+      style={{
+        ...(openBelow
+          ? {}
           : {
               position: "absolute",
-              bottom: "calc(100% + 10px)",
+              bottom: "calc(100% + 6px)",
               left: 0,
               right: 0,
-            }
-      }
+            }),
+        maskImage: "linear-gradient(to bottom, transparent 0%, #000 12px, #000 calc(100% - 14px), transparent 100%)",
+        WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, #000 12px, #000 calc(100% - 14px), transparent 100%)",
+      }}
     >
       {messages.map((msg) =>
         msg.role === "user" ? (
-          /* User Card: Frosted translucent Glassmorphism */
+          /* User Card: Crystal Frosted Glassmorphism */
           <motion.div
             key={msg.id}
             initial={{ opacity: 0, y: 8, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="ml-8 rounded-[22px] border border-white/70 bg-stone-800/[0.07] px-4 py-2.5 text-[13px] leading-relaxed text-stone-900 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-xl"
+            className="ml-10 rounded-[20px] border border-white/80 bg-white/40 px-4 py-2.5 text-[13px] leading-relaxed text-stone-800 shadow-[0_4px_16px_-6px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] backdrop-blur-xl"
           >
             {msg.image && (
               <img src={msg.image} alt="Imagen enviada" className="mb-2 max-h-32 rounded-xl border border-white/80 object-cover" />
@@ -720,18 +722,13 @@ export function NubiMorphInput({
             <p className="whitespace-pre-wrap font-medium">{msg.content}</p>
           </motion.div>
         ) : (
-          /* AI Response Card: Nubi Glossy Porcelain Ceramic */
+          /* AI Response Card: Clean Luminous White Glass */
           <motion.div
             key={msg.id}
             initial={{ opacity: 0, y: 8, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="mr-4 rounded-[24px] px-4 py-3 text-[13px] leading-relaxed text-stone-800"
-            style={{
-              background: "radial-gradient(120% 140% at 25% 0%, #ffffff 0%, #f6f8fb 62%, #e8edf2 100%)",
-              boxShadow:
-                "0 18px 40px -12px rgba(15,23,42,0.24), 0 0 0 1px rgba(255,255,255,0.92), inset 0 2px 0 rgba(255,255,255,0.92)",
-            }}
+            className="mr-4 rounded-[22px] border border-white/95 bg-white/85 px-4 py-3 text-[13px] leading-relaxed text-stone-800 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.09),inset_0_1px_0_rgba(255,255,255,0.98)] backdrop-blur-2xl"
           >
             {msg.streaming && !msg.content ? (
               <p className="flex items-center gap-2 text-[12.5px] font-medium text-stone-500">
@@ -848,21 +845,14 @@ export function NubiMorphInput({
           {/* Floating scrollable cards stack ABOVE capsule if near bottom */}
           {!openBelow && floatingStack}
 
-          {/* Pure Draggable Glazed Ceramic Capsule Input */}
+          {/* Pure Draggable Frosted Glass Capsule Input */}
           <div
             onPointerDown={(e) => startDrag(e, left, top)}
             className={cn(
-              "relative cursor-grab rounded-[30px] px-3.5 py-3 transition-shadow duration-500 active:cursor-grabbing",
+              "relative cursor-grab rounded-[30px] border border-white/95 bg-white/78 px-3.5 py-3 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.11),inset_0_1px_0_rgba(255,255,255,0.96)] backdrop-blur-2xl transition-shadow duration-300 active:cursor-grabbing",
               busy && "ring-2 ring-primary/35",
             )}
-            style={{
-              background: "radial-gradient(120% 170% at 35% 0%, #ffffff 0%, #f4f7fa 58%, #e2e7ee 100%)",
-              boxShadow:
-                "0 26px 58px -14px rgba(15, 23, 42, 0.30), 0 0 0 1px rgba(255,255,255,0.95), inset 0 2px 3px rgba(255,255,255,0.98), inset 0 -6px 14px rgba(148,163,184,0.24)",
-            }}
           >
-            {/* Specular highlight across the porcelain top rim */}
-            <span className="pointer-events-none absolute left-10 top-1.5 h-2 w-24 rounded-full bg-white/85 blur-[2px]" />
 
             <div className="flex items-end gap-1.5">
               {/* Subtle drag handle indicator */}
