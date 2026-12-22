@@ -12,7 +12,25 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SyncroAvatar } from "@/components/syncro-avatar";
 import { type MascotSettings, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
-import { openWaDirectChat } from "@/components/mascot/nubi-worker-dashboard-card";
+
+function openWaDirectChat(phone: string, message: string) {
+  let digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("0")) {
+    digits = `58${digits.slice(1)}`;
+  } else if (digits.length === 10 && (digits.startsWith("4") || digits.startsWith("2"))) {
+    digits = `58${digits}`;
+  }
+  const encoded = encodeURIComponent(message);
+  const url =
+    typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+      ? `https://wa.me/${digits}?text=${encoded}`
+      : `https://web.whatsapp.com/send?phone=${digits}&text=${encoded}`;
+  const win = window.open(url, "syncro-whatsapp-web");
+  if (win) {
+    try { win.opener = null; } catch { /* cross-origin */ }
+    win.focus?.();
+  }
+}
 
 const LEVELS = [
   { value: "less", label: "Menos" },
