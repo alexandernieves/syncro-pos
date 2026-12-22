@@ -1,15 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   IconCheck,
-  IconHeadset,
   IconLoader2,
   IconPaperclip,
   IconSend,
-  IconSparkles,
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
@@ -56,36 +54,6 @@ function getAuth() {
   } catch {
     return { token: null, user: null, branchId: "" };
   }
-}
-
-function quickSuggestions(pathname: string | null) {
-  const p = (pathname || "").toLowerCase();
-  if (p.includes("/pos")) {
-    return [
-      "Gasto de caja $5 en bolsas",
-      "¿Cómo va el turno actual?",
-      "¿Qué productos están por agotarse?",
-    ];
-  }
-  if (p.includes("/inventario") || p.includes("/productos")) {
-    return [
-      "¿Qué productos tienen bajo stock?",
-      "Sube 10% a las bebidas",
-      "Crea la categoría Ofertas",
-    ];
-  }
-  if (p.includes("/clientes")) {
-    return [
-      "¿Quiénes tienen saldo pendiente?",
-      "Resumen de cuentas por cobrar",
-      "¿Cómo van las ventas de hoy?",
-    ];
-  }
-  return [
-    "Resumen de ventas de hoy",
-    "¿Qué productos están por agotarse?",
-    "Propón 2 combos para mover stock",
-  ];
 }
 
 async function compressImageFile(file: File | Blob): Promise<string> {
@@ -152,8 +120,6 @@ export function NubiMorphInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-
-  const suggestions = useMemo(() => quickSuggestions(pathname), [pathname]);
 
   // Auto-focus when morphed open
   useEffect(() => {
@@ -424,7 +390,7 @@ export function NubiMorphInput({
   const openBelow = anchor.y + anchor.size / 2 < vh * 0.54;
   const top = Math.max(20, Math.min(vh - 100, anchor.y + 18));
 
-  const showPanel = busy || !!replyText || !!pendingAction || actionStatus === "auto" || actionStatus === "confirmed" || !input;
+  const showPanel = busy || !!replyText || !!pendingAction || actionStatus === "auto" || actionStatus === "confirmed";
   const canSend = !busy && (!!input.trim() || !!imagePreview);
 
   return (
@@ -608,40 +574,6 @@ export function NubiMorphInput({
                     "0 18px 40px -12px rgba(15,23,42,0.26), 0 0 0 1px rgba(255,255,255,0.92), inset 0 2px 0 rgba(255,255,255,0.92)",
                 }}
               >
-                {/* Idle quick suggestions */}
-                {!busy && !replyText && !pendingAction && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-stone-500">
-                      <span className="flex items-center gap-1">
-                        <IconSparkles size={12} className="text-emerald-600" />
-                        Sugerencias rápidas · o pega una imagen (Cmd+V)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onOpenChange(false);
-                          window.dispatchEvent(new CustomEvent("support-chat:open", { detail: { from: "mascot" } }));
-                        }}
-                        className="inline-flex items-center gap-1 text-[11px] text-stone-500 hover:text-stone-800"
-                      >
-                        <IconHeadset size={12} /> Soporte
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {suggestions.map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          onClick={() => void sendCommand(s)}
-                          className="rounded-full bg-white px-2.5 py-1 text-[11.5px] font-medium text-stone-700 shadow-xs ring-1 ring-stone-200/90 transition hover:bg-stone-50 hover:ring-stone-300"
-                        >
-                          {s}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 {busy && phaseLabel && (
                   <p className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
                     <IconLoader2 size={12} className="animate-spin" />
