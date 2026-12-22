@@ -17,7 +17,6 @@ import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useMascotSettings } from "@/lib/mascot";
-import { SyncroAvatar, type AvatarEmotion } from "@/components/syncro-avatar";
 
 type MorphAction = {
   type: string;
@@ -121,9 +120,8 @@ async function compressImageFile(file: File | Blob): Promise<string> {
 
 /**
  * Nubi Morph Input:
- * Smoothly transforms the 3D sphere into a unified glazed-ceramic capsule input.
- * The real 3D Nubi head blends seamlessly into the top-center of the capsule, tracking
- * the typed text word-by-word and line-by-line while the textarea smoothly expands vertically.
+ * Smoothly transforms the 3D sphere into a sleek glazed-ceramic capsule input.
+ * Supports multiline auto-growing text, image paste (Cmd+V), and instant execution.
  */
 export function NubiMorphInput({
   open,
@@ -148,18 +146,10 @@ export function NubiMorphInput({
   const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const [actionStatus, setActionStatus] = useState<"auto" | "confirmed" | "dismissed" | null>(null);
   const [sessionId, setSessionId] = useState(() => `nubi_morph_${Date.now()}`);
-  const [happyMood, setHappyMood] = useState(false);
-
-  // Multiline auto-grow + real 3D reading gaze
   const [areaHeight, setAreaHeight] = useState(MIN_TEXTAREA_H);
-  const [caretIndex, setCaretIndex] = useState(0);
-  const [gaze, setGaze] = useState<{ x: number; y: number }>({ x: 0, y: 0.25 });
-  const [focused, setFocused] = useState(false);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const mirrorRef = useRef<HTMLDivElement>(null);
-  const caretMarkerRef = useRef<HTMLSpanElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -198,55 +188,23 @@ export function NubiMorphInput({
     };
   }, [open, onOpenChange]);
 
-  // Measure multiline height & update real 3D reading gaze along wrapped lines
-  const measureAndSync = useCallback(
-    (nextVal?: string, nextCaret?: number) => {
-      const val = nextVal ?? input;
-      const el = textareaRef.current;
-
-      if (el) {
-        const prevH = el.style.height;
-        el.style.height = "auto";
-        const needed = Math.min(MAX_TEXTAREA_H, Math.max(MIN_TEXTAREA_H, el.scrollHeight));
-        el.style.height = prevH;
-        setAreaHeight(needed);
-      } else {
-        setAreaHeight(MIN_TEXTAREA_H);
-      }
-
-      if (busy) {
-        setGaze({ x: 0, y: -0.35 });
-        return;
-      }
-      if (!val) {
-        setGaze(focused ? { x: -0.45, y: 0.38 } : { x: 0, y: 0.22 });
-        return;
-      }
-
-      if (typeof nextCaret === "number") {
-        setCaretIndex(nextCaret);
-      }
-
-      window.requestAnimationFrame(() => {
-        const mirror = mirrorRef.current;
-        const marker = caretMarkerRef.current;
-        if (!mirror || !marker) return;
-        const w = Math.max(120, mirror.clientWidth);
-        const h = Math.max(MIN_TEXTAREA_H, mirror.clientHeight);
-        const relX = Math.max(0, Math.min(1, marker.offsetLeft / w));
-        const relY = Math.max(0, Math.min(1, marker.offsetTop / Math.max(60, h)));
-        setGaze({
-          x: Number(((relX * 2 - 1) * 0.85).toFixed(2)),
-          y: Number((0.36 + relY * 0.42).toFixed(2)),
-        });
-      });
-    },
-    [busy, focused, input],
-  );
+  // Smoothly grow/shrink multiline height as lines wrap
+  const syncTextareaHeight = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) {
+      setAreaHeight(MIN_TEXTAREA_H);
+      return;
+    }
+    const prevH = el.style.height;
+    el.style.height = "auto";
+    const needed = Math.min(MAX_TEXTAREA_H, Math.max(MIN_TEXTAREA_H, el.scrollHeight));
+    el.style.height = prevH;
+    setAreaHeight(needed);
+  }, []);
 
   useEffect(() => {
-    measureAndSync(input, textareaRef.current?.selectionStart ?? input.length);
-  }, [busy, focused, input, measureAndSync]);
+    syncTextareaHeight();
+  }, [input, syncTextareaHeight]);
 
   const clearConversation = () => {
     abortRef.current?.abort();
@@ -304,7 +262,6 @@ export function NubiMorphInput({
       if (!rawText) {
         setInput("");
         setAreaHeight(MIN_TEXTAREA_H);
-        setCaretIndex(0);
       }
       setImagePreview(null);
       setBusy(true);
@@ -387,15 +344,10 @@ export function NubiMorphInput({
 
         if (autoExecuted) {
           setActionStatus("auto");
-          setHappyMood(true);
-          window.setTimeout(() => setHappyMood(false), 1800);
           window.dispatchEvent(new Event("nubi-worker:updated"));
         } else if (finalAction && !["navigate", "info"].includes(finalAction.type)) {
           setPendingAction(finalAction);
           setActionMsgId(savedId);
-        } else if (finalText) {
-          setHappyMood(true);
-          window.setTimeout(() => setHappyMood(false), 1300);
         }
 
         setPhaseLabel(null);
@@ -436,8 +388,6 @@ export function NubiMorphInput({
       if (data.success) {
         setActionStatus("confirmed");
         setPendingAction(null);
-        setHappyMood(true);
-        window.setTimeout(() => setHappyMood(false), 1800);
         window.dispatchEvent(new Event("nubi-worker:updated"));
         toast.success(data.message);
       } else {
@@ -472,9 +422,8 @@ export function NubiMorphInput({
   const onRightSide = anchor.x + anchor.size / 2 > vw / 2;
   const left = Math.max(16, Math.min(vw - pillW - 16, onRightSide ? anchor.x + anchor.size - pillW : anchor.x));
   const openBelow = anchor.y + anchor.size / 2 < vh * 0.54;
-  const top = Math.max(64, Math.min(vh - 110, anchor.y + 12));
+  const top = Math.max(20, Math.min(vh - 100, anchor.y + 18));
 
-  const nubiEmotion: AvatarEmotion | undefined = busy ? "thinking" : happyMood ? "happy" : undefined;
   const showPanel = busy || !!replyText || !!pendingAction || actionStatus === "auto" || actionStatus === "confirmed" || !input;
   const canSend = !busy && (!!input.trim() || !!imagePreview);
 
@@ -517,10 +466,10 @@ export function NubiMorphInput({
           }}
           className="pointer-events-auto select-none font-sans"
         >
-          {/* Unified Porcelain Ceramic Sphere-Capsule */}
+          {/* Pure Glazed Ceramic Capsule Input */}
           <div
             className={cn(
-              "relative rounded-[30px] px-4 pt-9 pb-3 transition-shadow duration-500",
+              "relative rounded-[30px] px-4 py-3 transition-shadow duration-500",
               busy && "ring-2 ring-primary/35",
             )}
             style={{
@@ -529,44 +478,12 @@ export function NubiMorphInput({
                 "0 26px 58px -14px rgba(15, 23, 42, 0.30), 0 0 0 1px rgba(255,255,255,0.95), inset 0 2px 3px rgba(255,255,255,0.98), inset 0 -6px 14px rgba(148,163,184,0.24)",
             }}
           >
-            {/* Real 3D Nubi head seamlessly melted into the top-center of the ceramic capsule */}
-            <motion.div
-              initial={{ opacity: 0, y: 12, scale: 0.78 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.78 }}
-              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-none absolute -top-[42px] left-1/2 -translate-x-1/2"
-              style={{
-                maskImage: "linear-gradient(to bottom, #000000 58%, rgba(0,0,0,0.65) 75%, transparent 94%)",
-                WebkitMaskImage: "linear-gradient(to bottom, #000000 58%, rgba(0,0,0,0.65) 75%, transparent 94%)",
-              }}
-            >
-              <SyncroAvatar
-                size={84}
-                emotion={nubiEmotion}
-                gazeOverride={gaze}
-                noSleep
-                title={name}
-              />
-            </motion.div>
-
             {/* Specular highlight across the porcelain top rim */}
-            <span className="pointer-events-none absolute left-8 top-2 h-2.5 w-24 rounded-full bg-white/85 blur-[2px]" />
+            <span className="pointer-events-none absolute left-8 top-1.5 h-2 w-24 rounded-full bg-white/85 blur-[2px]" />
 
             {/* Auto-growing multiline input + subtle ceramic controls */}
             <div className="flex items-end gap-2">
               <div className="relative min-w-0 flex-1">
-                {/* Invisible mirror to measure caret (x, y) inside wrapped lines accurately */}
-                <div
-                  ref={mirrorRef}
-                  aria-hidden
-                  className="pointer-events-none invisible absolute inset-x-0 top-0 whitespace-pre-wrap break-words px-1 py-1.5 text-[14px] font-medium leading-[1.45]"
-                >
-                  {input.slice(0, caretIndex)}
-                  <span ref={caretMarkerRef}>&#8203;</span>
-                  {input.slice(caretIndex)}
-                </div>
-
                 <motion.div
                   animate={{ height: areaHeight }}
                   transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
@@ -577,16 +494,9 @@ export function NubiMorphInput({
                     rows={1}
                     value={input}
                     onChange={(e) => {
-                      const val = e.target.value;
-                      const pos = e.target.selectionStart ?? val.length;
-                      setInput(val);
-                      measureAndSync(val, pos);
+                      setInput(e.target.value);
+                      syncTextareaHeight();
                     }}
-                    onClick={(e) => measureAndSync(undefined, e.currentTarget.selectionStart ?? input.length)}
-                    onKeyUp={(e) => measureAndSync(undefined, e.currentTarget.selectionStart ?? input.length)}
-                    onSelect={(e) => measureAndSync(undefined, e.currentTarget.selectionStart ?? input.length)}
-                    onFocus={() => setFocused(true)}
-                    onBlur={() => setFocused(false)}
                     onPaste={(e) => void handlePaste(e)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey) {
@@ -690,7 +600,7 @@ export function NubiMorphInput({
                 )}
                 style={{
                   position: openBelow ? "relative" : "absolute",
-                  bottom: openBelow ? undefined : "calc(100% + 44px)",
+                  bottom: openBelow ? undefined : "calc(100% + 10px)",
                   left: 0,
                   right: 0,
                   background: "radial-gradient(120% 140% at 25% 0%, #ffffff 0%, #f6f8fb 60%, #e8edf2 100%)",
