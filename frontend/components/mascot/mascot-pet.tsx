@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconBrandWhatsapp, IconCheck, IconLoader2, IconSend, IconSparkles, IconX } from "@tabler/icons-react";
+import { IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconLoader2, IconSend, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { GlossyBulb } from "@/components/mascot/glossy-bulb";
 import { cn } from "@/lib/utils";
@@ -14,7 +14,6 @@ import type { MascotOutfit } from "@/components/mascot/syncro-mascot-3d";
 import type { OrbState } from "@/components/ui/thinking-orb";
 import { NubiArmCopilot } from "@/components/mascot/nubi-arm-copilot";
 import { NubiDirectVoice } from "@/components/mascot/nubi-direct-voice";
-import { openWaDirectChat, type NubiWorkerTelemetry } from "@/components/mascot/nubi-worker-dashboard-card";
 
 /** Size of the head on screen. */
 const SIZE = 96;
@@ -122,13 +121,6 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   const [armOrbState, setArmOrbState] = useState<OrbState>("idle");
   const [armMood, setArmMood] = useState<AvatarEmotion | undefined>(undefined);
   const [rolledBack, setRolledBack] = useState(false);
-  const [workerData, setWorkerData] = useState<NubiWorkerTelemetry | null>(null);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [liveToast, setLiveToast] = useState<string | null>(null);
-  const [workerOrb, setWorkerOrb] = useState<OrbState | null>(null);
-  const [runningWorker, setRunningWorker] = useState(false);
-  const seenLatestActivityId = useRef<string | null>(null);
-  const workerInitDone = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const thoughtRef = useRef<MascotThought | null>(null);
@@ -161,110 +153,6 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   const tapEvent = armActive
     ? (settings?.armTapMode === "chat" ? "nubi-arm:toggle" : "nubi-direct:toggle")
     : "support-chat:open";
-
-  const fetchWorkerTelemetry = useCallback(async () => {
-    if (!merchant || !settings?.visible) return;
-    try {
-      const res = await apiFetch("/ai-agent/raas-usage");
-      if (!res.ok) return;
-      const json: NubiWorkerTelemetry = await res.json();
-      setWorkerData(json);
-      const latest = json.recentActivity?.[0];
-      if (!workerInitDone.current) {
-        workerInitDone.current = true;
-        seenLatestActivityId.current = latest?.id ?? null;
-      } else if (latest?.id && latest.id !== seenLatestActivityId.current) {
-        seenLatestActivityId.current = latest.id;
-        setLiveToast(latest.label);
-        setWorkerOrb("working");
-      }
-    } catch {
-      // silent
-    }
-  }, [merchant, settings?.visible]);
-
-  useEffect(() => {
-    if (!liveToast) return;
-    const tOrb = window.setTimeout(() => setWorkerOrb(null), 2600);
-    const tMsg = window.setTimeout(() => setLiveToast(null), 6500);
-    return () => {
-      window.clearTimeout(tOrb);
-      window.clearTimeout(tMsg);
-    };
-  }, [liveToast]);
-
-  useEffect(() => {
-    if (!merchant || !settings?.visible || !armActive) return;
-    const initial = window.setTimeout(() => void fetchWorkerTelemetry(), 2500);
-    const id = window.setInterval(() => {
-      if (!document.hidden) void fetchWorkerTelemetry();
-    }, 60_000);
-    const onUpdated = () => void fetchWorkerTelemetry();
-    window.addEventListener("nubi-worker:updated", onUpdated);
-    return () => {
-      window.clearTimeout(initial);
-      window.clearInterval(id);
-      window.removeEventListener("nubi-worker:updated", onUpdated);
-    };
-  }, [merchant, settings?.visible, armActive, fetchWorkerTelemetry]);
-
-  useEffect(() => {
-    if (!activityOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (rootRef.current?.contains(e.target as Node)) return;
-      setActivityOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setActivityOpen(false);
-    };
-    const t = window.setTimeout(() => {
-      document.addEventListener("pointerdown", onDown, true);
-      window.addEventListener("keydown", onKey);
-    }, 0);
-    return () => {
-      window.clearTimeout(t);
-      document.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [activityOpen]);
-
-  const runWorkerFromPet = async () => {
-    if (runningWorker) return;
-    setRunningWorker(true);
-    setWorkerOrb("working");
-    try {
-      const res = await apiFetch("/ai-agent/worker/run-now", { method: "POST" });
-      if (res.ok) {
-        const resJson = await res.json();
-        await fetchWorkerTelemetry();
-        window.dispatchEvent(new Event("nubi-worker:updated"));
-        toast.success(resJson?.summary || "Rutina autónoma completada");
-      } else {
-        toast.error("No se pudo ejecutar la rutina");
-      }
-    } catch {
-      toast.error("Error de conexión");
-    } finally {
-      setRunningWorker(false);
-      setWorkerOrb(null);
-    }
-  };
-
-  const resolveDraftFromPet = async (clientId: string, outcome: "sent" | "dismissed") => {
-    try {
-      const res = await apiFetch("/ai-agent/worker/resolve-draft", {
-        method: "POST",
-        body: JSON.stringify({ clientId, outcome }),
-      });
-      if (res.ok) {
-        await fetchWorkerTelemetry();
-        window.dispatchEvent(new Event("nubi-worker:updated"));
-        toast.success(outcome === "sent" ? "Cobro registrado" : "Borrador descartado");
-      }
-    } catch {
-      toast.error("No se pudo actualizar");
-    }
-  };
 
   useEffect(() => {
     const s = session();
@@ -787,7 +675,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
           style={{ width: SIZE, height: SIZE }}
         >
           <span ref={bodyRef} className="block will-change-transform" style={{ transformOrigin: "50% 60%" }}>
-            <SyncroAvatar size={SIZE} title="" emotion={mood ?? armMood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined)} outfit={outfit} orbState={armActive ? (workerOrb ?? armOrbState) : workerOrb} />
+            <SyncroAvatar size={SIZE} title="" emotion={mood ?? armMood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined)} outfit={outfit} orbState={armActive ? armOrbState : null} />
           </span>
           {unread > 0 && (
             <span className={cn("absolute bottom-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground ring-2 ring-background", onRight ? "left-0" : "right-0")}>
@@ -795,136 +683,6 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
             </span>
           )}
         </button>
-
-        {/* Live autonomous worker counter pill (never steals drag/voice taps) */}
-        {armActive && !cloud && !activityOpen && ((workerData?.workReport?.todayTasks ?? 0) > 0 || (workerData?.worker?.pendingDrafts?.length ?? 0) > 0) && (
-          <button
-            type="button"
-            title={`${name} · ${(workerData?.workReport?.todayTasks ?? 0)} tarea(s) hoy — clic para ver bitácora`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              setLiveToast(null);
-              setActivityOpen(true);
-            }}
-            className={cn(
-              "pointer-events-auto absolute left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md ring-2 ring-background transition hover:bg-emerald-500",
-              showBulb && onTop ? "-top-3" : "-bottom-2",
-            )}
-          >
-            <span className="size-1.5 rounded-full bg-emerald-200 animate-pulse" />
-            <span className="tabular-nums">
-              ✓ {workerData?.workReport?.todayTasks || 0}
-              {(workerData?.worker?.pendingDrafts?.length ?? 0) > 0 ? ` · ${workerData?.worker?.pendingDrafts?.length} WA` : ""}
-            </span>
-          </button>
-        )}
-
-        {/* Non-blocking 6s live activity micro-toast beside Nubi when a new background job finishes */}
-        {liveToast && !cloud && !activityOpen && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              setLiveToast(null);
-              setActivityOpen(true);
-            }}
-            className={cn(
-              "syncro-pop pointer-events-auto absolute top-1/2 -translate-y-1/2 max-w-[230px] rounded-2xl border border-emerald-500/30 bg-card/95 px-3 py-1.5 text-left text-[11px] leading-snug text-foreground shadow-lg backdrop-blur-sm",
-              onRight ? "right-[calc(100%+10px)]" : "left-[calc(100%+10px)]",
-            )}
-          >
-            <p className="font-semibold text-emerald-600">{name} acaba de trabajar</p>
-            <p className="line-clamp-2 text-muted-foreground">{liveToast}</p>
-          </button>
-        )}
-
-        {/* Compact floating Bitácora panel (works inside /pos and Dashboard alike) */}
-        {activityOpen && !cloud && (
-          <div
-            role="dialog"
-            aria-label={`Bitácora de ${name}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            className={cn(
-              "syncro-pop pointer-events-auto absolute z-50 w-72 rounded-2xl border bg-card p-3.5 text-xs shadow-2xl",
-              onRight ? "right-0" : "left-0",
-              onTop ? "top-[calc(100%+10px)]" : "bottom-[calc(100%+10px)]",
-            )}
-          >
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="font-semibold">{name} · Trabajador Digital</span>
-              </div>
-              <button type="button" onClick={() => setActivityOpen(false)} aria-label="Cerrar bitácora" className="rounded-full p-1 text-muted-foreground hover:bg-muted">
-                <IconX size={13} />
-              </button>
-            </div>
-            {workerData?.worker?.lastSummary && (
-              <p className="mb-2.5 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-300">
-                {workerData.worker.lastSummary}
-              </p>
-            )}
-            <div className="mb-2.5 space-y-1">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Últimas acciones</p>
-              {(workerData?.recentActivity?.length ?? 0) === 0 ? (
-                <p className="text-[11px] text-muted-foreground">Sin tareas registradas hoy todavía.</p>
-              ) : (
-                <ul className="space-y-1">
-                  {workerData?.recentActivity?.slice(0, 4).map((it) => (
-                    <li key={it.id} className="flex items-start justify-between gap-2 text-[11px]">
-                      <span className="line-clamp-2">{it.label}</span>
-                      <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
-                        {new Date(it.createdAt).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            {(workerData?.worker?.pendingDrafts?.length ?? 0) > 0 && (
-              <div className="mb-2.5 space-y-1 border-t pt-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-600">
-                  Cobros WhatsApp listos ({workerData?.worker?.pendingDrafts?.length})
-                </p>
-                {workerData?.worker?.pendingDrafts?.slice(0, 2).map((d) => (
-                  <div key={d.clientId} className="flex items-center justify-between gap-1.5 rounded-lg border bg-muted/30 px-2 py-1 text-[11px]">
-                    <span className="truncate font-medium">
-                      {d.clientName} (${Number(d.debtUsd || 0).toFixed(2)})
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openWaDirectChat(d.phone, d.message)}
-                        className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-emerald-500"
-                      >
-                        <IconBrandWhatsapp size={11} /> Enviar
-                      </button>
-                      <button
-                        type="button"
-                        title="Marcar enviado"
-                        onClick={() => void resolveDraftFromPet(d.clientId, "sent")}
-                        className="rounded border px-1 py-0.5 text-[10px] text-emerald-600 hover:bg-emerald-500/10"
-                      >
-                        <IconCheck size={11} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-            <button
-              type="button"
-              disabled={runningWorker}
-              onClick={() => void runWorkerFromPet()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border bg-muted/40 px-3 py-1.5 text-[11px] font-medium transition hover:bg-muted disabled:opacity-50"
-            >
-              {runningWorker ? <IconLoader2 size={12} className="animate-spin" /> : <IconSparkles size={12} className="text-emerald-600" />}
-              {runningWorker ? "Ejecutando rutina..." : "Ejecutar rutina ahora"}
-            </button>
-          </div>
-        )}
 
         {/* Asleep: glossy midnight-blue Zs rising one after another */}
         {asleep && !cloud && !showBulb && (
