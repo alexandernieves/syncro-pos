@@ -446,9 +446,14 @@ export class AiAgentController {
       };
     }
 
-    const transcript = await this.aiAgentService.transcribeVoiceInput(audio, 'audio/wav', businessId, {
-      guardMode: intentFilter !== false,
-    });
+    const transcript = await this.aiAgentService.transcribeVoiceInput(
+      match.isolatedAudioBase64 || audio,
+      'audio/wav',
+      businessId,
+      {
+        guardMode: intentFilter !== false,
+      },
+    );
 
     return {
       matched: true,
@@ -515,7 +520,7 @@ export class AiAgentController {
     const result = await this.aiAgentService.processVoiceTurn({
       userId,
       businessId,
-      audioBase64: audio,
+      audioBase64: match.isolatedAudioBase64 || audio,
       sessionId: sessionId || 'default',
       branchId,
       route,

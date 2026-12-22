@@ -47,6 +47,29 @@ function averageNormalized(vectors: number[][]): number[] {
   return l2Normalize(sum);
 }
 
+function encodeMono16kToWavBase64(pcm16k: Float32Array): string {
+  const dataByteLength = pcm16k.length * 2;
+  const buffer = Buffer.alloc(44 + dataByteLength);
+  buffer.write('RIFF', 0, 'ascii');
+  buffer.writeUInt32LE(36 + dataByteLength, 4);
+  buffer.write('WAVE', 8, 'ascii');
+  buffer.write('fmt ', 12, 'ascii');
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(16000, 24);
+  buffer.writeUInt32LE(32000, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36, 'ascii');
+  buffer.writeUInt32LE(dataByteLength, 40);
+  for (let i = 0; i < pcm16k.length; i++) {
+    const s = Math.max(-1, Math.min(1, pcm16k[i]));
+    buffer.writeInt16LE(s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff), 44 + i * 2);
+  }
+  return `data:audio/wav;base64,${buffer.toString('base64')}`;
+}
+
 /**
  * Decodes a base64 or Buffer RIFF/WAVE file into 16kHz mono Float32Array samples.
  */
@@ -145,6 +168,7 @@ export class VoiceBiometricsService {
   private extractor: any = null;
   private initPromise: Promise<any> | null = null;
   private inferQueue: Promise<any> = Promise.resolve();
+  private readonly profilesCache = new Map<string, { at: number; profiles: { id: string; label: string; centroid: any; samples: any }[] }>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -314,6 +338,7 @@ export class VoiceBiometricsService {
       },
     });
 
+    this.profilesCache.delete(params.businessId);
     return {
       profile: created,
       consistency: Number(minPair.toFixed(3)),
@@ -326,12 +351,69 @@ export class VoiceBiometricsService {
       data: { enabled: !!enabled },
     });
     if (!updated.count) throw new BadRequestException('Perfil de voz no encontrado.');
+    this.profilesCache.delete(businessId);
     return { ok: true, enabled: !!enabled };
   }
 
   async deleteProfile(businessId: string, id: string) {
     await this.prisma.voiceProfile.deleteMany({ where: { id, businessId } });
+    this.profilesCache.delete(businessId);
     return { ok: true };
+  }
+
+  private async getActiveProfiles(businessId: string) {
+    const cached = this.profilesCache.get(businessId);
+    if (cached && Date.now() - cached.at < 30_000) {
+      return cached.profiles;
+    }
+    const profiles = await this.prisma.voiceProfile.findMany({
+      where: { businessId, enabled: true },
+      select: { id: true, label: true, centroid: true, samples: true },
+    });
+    this.profilesCache.set(businessId, { at: Date.now(), profiles });
+    return profiles;
+  }
+
+  private normalizeSamplesForSpeaker(samples: Float32Array): Float32Array {
+    let peak = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > peak) peak = a;
+    }
+    if (peak > 0.003 && peak < 0.58) {
+      const gain = Math.min(8, 0.65 / peak);
+      const out = new Float32Array(samples.length);
+      for (let i = 0; i < samples.length; i++) {
+        out[i] = Math.tanh(samples[i] * gain);
+      }
+      return out;
+    }
+    return samples;
+  }
+
+  private scoreEmbedding(
+    embedding: number[],
+    profiles: { id: string; label: string; centroid: any; samples: any }[],
+  ): { score: number; profile: { id: string; label: string } | null } {
+    let bestScore = -1;
+    let bestProfile: { id: string; label: string } | null = null;
+    for (const p of profiles) {
+      const centroid = Array.isArray(p.centroid) ? (p.centroid as number[]) : [];
+      const samples = Array.isArray(p.samples) ? (p.samples as number[][]) : [];
+      const centroidCos = centroid.length ? cosineSimilarity(embedding, centroid) : 0;
+      let maxSampleCos = centroidCos;
+      for (const s of samples) {
+        if (Array.isArray(s) && s.length) {
+          maxSampleCos = Math.max(maxSampleCos, cosineSimilarity(embedding, s));
+        }
+      }
+      const score = Math.max(0.7 * centroidCos + 0.3 * maxSampleCos, 0.92 * maxSampleCos);
+      if (score > bestScore) {
+        bestScore = score;
+        bestProfile = { id: p.id, label: p.label };
+      }
+    }
+    return { score: bestScore, profile: bestProfile };
   }
 
   async verifyAudio(
@@ -346,47 +428,102 @@ export class VoiceBiometricsService {
     profileId?: string;
     label?: string;
     reason?: string;
+    isolatedAudioBase64?: string;
   }> {
     const threshold = THRESHOLDS[sensitivity] ?? THRESHOLDS.balanced;
-    const profiles = await this.prisma.voiceProfile.findMany({
-      where: { businessId, enabled: true },
-      select: { id: true, label: true, centroid: true, samples: true },
-    });
+    const profiles = await this.getActiveProfiles(businessId);
 
     if (!profiles.length) {
       return { matched: false, score: 0, threshold, enrolledCount: 0, reason: 'no_profiles' };
     }
 
-    const { embedding } = await this.extractEmbeddingFromWav(audioBase64);
-
-    let bestScore = -1;
-    let bestProfile: { id: string; label: string } | null = null;
-
-    for (const p of profiles) {
-      const centroid = Array.isArray(p.centroid) ? (p.centroid as number[]) : [];
-      const samples = Array.isArray(p.samples) ? (p.samples as number[][]) : [];
-      const centroidCos = centroid.length ? cosineSimilarity(embedding, centroid) : 0;
-      let maxSampleCos = centroidCos;
-      for (const s of samples) {
-        if (Array.isArray(s) && s.length) {
-          maxSampleCos = Math.max(maxSampleCos, cosineSimilarity(embedding, s));
-        }
-      }
-      const score = 0.7 * centroidCos + 0.3 * maxSampleCos;
-      if (score > bestScore) {
-        bestScore = score;
-        bestProfile = { id: p.id, label: p.label };
-      }
+    const { samples, sampleRate, durationSec, rms } = parseWavToMono16k(audioBase64);
+    if (durationSec < 0.48) {
+      throw new BadRequestException('Habla un poco más largo (al menos 0.5 segundos).');
+    }
+    if (rms < 0.002) {
+      throw new BadRequestException('Audio demasiado bajo o sin voz detectable.');
     }
 
-    const rounded = Number(Math.max(0, bestScore).toFixed(3));
-    return {
-      matched: bestScore >= threshold,
-      score: rounded,
-      threshold,
-      enrolledCount: profiles.length,
-      profileId: bestProfile?.id,
-      label: bestProfile?.label,
-    };
+    return this.runSerialized(async () => {
+      const extractor = await this.getExtractor();
+      const embedSlice = (slice: Float32Array): number[] | null => {
+        const norm = this.normalizeSamplesForSpeaker(slice);
+        const stream = extractor.createStream();
+        stream.acceptWaveform({ sampleRate, samples: norm });
+        stream.inputFinished();
+        if (!extractor.isReady(stream)) return null;
+        return l2Normalize(Array.from(extractor.compute(stream) as Float32Array));
+      };
+
+      const fullEmb = embedSlice(samples);
+      if (!fullEmb) {
+        throw new BadRequestException('El fragmento de voz es muy corto para extraer huella biométrica.');
+      }
+      const fullRes = this.scoreEmbedding(fullEmb, profiles);
+      let bestScore = fullRes.score;
+      let bestProfile = fullRes.profile;
+      let isolatedAudioBase64: string | undefined;
+
+      // Sliding-window isolation: if a stranger talked right after/around you in the same clip,
+      // find your authorized windows and strip out the stranger's voice before Gemini hears the audio.
+      if (durationSec > 1.75 && fullRes.score < threshold + 0.14) {
+        const winLen = Math.round(1.35 * 16000);
+        const stepLen = Math.round(0.6 * 16000);
+        const matchedRanges: Array<[number, number]> = [];
+        for (let start = 0; start + Math.round(0.8 * 16000) <= samples.length; start += stepLen) {
+          const end = Math.min(samples.length, start + winLen);
+          const slice = samples.subarray(start, end);
+          let sq = 0;
+          for (let i = 0; i < slice.length; i++) sq += slice[i] * slice[i];
+          if (Math.sqrt(sq / Math.max(1, slice.length)) < 0.004) continue;
+          const wEmb = embedSlice(slice);
+          if (!wEmb) continue;
+          const wRes = this.scoreEmbedding(wEmb, profiles);
+          if (wRes.score > bestScore) {
+            bestScore = wRes.score;
+            bestProfile = wRes.profile;
+          }
+          if (wRes.score >= threshold) {
+            matchedRanges.push([start, end]);
+          }
+        }
+
+        if (matchedRanges.length > 0 && fullRes.score < threshold) {
+          // Merge overlapping matched windows into one clean authorized clip
+          const merged: Array<[number, number]> = [matchedRanges[0]];
+          for (let i = 1; i < matchedRanges.length; i++) {
+            const prev = merged[merged.length - 1];
+            const cur = matchedRanges[i];
+            if (cur[0] <= prev[1] + 2400) {
+              prev[1] = Math.max(prev[1], cur[1]);
+            } else {
+              merged.push([cur[0], cur[1]]);
+            }
+          }
+          const totalLen = merged.reduce((acc, [a, b]) => acc + (b - a), 0);
+          if (totalLen >= Math.round(0.45 * 16000) && totalLen < samples.length * 0.92) {
+            const isolated = new Float32Array(totalLen);
+            let pos = 0;
+            for (const [a, b] of merged) {
+              isolated.set(samples.subarray(a, b), pos);
+              pos += b - a;
+            }
+            isolatedAudioBase64 = encodeMono16kToWavBase64(isolated);
+          }
+        }
+      }
+
+      const rounded = Number(Math.max(0, bestScore).toFixed(3));
+      return {
+        matched: bestScore >= threshold,
+        score: rounded,
+        threshold,
+        enrolledCount: profiles.length,
+        profileId: bestProfile?.id,
+        label: bestProfile?.label,
+        isolatedAudioBase64,
+      };
+    });
   }
 }

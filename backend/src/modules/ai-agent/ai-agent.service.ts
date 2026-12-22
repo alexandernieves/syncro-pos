@@ -2899,6 +2899,7 @@ ${otherInfo}`;
 FILTROS DE VOZ:
 - Si solo dijo una llamada corta sin orden ("Nubi", "Oye Nubi", "¿Me escuchas?"), responde exactamente: DESPERTAR_NUBI
 ${options.guardMode ? '- Si es obvio e inequívoco que habla con un cliente del mostrador ("tome su vuelto", "¿lleva bolsa?"), responde exactamente: CHARLA_EXTERNA\n' : ''}- Si solo hay ruido/TV sin palabras dirigidas a ti, responde exactamente: SIN_VOZ
+- SI HAY VOCES CRUZADAS O INTERRUPCIONES: Si escuchas otra voz secundaria hablando al mismo tiempo o después de la voz principal autorizada, IGNORA por completo la voz secundaria y responde únicamente a la orden de la voz principal autorizada.
 ${options.allowWebSearch ? '- Si necesita búsqueda real en internet/noticias/precios externos que no están abajo, responde: WEB_SEARCH: <consulta corta>\n' : ''}${options.proactiveContext ? `- CONTEXTO PREVIO (tú preguntaste): "${options.proactiveContext}". Si responde afirmativamente ("sí", "dale", "ciérrala", "hazlo"), EJECUTA esa acción inmediatamente con "autoExecute": true.\n` : ''}${options.route ? `- Pantalla actual: ${options.route}\n` : ''}
 DATOS EN VIVO:
 ${rateLine}

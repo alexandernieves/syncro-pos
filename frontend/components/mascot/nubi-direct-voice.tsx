@@ -151,6 +151,8 @@ export function NubiDirectVoice() {
   const guardCleanupRef = useRef<(() => void) | null>(null);
   const guardPauseRef = useRef(false);
   const guardCheckingRef = useRef(false);
+  const bargeCheckingRef = useRef(false);
+  const followUpStrangerRetriesRef = useRef(0);
   const guardManualCaptureRef = useRef<((opts: { followUp: boolean }) => void) | null>(null);
   const proactiveContextRef = useRef<string | null>(null);
 
@@ -644,7 +646,10 @@ export function NubiDirectVoice() {
       broadcastState("reasoning", "thinking");
 
       const currentProactive = proactiveContextRef.current || undefined;
-      proactiveContextRef.current = null;
+      if (!followUp) {
+        followUpStrangerRetriesRef.current = 0;
+        proactiveContextRef.current = null;
+      }
 
       try {
         const res = await fetch(`${API_URL}/ai-agent/voice-turn`, {
@@ -663,21 +668,32 @@ export function NubiDirectVoice() {
         });
         const data = await res.json().catch(() => ({}));
         if (res.status === 403 || data?.requiresEnrollment) {
+          proactiveContextRef.current = null;
           notifyEnrollmentRequired();
           return;
         }
         if (!res.ok) {
+          proactiveContextRef.current = null;
           toast.error(data?.message || data?.error || `Error de voz (HTTP ${res.status})`);
           finishInteraction();
           return;
         }
         if (data?.matched === false) {
+          if (followUp && followUpStrangerRetriesRef.current < 2) {
+            followUpStrangerRetriesRef.current += 1;
+            proactiveContextRef.current = currentProactive ?? null;
+            startListeningRef.current({ followUp: true });
+            return;
+          }
+          proactiveContextRef.current = null;
           if (!followUp && !opts?.viaGuard && typeof data?.score === "number" && data.score >= 0.22) {
             toast.error(`Voz no autorizada (${Math.round(data.score * 100)}%).`);
           }
           finishInteraction();
           return;
         }
+        followUpStrangerRetriesRef.current = 0;
+        proactiveContextRef.current = null;
         if (data?.wakeOnly) {
           playWakeChime();
           void startListeningRef.current({ followUp: false });
@@ -1085,6 +1101,75 @@ export function NubiDirectVoice() {
           }
         };
 
+        // Barge-in check while Nubi is speaking: strangers NEVER stop Nubi; ONLY authorized voice interrupts her.
+        const sendBargeInSegment = async (chunksToVerify: Float32Array[]) => {
+          if (disposed || bargeCheckingRef.current || stageRef.current !== "speaking") return;
+          const wavBase64 = encodePcmChunksToWavBase64(chunksToVerify, ctx.sampleRate);
+          if (!wavBase64 || wavBase64.length < 2200) return;
+          const { token, branchId } = getAuth();
+          if (!token) return;
+
+          bargeCheckingRef.current = true;
+          try {
+            const res = await fetch(`${API_URL}/ai-agent/voice-turn`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+              body: JSON.stringify({
+                audio: wavBase64,
+                sensitivity,
+                intentFilter: false,
+                sessionId: sessionRef.current,
+                branchId: branchId || undefined,
+                route: pathname || undefined,
+                voice: voiceKey,
+                proactiveContext: proactiveContextRef.current || undefined,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (disposed || !res.ok || data?.matched !== true) {
+              // Stranger or speaker echo -> Nubi keeps speaking without interruption!
+              return;
+            }
+            if (data?.ignored === "external_chatter" || data?.ignored === "no_speech") {
+              return;
+            }
+
+            // Authorized speaker confirmed! Stop previous playback immediately and answer new order.
+            clearTimers();
+            stopAudio();
+            proactiveContextRef.current = null;
+            if (data?.wakeOnly) {
+              playWakeChime();
+              void startListeningRef.current({ followUp: false });
+              return;
+            }
+            const msgText = String(data?.message || "").trim();
+            if (!msgText) {
+              void startListeningRef.current({ followUp: false });
+              return;
+            }
+            if (data?.action?.type === "navigate" && typeof data.action.data?.path === "string" && data.action.data.path.startsWith("/")) {
+              const targetPath = data.action.data.path;
+              window.setTimeout(() => router.push(targetPath), 100);
+            }
+            if (data?.autoExecuted) {
+              broadcastState("working", "happy");
+            }
+            await speakCompact(msgText, false, data?.audioBase64, data?.ttsError);
+          } catch {
+            /* ignore network error on barge-in */
+          } finally {
+            bargeCheckingRef.current = false;
+          }
+        };
+
+        let bargeCapturing = false;
+        let bargeStart = 0;
+        let bargeLastSpeechAt = 0;
+        let bargeActiveFrames = 0;
+        let bargeUtterance: Float32Array[] = [];
+        const bargePreRoll: Float32Array[] = [];
+
         proc.onaudioprocess = (ev) => {
           if (disposed) return;
           const frame = new Float32Array(ev.inputBuffer.getChannelData(0));
@@ -1099,6 +1184,48 @@ export function NubiDirectVoice() {
           const pad = sensitivity === "strict" ? 0.012 : sensitivity === "flexible" ? 0.006 : 0.010;
           const threshold = Math.min(0.16, Math.max(floorMin, noiseFloor * mult + pad));
           const reqFrames = sensitivity === "flexible" ? 2 : 3;
+
+          // Monitor for authorized barge-in while Nubi is speaking (strangers ignored)
+          if (stageRef.current === "speaking" && !bargeCheckingRef.current) {
+            const bargeThreshold = Math.min(0.22, Math.max(threshold * 1.65, 0.042));
+            if (!bargeCapturing) {
+              bargePreRoll.push(frame);
+              if (bargePreRoll.length > 6) bargePreRoll.shift();
+              if (rms > bargeThreshold) {
+                bargeActiveFrames += 1;
+                if (bargeActiveFrames >= 3) {
+                  bargeCapturing = true;
+                  bargeStart = now;
+                  bargeLastSpeechAt = now;
+                  bargeUtterance = [...bargePreRoll];
+                  bargePreRoll.length = 0;
+                  bargeActiveFrames = 0;
+                }
+              } else {
+                bargeActiveFrames = 0;
+              }
+            } else {
+              bargeUtterance.push(frame);
+              if (rms > bargeThreshold) bargeLastSpeechAt = now;
+              if (now - bargeLastSpeechAt >= 650 || now - bargeStart >= 6000) {
+                const captured = bargeUtterance;
+                const durMs = now - bargeStart;
+                const activeMs = bargeLastSpeechAt - bargeStart;
+                bargeCapturing = false;
+                bargeUtterance = [];
+                if (durMs >= 500 && activeMs >= 200) {
+                  void sendBargeInSegment(captured);
+                }
+              }
+            }
+            return;
+          }
+          if (stageRef.current !== "speaking") {
+            bargeCapturing = false;
+            bargeUtterance = [];
+            bargePreRoll.length = 0;
+            bargeActiveFrames = 0;
+          }
 
           // Active manual/follow-up capture reusing the open mic stream (only keeps clean speech + preRoll)
           if (manualSession && stageRef.current === "recording") {
