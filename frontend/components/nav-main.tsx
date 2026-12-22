@@ -110,6 +110,12 @@ export function NavMain({
           .syncro-prox > li > [data-sidebar="menu-button"][data-active="true"]:hover {
             color: var(--primary) !important;
           }
+          .syncro-prox [data-sidebar="menu-sub-button"][data-active="true"],
+          .syncro-prox [data-sidebar="menu-sub-button"][data-active="true"]:hover,
+          .syncro-prox [data-sidebar="menu-sub-button"][data-active="true"]:active {
+            background-color: color-mix(in srgb, var(--primary) 12%, transparent) !important;
+            color: var(--primary) !important;
+          }
         }
 
         /* Raya larga: al acercarte casi duplica su largo y engorda. */
