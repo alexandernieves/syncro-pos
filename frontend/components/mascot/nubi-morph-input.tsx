@@ -690,7 +690,7 @@ export function NubiMorphInput({
   const floatingStack = messages.length > 0 && (
     <div
       className={cn(
-        "syncro-noscroll max-h-[min(52vh,400px)] space-y-2.5 overflow-y-auto px-1.5 pt-2.5 pb-4",
+        "syncro-noscroll max-h-[min(52vh,400px)] space-y-2 overflow-y-auto px-0.5 pt-3 pb-4",
         openBelow ? "mt-1" : "mb-1",
       )}
       style={{
@@ -702,101 +702,118 @@ export function NubiMorphInput({
               left: 0,
               right: 0,
             }),
-        maskImage: "linear-gradient(to bottom, transparent 0%, #000 12px, #000 calc(100% - 14px), transparent 100%)",
-        WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, #000 12px, #000 calc(100% - 14px), transparent 100%)",
+        maskImage: "linear-gradient(to bottom, transparent 0%, #000 10px, #000 calc(100% - 12px), transparent 100%)",
+        WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, #000 10px, #000 calc(100% - 12px), transparent 100%)",
       }}
     >
       {messages.map((msg) =>
         msg.role === "user" ? (
-          /* User Card: Crystal Frosted Glassmorphism */
-          <motion.div
-            key={msg.id}
-            initial={{ opacity: 0, y: 8, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="ml-10 rounded-[20px] border border-white/80 bg-white/40 px-4 py-2.5 text-[13px] leading-relaxed text-stone-800 shadow-[0_4px_16px_-6px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] backdrop-blur-xl"
-          >
-            {msg.image && (
-              <img src={msg.image} alt="Imagen enviada" className="mb-2 max-h-32 rounded-xl border border-white/80 object-cover" />
-            )}
-            <p className="whitespace-pre-wrap font-medium">{msg.content}</p>
-          </motion.div>
+          /* User Card: Text-sized Clean Frosted Glass Pill */
+          <div key={msg.id} className="flex justify-end">
+            <motion.div
+              initial={{ opacity: 0, y: 8, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="w-fit max-w-[85%] rounded-[20px] border border-white/90 bg-white/55 px-3.5 py-2 text-[13px] leading-relaxed text-stone-800 ring-1 ring-stone-900/[0.045] backdrop-blur-xl"
+            >
+              {msg.image && (
+                <img src={msg.image} alt="Imagen enviada" className="mb-2 max-h-32 rounded-xl border border-white/80 object-cover" />
+              )}
+              <p className="whitespace-pre-wrap font-medium">{msg.content}</p>
+            </motion.div>
+          </div>
+        ) : msg.streaming && !msg.content ? (
+          /* Compact Thinking Pill */
+          <div key={msg.id} className="flex justify-start">
+            <motion.div
+              initial={{ opacity: 0, y: 6, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="inline-flex w-fit items-center gap-2 rounded-full border border-white/95 bg-white/75 px-3.5 py-1.5 text-[12.5px] font-medium text-stone-500 ring-1 ring-stone-900/[0.04] backdrop-blur-xl"
+            >
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                {[0, 0.16, 0.32].map((delay, idx) => (
+                  <motion.span
+                    key={idx}
+                    className="size-1.5 rounded-full bg-primary/70"
+                    animate={{ opacity: [0.25, 1, 0.25], scale: [0.82, 1.15, 0.82] }}
+                    transition={{ duration: 1.05, repeat: Infinity, delay, ease: "easeInOut" }}
+                  />
+                ))}
+              </span>
+              <span>{phaseLabel || "Pensando..."}</span>
+            </motion.div>
+          </div>
         ) : (
-          /* AI Response Card: Clean Luminous White Glass */
-          <motion.div
-            key={msg.id}
-            initial={{ opacity: 0, y: 8, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="mr-4 rounded-[22px] border border-white/95 bg-white/85 px-4 py-3 text-[13px] leading-relaxed text-stone-800 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.09),inset_0_1px_0_rgba(255,255,255,0.98)] backdrop-blur-2xl"
-          >
-            {msg.streaming && !msg.content ? (
-              <p className="flex items-center gap-2 text-[12.5px] font-medium text-stone-500">
-                <span className="size-2 rounded-full bg-stone-700 animate-pulse" />
-                {phaseLabel || "Pensando..."}
-              </p>
-            ) : (
+          /* AI Response Card: Text-sized Clean Frosted Glass */
+          <div key={msg.id} className="flex justify-start">
+            <motion.div
+              initial={{ opacity: 0, y: 8, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="w-fit max-w-[92%] rounded-[22px] border border-white/95 bg-white/80 px-4 py-3 text-[13px] leading-relaxed text-stone-800 ring-1 ring-stone-900/[0.045] backdrop-blur-2xl"
+            >
               <p className="whitespace-pre-wrap">{msg.content}</p>
-            )}
 
-            {(msg.actionStatus === "auto" || msg.actionStatus === "confirmed") && (
-              <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                <IconCheck size={12} />
-                Acción ejecutada en el sistema
-              </div>
-            )}
-
-            {msg.action &&
-              !["navigate", "info"].includes(msg.action.type) &&
-              !msg.actionStatus &&
-              !msg.streaming && (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white/90 px-3 py-2">
-                  <span className="text-xs font-medium text-stone-800">{msg.action.label}</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleConfirmAction(msg)}
-                      className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-                    >
-                      <IconCheck size={12} /> Confirmar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleDismissAction(msg)}
-                      className="rounded-full px-2.5 py-1 text-[11px] font-medium text-stone-500 hover:bg-stone-100"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
+              {(msg.actionStatus === "auto" || msg.actionStatus === "confirmed") && (
+                <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  <IconCheck size={12} />
+                  Acción ejecutada en el sistema
                 </div>
               )}
 
-            {!msg.streaming && msg.content && (
-              <div className="mt-2 flex items-center justify-end gap-1">
-                <button
-                  type="button"
-                  onClick={() => void copyMessage(msg.id, msg.content)}
-                  title="Copiar respuesta"
-                  className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-stone-500 transition hover:bg-white/80 hover:text-stone-800"
-                >
-                  {copiedId === msg.id ? <IconCheck size={13} className="text-emerald-600" /> : <IconCopy size={13} />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void toggleSpeakMessage(msg.id, msg.content)}
-                  title={speakingId === msg.id ? "Detener audio" : "Escuchar respuesta"}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] transition hover:bg-white/80",
-                    speakingId === msg.id ? "bg-primary/15 text-primary" : "text-stone-500 hover:text-stone-800",
-                  )}
-                >
-                  {speakingId === msg.id ? <IconPlayerStop size={13} /> : <IconVolume size={13} />}
-                </button>
-              </div>
-            )}
-          </motion.div>
+              {msg.action &&
+                !["navigate", "info"].includes(msg.action.type) &&
+                !msg.actionStatus &&
+                !msg.streaming && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200/80 bg-white/90 px-3 py-2">
+                    <span className="text-xs font-medium text-stone-800">{msg.action.label}</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleConfirmAction(msg)}
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                      >
+                        <IconCheck size={12} /> Confirmar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDismissAction(msg)}
+                        className="rounded-full px-2.5 py-1 text-[11px] font-medium text-stone-500 hover:bg-stone-100"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+              {!msg.streaming && msg.content && (
+                <div className="mt-2 flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void copyMessage(msg.id, msg.content)}
+                    title="Copiar respuesta"
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-stone-500 transition hover:bg-white/80 hover:text-stone-800"
+                  >
+                    {copiedId === msg.id ? <IconCheck size={13} className="text-emerald-600" /> : <IconCopy size={13} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleSpeakMessage(msg.id, msg.content)}
+                    title={speakingId === msg.id ? "Detener audio" : "Escuchar respuesta"}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] transition hover:bg-white/80",
+                      speakingId === msg.id ? "bg-primary/15 text-primary" : "text-stone-500 hover:text-stone-800",
+                    )}
+                  >
+                    {speakingId === msg.id ? <IconPlayerStop size={13} /> : <IconVolume size={13} />}
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          </div>
         ),
       )}
       <div ref={listEndRef} />
@@ -849,7 +866,7 @@ export function NubiMorphInput({
           <div
             onPointerDown={(e) => startDrag(e, left, top)}
             className={cn(
-              "relative cursor-grab rounded-[30px] border border-white/95 bg-white/78 px-3.5 py-3 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.11),inset_0_1px_0_rgba(255,255,255,0.96)] backdrop-blur-2xl transition-shadow duration-300 active:cursor-grabbing",
+              "relative cursor-grab rounded-[30px] border border-white/95 bg-white/80 px-3.5 py-3 ring-1 ring-stone-900/[0.05] backdrop-blur-2xl transition-all duration-300 active:cursor-grabbing",
               busy && "ring-2 ring-primary/35",
             )}
           >
