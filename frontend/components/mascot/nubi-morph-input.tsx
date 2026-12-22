@@ -43,7 +43,7 @@ export type MorphAnchor = {
   size: number;
 };
 
-const MIN_TEXTAREA_H = 38;
+const MIN_TEXTAREA_H = 34;
 const MAX_TEXTAREA_H = 164;
 const SESSION_KEY = "nubi_morph_session";
 
@@ -866,16 +866,16 @@ export function NubiMorphInput({
           <div
             onPointerDown={(e) => startDrag(e, left, top)}
             className={cn(
-              "relative cursor-grab rounded-[30px] border border-white/95 bg-white/80 px-3.5 py-3 ring-1 ring-stone-900/[0.05] backdrop-blur-2xl transition-all duration-300 active:cursor-grabbing",
+              "relative cursor-grab rounded-[30px] border border-white/95 bg-white/80 px-3.5 py-2.5 ring-1 ring-stone-900/[0.05] backdrop-blur-2xl transition-all duration-300 active:cursor-grabbing",
               busy && "ring-2 ring-primary/35",
             )}
           >
 
             <div className="flex items-end gap-1.5">
-              {/* Subtle drag handle indicator */}
+              {/* Vertically centered drag handle */}
               <span
                 title="Arrastrar cápsula y tarjetas"
-                className="flex h-8 w-5 shrink-0 items-center justify-center text-stone-400/80"
+                className="flex h-[34px] w-5 shrink-0 self-center items-center justify-center text-stone-400/80"
               >
                 <IconGripVertical size={15} />
               </span>
@@ -910,7 +910,7 @@ export function NubiMorphInput({
                     }
                     style={{ height: areaHeight }}
                     className={cn(
-                      "w-full resize-none bg-transparent px-1 py-1.5 text-[14px] font-medium leading-[1.45] text-stone-800 outline-none placeholder:text-stone-400",
+                      "w-full resize-none bg-transparent px-1 py-[7px] text-[14px] font-medium leading-[20px] text-stone-800 outline-none placeholder:text-stone-400",
                       areaHeight >= MAX_TEXTAREA_H ? "overflow-y-auto" : "overflow-hidden",
                     )}
                   />
@@ -925,7 +925,7 @@ export function NubiMorphInput({
                 onChange={(e) => void handleFileChange(e)}
               />
 
-              <div className="flex shrink-0 items-center gap-1 pb-0.5">
+              <div className="flex h-[34px] shrink-0 items-center gap-1">
                 {/* Voice-to-text microphone */}
                 <button
                   type="button"
