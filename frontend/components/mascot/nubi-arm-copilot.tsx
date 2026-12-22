@@ -12,7 +12,6 @@ import {
   IconRotateClockwise,
   IconSend,
   IconShieldLock,
-  IconSparkles,
   IconTrash,
   IconVolume,
   IconVolumeOff,
@@ -22,7 +21,6 @@ import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import {
-  ARM_VOICES,
   type ArmVoiceId,
   type VoiceSensitivity,
   saveMascotSettings,
@@ -179,7 +177,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
   const historyLoaded = useRef(false);
 
   const routeInfo = useMemo(() => routeContextInfo(pathname), [pathname]);
-  const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "custom_nubi";
+  const voiceKey: ArmVoiceId = "custom_nubi";
   const sensitivity: VoiceSensitivity = (settings?.armVoiceSensitivity as VoiceSensitivity) || "balanced";
   const name = settings?.name || "Nubi";
 
@@ -610,7 +608,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
     setOpen(false);
     setNubiArmRolledBack(true);
     void saveMascotSettings({ armEnabled: false }).catch(() => undefined);
-    toast.success("Modo clásico restaurado. Puedes reactivar Nubi ARM en Configuración → Mascota.");
+    toast.success("Modo clásico restaurado. Puedes reactivar a Nubi en Configuración → Mascota.");
   };
 
   if (!open) return null;
@@ -629,7 +627,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <p className="truncate text-sm font-bold">{name} ARM</p>
+              <p className="truncate text-sm font-bold">{name}</p>
               <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
                 {routeInfo.label}
               </span>
@@ -667,7 +665,7 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
               if (!next) stopAudio();
               toast.info(next ? "Voz automática activada" : "Voz solo bajo demanda");
             }}
-            title={autoVoice ? "Auto-voz activa (clic para silenciar)" : "Activar voz automática (Fish Audio)"}
+            title={autoVoice ? "Auto-voz activa (clic para silenciar)" : "Activar voz automática"}
             className={cn(
               "flex size-8 items-center justify-center rounded-full transition",
               autoVoice ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted",
@@ -675,6 +673,17 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
           >
             {autoVoice ? <IconVolume size={16} /> : <IconVolumeOff size={16} />}
           </button>
+
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={handleNewChat}
+              title="Nueva conversación"
+              className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            >
+              <IconTrash size={15} />
+            </button>
+          )}
 
           <button
             type="button"
@@ -703,46 +712,11 @@ export function NubiArmCopilot({ unreadSupport = 0 }: { unreadSupport?: number }
           <button
             type="button"
             onClick={() => setOpen(false)}
-            aria-label="Cerrar Nubi ARM"
+            aria-label={`Cerrar ${name}`}
             className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
           >
             <IconX size={16} />
           </button>
-        </div>
-      </div>
-
-      {/* Voice selector strip */}
-      <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3.5 py-1.5 text-[11px]">
-        <label htmlFor="nubi-voice-select" className="flex items-center gap-1.5 text-muted-foreground">
-          <IconSparkles size={12} className="text-primary" />
-          Voz Fish Audio:
-        </label>
-        <div className="flex items-center gap-2">
-          <select
-            id="nubi-voice-select"
-            value={voiceKey}
-            onChange={(e) => {
-              const v = e.target.value as ArmVoiceId;
-              void saveMascotSettings({ armVoice: v }).catch(() => undefined);
-            }}
-            className="rounded-full border bg-background px-2 py-0.5 text-[11px] font-medium outline-none"
-          >
-            {ARM_VOICES.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
-            ))}
-          </select>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={handleNewChat}
-              title="Nueva conversación"
-              className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <IconTrash size={13} />
-            </button>
-          )}
         </div>
       </div>
 

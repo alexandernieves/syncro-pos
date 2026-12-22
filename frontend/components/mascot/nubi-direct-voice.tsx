@@ -172,7 +172,7 @@ export function NubiDirectVoice() {
   const actionDoneRef = useRef(actionDone);
   actionDoneRef.current = actionDone;
 
-  const voiceKey: ArmVoiceId = (settings?.armVoice as ArmVoiceId) || "custom_nubi";
+  const voiceKey: ArmVoiceId = "custom_nubi";
   const sensitivity: VoiceSensitivity = (settings?.armVoiceSensitivity as VoiceSensitivity) || "balanced";
   const guardIntentFilter = settings?.armGuardIntentFilter !== false;
 
@@ -470,7 +470,7 @@ export function NubiDirectVoice() {
 
         if (!res.ok) {
           const errBody = await res.json().catch(() => null);
-          const msg = errBody?.error || errBody?.message || `Error Fish Audio (HTTP ${res.status})`;
+          const msg = errBody?.error || errBody?.message || `No se pudo generar la voz (HTTP ${res.status})`;
           if (errBody?.requiresEnrollment) {
             notifyEnrollmentRequired();
             return;
@@ -482,13 +482,13 @@ export function NubiDirectVoice() {
 
         const arrayBuf = await res.arrayBuffer();
         if (!arrayBuf || arrayBuf.byteLength < 64) {
-          toast.error("Fish Audio devolvió un audio vacío.");
+          toast.error("La voz de Nubi devolvió un audio vacío.");
           if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
           return;
         }
         await playMp3Buffer(arrayBuf, cleanText, afterSpeech);
       } catch {
-        toast.error("No se pudo reproducir el audio de Fish Audio.");
+        toast.error("No se pudo reproducir la voz de Nubi.");
         if (!speakBrowserFallback(cleanText, afterSpeech)) afterSpeech();
       }
     },

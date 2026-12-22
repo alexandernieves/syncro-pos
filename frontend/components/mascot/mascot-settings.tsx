@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SyncroAvatar } from "@/components/syncro-avatar";
-import { ARM_VOICES, type ArmVoiceId, type MascotSettings, type VoiceSensitivity, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
+import { type MascotSettings, type VoiceSensitivity, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
 import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
 import { openWaDirectChat } from "@/components/mascot/nubi-worker-dashboard-card";
 
@@ -136,19 +136,18 @@ export function MascotSettingsPanel() {
     if (testingAudio) return;
     setTestingAudio(true);
     try {
-      const voice = settings?.armVoice || "custom_nubi";
       const res = await apiFetch("/ai-agent/tts", {
         method: "POST",
         body: JSON.stringify({
           text: `Hola, soy ${settings?.name || "Nubi"} y ya puedes hablar conmigo directo por voz.`,
-          voice,
+          voice: "custom_nubi",
           compact: true,
           armMode: false,
         }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        toast.error(err?.error || err?.message || `Error Fish Audio (HTTP ${res.status})`);
+        toast.error(err?.error || err?.message || `No se pudo generar la voz (HTTP ${res.status})`);
         return;
       }
       const blob = await res.blob();
@@ -157,9 +156,9 @@ export function MascotSettingsPanel() {
       audio.onended = () => URL.revokeObjectURL(url);
       audio.onerror = () => URL.revokeObjectURL(url);
       await audio.play();
-      toast.success("Audio de Fish Audio reproducido correctamente");
+      toast.success("Audio reproducido correctamente");
     } catch (e: any) {
-      toast.error(e?.message || "No se pudo reproducir la voz de Fish Audio");
+      toast.error(e?.message || "No se pudo reproducir la voz de Nubi");
     } finally {
       setTestingAudio(false);
     }
@@ -222,13 +221,13 @@ export function MascotSettingsPanel() {
         <div className="min-w-0">
           <h2 className="text-xl font-semibold">{name}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Tu compañero operativo en Syncro. Pasea por la pantalla, muestra su núcleo Thinking Orbs translúcido y puede ejecutar tareas del negocio o hablar contigo usando voz Fish Audio.
+            Tu asistente y trabajador digital en Syncro. Te acompaña en pantalla, habla contigo por voz y ejecuta tareas del negocio por ti.
           </p>
         </div>
       </div>
 
-      <Section title="Modo Nubi ARM (Translúcido + Orbs + Voz)" description="Activa o revierte al instante el modo operativo translúcido sin afectar tus datos.">
-        <Row title="Nubi ARM (Asistente operativo con Orbs)" description="Desactívalo en cualquier momento para volver al Nubi sólido clásico de soporte." htmlFor="m-arm">
+      <Section title="Trabajador Digital Nubi" description="Activa o desactiva al instante el asistente de voz y automatización sin afectar tus datos.">
+        <Row title="Asistente y trabajador digital" description="Si lo apagas, vuelve a ser solo el botón clásico de soporte." htmlFor="m-arm">
           <Switch
             id="m-arm"
             checked={settings.armEnabled !== false && !rolledBack}
@@ -236,7 +235,7 @@ export function MascotSettingsPanel() {
             onCheckedChange={(v) => {
               setNubiArmRolledBack(!v);
               setRolledBack(!v);
-              void save({ armEnabled: v }, v ? "Nubi ARM activado" : "Modo clásico restaurado");
+              void save({ armEnabled: v }, v ? "Asistente Nubi activado" : "Modo clásico restaurado");
             }}
           />
         </Row>
@@ -251,25 +250,18 @@ export function MascotSettingsPanel() {
             ]}
           />
         </Row>
-        <Row title="Voz de Nubi (Fish Audio)" description="Voz usada cuando Nubi te habla dentro del punto de venta." htmlFor="m-arm-voice">
-          <div className="flex flex-wrap items-center gap-2">
-            <Choice
-              id="m-arm-voice"
-              value={settings.armVoice || "custom_nubi"}
-              onChange={(v) => save({ armVoice: v as ArmVoiceId }, "Voz de Nubi actualizada")}
-              options={ARM_VOICES.map((v) => ({ value: v.id, label: v.label }))}
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={testingAudio || !settings.visible}
-              onClick={() => void testFishAudioVoice()}
-            >
-              <IconVolume size={14} />
-              {testingAudio ? "Reproduciendo..." : "Probar audio"}
-            </Button>
-          </div>
+        <Row title="Voz de Nubi" description="Voz oficial usada cuando Nubi te habla dentro del punto de venta." htmlFor="m-arm-voice">
+          <Button
+            id="m-arm-voice"
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={testingAudio || !settings.visible}
+            onClick={() => void testFishAudioVoice()}
+          >
+            <IconVolume size={14} />
+            {testingAudio ? "Reproduciendo..." : "Probar audio"}
+          </Button>
         </Row>
         <Row title="Conversación continua (sin volver a tocarlo)" description="Al terminar de hablar, Nubi deja el micrófono abierto 6 segundos para seguir conversando o confirmar acciones por voz." htmlFor="m-arm-continuous">
           <Switch
@@ -352,9 +344,9 @@ export function MascotSettingsPanel() {
           <div className="space-y-3 px-5 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-semibold">Trabajo hecho por {name} (Reporte RaaS · Mes actual)</p>
+                <p className="text-sm font-semibold">Trabajo hecho por {name} (Mes actual)</p>
                 <p className="text-xs text-muted-foreground">
-                  Acciones ejecutadas con firma biométrica <code className="rounded bg-muted px-1">NUBI_ARM</code> en auditoría
+                  Resumen auditado de tareas que {name} ejecutó por tu negocio
                 </p>
               </div>
               {raasUsage.workReport && (
