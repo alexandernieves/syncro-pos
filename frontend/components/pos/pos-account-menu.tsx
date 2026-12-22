@@ -22,8 +22,8 @@ import {
 } from "@/components/ui/alert-dialog";
 
 /**
- * POS header: one menu with "Cerrar turno" and "Cerrar sesión" for everyone, and for staff who
- * aren't the owner a theme button (their own colours, only for the POS).
+ * POS header: one menu with "Cerrar turno" and "Cerrar sesión" for everyone, plus an independent
+ * POS-only theme selector (does not affect the dashboard).
  */
 export function PosAccountMenu({ onCloseShift, shiftOpen, showTheme = true }: { onCloseShift: () => void; shiftOpen: boolean; showTheme?: boolean }) {
   const [themesOpen, setThemesOpen] = useState(false);
@@ -41,12 +41,12 @@ export function PosAccountMenu({ onCloseShift, shiftOpen, showTheme = true }: { 
       {showTheme && <Button
         variant="outline"
         size="icon"
-        className="h-9 w-9 rounded-lg border-[#DAD5CC] bg-[#FAF7F2] text-[#16140F] shadow-xs hover:bg-[#F5F1E8]"
+        className="h-8 w-8 rounded-lg border-[#DAD5CC] bg-[#FAF7F2] text-[#16140F] shadow-xs hover:bg-[#F5F1E8]"
         onClick={() => setThemesOpen(true)}
         aria-label="Tema del punto de venta"
-        title="Tema del punto de venta"
+        title="Tema del punto de venta (solo POS)"
       >
-        <IconPalette size={16} className="text-primary" />
+        <IconPalette size={15} className="text-primary" />
       </Button>}
 
       <DropdownMenu>
@@ -54,7 +54,7 @@ export function PosAccountMenu({ onCloseShift, shiftOpen, showTheme = true }: { 
           <Button
             variant="ghost"
             size="sm"
-            className="ml-1 h-9 gap-1.5 rounded-lg border border-rose-200/80 bg-rose-50 px-3 text-xs font-bold text-rose-700 shadow-xs transition-all hover:bg-rose-100"
+            className="ml-1 h-8 gap-1.5 rounded-lg border border-rose-200/80 bg-rose-50 px-3 text-xs font-bold text-rose-700 shadow-xs transition-all hover:bg-rose-100"
           >
             <IconCash size={15} />
             <span>Turno</span>
@@ -62,6 +62,14 @@ export function PosAccountMenu({ onCloseShift, shiftOpen, showTheme = true }: { 
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48 rounded-xl p-1">
+          {showTheme && (
+            <>
+              <DropdownMenuItem onSelect={() => setThemesOpen(true)} className="cursor-pointer gap-2 rounded-lg py-2 text-xs font-bold">
+                <IconPalette size={15} className="text-primary" /> Tema del POS
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem onSelect={onCloseShift} className="cursor-pointer gap-2 rounded-lg py-2 text-xs font-bold">
             <IconCash size={15} /> Cerrar turno
           </DropdownMenuItem>
@@ -141,7 +149,7 @@ function PosThemeDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><IconPalette size={20} className="text-primary" /> Tema del punto de venta</DialogTitle>
-          <DialogDescription>Solo cambia los colores de tu punto de venta. Se guarda en tu usuario, así que lo verás en cualquier computadora.</DialogDescription>
+          <DialogDescription>Solo cambia los colores del punto de venta. No afecta tu dashboard y queda guardado aquí para tu usuario.</DialogDescription>
         </DialogHeader>
         <ThemePicker value={draft} onPick={setDraft} columns={3} />
         <DialogFooter className="gap-2 sm:justify-between">

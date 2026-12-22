@@ -28,7 +28,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Input } from "@/components/ui/input";
 import { BranchSwitcher } from "@/components/branch-switcher";
 import { ModeSwitcher } from "@/components/mode-switcher";
-import { ThemeSelector } from "@/components/theme-selector";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -3026,10 +3025,9 @@ export default function POSPage() {
           {/* Cash loans (module "loans"): hand the cash over with the client's PIN */}
           <LoanDisburseButton shiftOpen={!!activeShift} />
 
-          {/* One "Turno" menu with Cerrar turno / Cerrar sesión for everyone; staff also get their own
-              POS theme (the owner changes the business theme in Configuración → Temas) */}
+          {/* One "Turno" menu + POS-only theme selector for all users */}
           <PosAccountMenu
-            showTheme={!isOwnerUser}
+            showTheme
             shiftOpen={!!activeShift}
             onCloseShift={() => {
               checkShift();
@@ -3306,7 +3304,7 @@ export default function POSPage() {
                                 </div>
                               </div>
                             </td>
-                            <td className="p-4 text-xs font-semibold text-zinc-300">
+                            <td className="p-4 text-xs font-semibold text-foreground/85">
                               {sale.user?.name || "Desconocido"}
                             </td>
                             <td className="p-4 text-right">
@@ -5518,15 +5516,15 @@ export default function POSPage() {
 
       {/* DIALOG: ORDER DETAILS & CLIENT HISTORY */}
       <Dialog open={isDetailModalOpen} onOpenChange={setIsDetailModalOpen}>
-        <DialogContent className="rounded-2xl p-6 max-w-lg border-[#79716b]/20 bg-[#121110]! text-white">
-          <DialogHeader className="border-b border-[#79716b]/10 pb-4">
+        <DialogContent className="rounded-2xl p-6 max-w-lg border bg-card text-foreground shadow-xl">
+          <DialogHeader className="border-b border-border/70 pb-4">
             <div className="flex items-center gap-3">
-              <div className="size-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center border border-emerald-500/20">
+              <div className="size-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center border border-emerald-500/20">
                 <IconReceipt size={20} />
               </div>
               <div>
-                <DialogTitle className="text-base font-bold tracking-tight text-white">Detalle de la orden</DialogTitle>
-                <DialogDescription className="text-zinc-500 text-[10px] font-mono mt-0.5">
+                <DialogTitle className="text-base font-bold tracking-tight text-foreground">Detalle de la orden</DialogTitle>
+                <DialogDescription className="text-muted-foreground text-[10px] font-mono mt-0.5">
                   ID: {selectedSale?.id}
                 </DialogDescription>
               </div>
@@ -5534,67 +5532,67 @@ export default function POSPage() {
           </DialogHeader>
 
           {/* Client & Date Info */}
-          <div className="grid grid-cols-2 gap-4 py-4 border-b border-[#79716b]/10 text-xs">
+          <div className="grid grid-cols-2 gap-4 py-4 border-b border-border/70 text-xs">
             <div className="space-y-1">
-              <span className="text-zinc-500 text-[10px] font-bold">Cliente</span>
-              <div className="font-bold text-white">{selectedSale?.client || "Consumidor final"}</div>
+              <span className="text-muted-foreground text-[10px] font-bold">Cliente</span>
+              <div className="font-bold text-foreground">{selectedSale?.client || "Consumidor final"}</div>
               {selectedSale?.clientDocument && (
-                <div className="text-zinc-500 font-mono text-[10px]">{selectedSale.clientDocument}</div>
+                <div className="text-muted-foreground font-mono text-[10px]">{selectedSale.clientDocument}</div>
               )}
               {selectedSale?.seller && (
-                <div className="text-[10px] text-zinc-400 mt-2">
-                  <span className="font-semibold text-zinc-500 text-[9px] block">Cajero / vendedor</span>
-                  <span className="font-bold text-zinc-200">{selectedSale.seller}</span>
+                <div className="text-[10px] text-muted-foreground mt-2">
+                  <span className="font-semibold text-muted-foreground text-[9px] block">Cajero / vendedor</span>
+                  <span className="font-bold text-foreground">{selectedSale.seller}</span>
                 </div>
               )}
             </div>
             <div className="space-y-1 text-right">
-              <span className="text-zinc-500 text-[10px] font-bold">Fecha y hora</span>
-              <div className="font-semibold text-zinc-300">
+              <span className="text-muted-foreground text-[10px] font-bold">Fecha y hora</span>
+              <div className="font-semibold text-foreground/90">
                 {selectedSale && format(new Date(selectedSale.date), "dd 'de' MMMM 'de' yyyy, hh:mm a", { locale: es })}
               </div>
-              <div className="text-zinc-500 text-[10px] font-bold">Sucursal: {selectedSale?.branch || "N/A"}</div>
+              <div className="text-muted-foreground text-[10px] font-bold">Sucursal: {selectedSale?.branch || "N/A"}</div>
             </div>
           </div>
 
           {/* Products List */}
           <div className="py-4 space-y-3">
-            <span className="text-zinc-500 text-[10px] font-bold">Productos comprados</span>
-            <div className="rounded-xl border border-[#79716b]/10 overflow-hidden max-h-48 overflow-y-auto">
+            <span className="text-muted-foreground text-[10px] font-bold">Productos comprados</span>
+            <div className="rounded-xl border border-border overflow-hidden max-h-48 overflow-y-auto bg-background/50">
               <table className="w-full text-left border-collapse">
-                <thead className="bg-muted/30 border-b border-[#79716b]/10">
+                <thead className="bg-muted/50 border-b border-border">
                   <tr>
-                    <th className="h-8 p-2 text-[9px] font-bold text-zinc-400">Producto</th>
-                    <th className="h-8 p-2 text-center text-[9px] font-bold text-zinc-400 w-[60px]">Cant.</th>
-                    <th className="h-8 p-2 text-right text-[9px] font-bold text-zinc-400 w-[85px]">P. Unit</th>
-                    <th className="h-8 p-2 text-right text-[9px] font-bold text-zinc-400 w-[90px]">Subtotal</th>
+                    <th className="h-8 p-2 text-[9px] font-bold text-muted-foreground">Producto</th>
+                    <th className="h-8 p-2 text-center text-[9px] font-bold text-muted-foreground w-[60px]">Cant.</th>
+                    <th className="h-8 p-2 text-right text-[9px] font-bold text-muted-foreground w-[85px]">P. Unit</th>
+                    <th className="h-8 p-2 text-right text-[9px] font-bold text-muted-foreground w-[90px]">Subtotal</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#79716b]/5">
+                <tbody className="divide-y divide-border/60">
                   {!selectedSale?.items || selectedSale.items.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="h-16 text-center text-xs text-zinc-500 italic p-2">
+                      <td colSpan={4} className="h-16 text-center text-xs text-muted-foreground italic p-2">
                         No hay productos registrados en esta venta
                       </td>
                     </tr>
                   ) : (
                     selectedSale.items.map((item: any, idx: number) => (
-                      <tr key={idx} className="hover:bg-muted/10">
-                        <td className="p-2 text-xs font-semibold text-zinc-200">
+                      <tr key={idx} className="hover:bg-muted/30">
+                        <td className="p-2 text-xs font-semibold text-foreground">
                           {item.name}
                           {item.variantName && (
-                            <span className="block text-[9px] font-normal text-zinc-500">
+                            <span className="block text-[9px] font-normal text-muted-foreground">
                               Variante: {item.variantName}
                             </span>
                           )}
                         </td>
-                        <td className="p-2 text-center text-xs text-zinc-300 font-mono">
+                        <td className="p-2 text-center text-xs text-foreground/85 font-mono">
                           {item.quantity}
                         </td>
-                        <td className="p-2 text-right text-xs text-zinc-300 font-mono">
+                        <td className="p-2 text-right text-xs text-foreground/85 font-mono">
                           {formatPrice(item.price)}
                         </td>
-                        <td className="p-2 text-right text-xs font-bold text-white font-mono">
+                        <td className="p-2 text-right text-xs font-bold text-foreground font-mono">
                           {formatPrice(item.subtotal)}
                         </td>
                       </tr>
@@ -5606,14 +5604,14 @@ export default function POSPage() {
           </div>
 
           {/* Payment & Totals */}
-          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[#79716b]/10">
+          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-border/70">
             <div className="space-y-2">
-              <span className="text-zinc-500 text-[10px] font-bold block">Método de pago</span>
+              <span className="text-muted-foreground text-[10px] font-bold block">Método de pago</span>
               <div className="space-y-1">
                 {selectedSale?.payments && selectedSale.payments.length > 0 ? (
                   selectedSale.payments.map((p: any, idx: number) => (
-                    <div key={idx} className="flex items-center justify-between text-xs p-1.5 rounded-lg bg-muted/20 border border-[#79716b]/5">
-                      <span className="text-zinc-400 font-medium">
+                    <div key={idx} className="flex items-center justify-between text-xs p-2 rounded-lg bg-muted/40 border border-border/70">
+                      <span className="text-muted-foreground font-medium">
                         {p.method === "CASH" ? "Efectivo" :
                           p.method === "CARD" ? "Tarjeta / punto" :
                             p.method === "TRANSFER" ? "Transferencia" :
@@ -5624,49 +5622,49 @@ export default function POSPage() {
                                       p.method === "ZINLI" ? "Zinli" :
                                         p.method === "PAYPAL" ? "PayPal" : p.method}
                       </span>
-                      <span className="font-bold text-white font-mono">{formatPrice(p.amount)}</span>
+                      <span className="font-bold text-foreground font-mono">{formatPrice(p.amount)}</span>
                     </div>
                   ))
                 ) : (
-                  <span className="text-xs text-zinc-500 italic">No especificado</span>
+                  <span className="text-xs text-muted-foreground italic">No especificado</span>
                 )}
               </div>
             </div>
 
             <div className="space-y-1.5 text-right text-xs">
-              <div className="flex justify-between text-zinc-500">
+              <div className="flex justify-between text-muted-foreground">
                 <span>Subtotal:</span>
-                <span className="font-mono text-zinc-300">{formatPrice(selectedSale?.subtotal || 0)}</span>
+                <span className="font-mono text-foreground/90">{formatPrice(selectedSale?.subtotal || 0)}</span>
               </div>
-              <div className="flex justify-between text-zinc-500">
+              <div className="flex justify-between text-muted-foreground">
                 <span>IVA:</span>
-                <span className="font-mono text-zinc-300">{formatPrice(selectedSale?.taxAmount || 0)}</span>
+                <span className="font-mono text-foreground/90">{formatPrice(selectedSale?.taxAmount || 0)}</span>
               </div>
               {selectedSale?.discountAmt > 0 && (
-                <div className="flex justify-between text-rose-400">
+                <div className="flex justify-between text-rose-600">
                   <span>Descuento:</span>
                   <span className="font-mono">-{formatPrice(selectedSale.discountAmt)}</span>
                 </div>
               )}
-              <div className="flex justify-between border-t border-[#79716b]/10 pt-2 text-sm font-black">
-                <span className="text-zinc-300">TOTAL:</span>
-                <span className="text-emerald-400 font-mono text-lg">{formatPrice(selectedSale?.total || 0)}</span>
+              <div className="flex justify-between border-t border-border/70 pt-2 text-sm font-black">
+                <span className="text-foreground">TOTAL:</span>
+                <span className="text-emerald-600 font-mono text-lg">{formatPrice(selectedSale?.total || 0)}</span>
               </div>
             </div>
           </div>
 
           {/* Other Purchases Section */}
           {selectedSale?.clientId && (
-            <div className="py-4 border-t border-[#79716b]/10 space-y-2.5">
-              <span className="text-zinc-500 text-[10px] font-bold block">
+            <div className="py-4 border-t border-border/70 space-y-2.5">
+              <span className="text-muted-foreground text-[10px] font-bold block">
                 Historial de compras del cliente ({clientHistory.length})
               </span>
               {loadingHistory ? (
-                <div className="text-[11px] text-zinc-500 animate-pulse">Cargando historial...</div>
+                <div className="text-[11px] text-muted-foreground animate-pulse">Cargando historial...</div>
               ) : clientHistory.length <= 1 ? (
-                <div className="text-[11px] text-zinc-500 italic">No se registran otras compras para este cliente.</div>
+                <div className="text-[11px] text-muted-foreground italic">No se registran otras compras para este cliente.</div>
               ) : (
-                <div className="flex flex-col gap-2 max-h-44 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent">
+                <div className="flex flex-col gap-2 max-h-44 overflow-y-auto pr-1">
                   {clientHistory.map((histSale) => {
                     const isCurrent = histSale.id === selectedSale.id;
                     const dateFormatted = format(new Date(histSale.date), "dd 'de' MMMM 'de' yyyy, hh:mm a", { locale: es });
@@ -5677,8 +5675,8 @@ export default function POSPage() {
                         className={cn(
                           "w-full text-left px-3.5 py-2.5 rounded-xl border text-[11px] font-bold transition-all tracking-tight cursor-pointer flex items-center justify-between",
                           isCurrent
-                            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
-                            : "bg-[#121110]/60 border-[#79716b]/20 hover:border-zinc-500 text-zinc-400 hover:text-white"
+                            ? "bg-emerald-500/10 border-emerald-500/40 text-emerald-700"
+                            : "bg-muted/30 border-border hover:border-foreground/30 text-muted-foreground hover:text-foreground"
                         )}
                       >
                         <span className="truncate font-semibold">{dateFormatted}</span>

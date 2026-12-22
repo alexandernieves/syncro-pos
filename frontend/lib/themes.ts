@@ -94,7 +94,8 @@ const read = (key: string) => {
 };
 const write = (key: string, id: string | null) => {
   try {
-    if (id && id !== DEFAULT_THEME) localStorage.setItem(key, id);
+    const keepDefault = key === POS_THEME_KEY;
+    if (id && (keepDefault || id !== DEFAULT_THEME)) localStorage.setItem(key, id);
     else localStorage.removeItem(key);
   } catch {
     // storage blocked: still applied for this visit
@@ -132,7 +133,7 @@ export function adoptServerThemes(saved: SavedThemes | null | undefined, who: { 
   if (saved) {
     const app = (who.branchId && saved.branches?.[who.branchId]) || saved.business;
     if (app) write(THEME_KEY, app);
-    write(POS_THEME_KEY, !isOwnerRole(who.role) && who.userId ? saved.pos?.[who.userId] ?? null : null);
+    write(POS_THEME_KEY, who.userId ? saved.pos?.[who.userId] ?? null : null);
   }
   if (themedPath(window.location.pathname)) applyTheme(themeFor(window.location.pathname));
   window.dispatchEvent(new CustomEvent(THEME_EVENT));
