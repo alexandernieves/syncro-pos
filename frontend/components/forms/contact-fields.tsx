@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconCheck, IconChevronDown, IconSearch } from "@tabler/icons-react";
+import { IconBrandWhatsapp, IconCheck, IconChevronDown, IconExternalLink, IconSearch } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { type PhoneCountry, cleanNationalInput, countryFromAccount, searchPhoneCountries, splitInternational, toWhatsAppNumber } from "@/lib/phone-countries";
+import { type PhoneCountry, cleanNationalInput, countryFromAccount, formatWhatsAppNumber, searchPhoneCountries, splitInternational, toWhatsAppNumber } from "@/lib/phone-countries";
+import { playUiSound } from "@/lib/ui-sounds";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 const fieldShell = "flex h-9 w-full items-stretch overflow-hidden rounded-md border bg-background text-sm shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50";
@@ -110,11 +111,12 @@ export function PhoneField({ value, onChange, accountCountry, autoFocus }: { val
     last.current = out;
     onChange({ value: out, valid: !n.trim() || !!full });
   };
-  const invalid = touched && !!national.trim() && !toWhatsAppNumber(national, country);
+  const validNumber = national.trim() ? toWhatsAppNumber(national, country) : null;
+  const invalid = touched && !!national.trim() && !validNumber;
 
   return (
     <div className="space-y-1">
-      <div className={cn(fieldShell, invalid && "border-destructive")}>
+      <div className={cn(fieldShell, invalid && "border-destructive", validNumber && "border-emerald-500/60 focus-within:border-emerald-600 focus-within:ring-emerald-500/20")}>
         <CountryPicker value={country} onChange={(c) => { setCountry(c); emit(c, national); }} />
         <input
           autoFocus={autoFocus}
@@ -135,6 +137,25 @@ export function PhoneField({ value, onChange, accountCountry, autoFocus }: { val
         />
       </div>
       {invalid && <p className="text-xs text-destructive">No es un celular válido de {country.name}. Ej.: {country.example}</p>}
+      {validNumber && (
+        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+          <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+            <IconBrandWhatsapp size={13} className="shrink-0 text-emerald-600" />
+            Celular válido para WhatsApp ({formatWhatsAppNumber(validNumber)})
+          </span>
+          <a
+            href={`https://wa.me/${validNumber.replace(/\D/g, "")}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => playUiSound("options")}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-700 transition hover:bg-emerald-500/20"
+            title="Abrir chat en WhatsApp Web para confirmar"
+          >
+            Comprobar
+            <IconExternalLink size={11} />
+          </a>
+        </div>
+      )}
     </div>
   );
 }

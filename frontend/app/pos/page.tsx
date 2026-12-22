@@ -4911,11 +4911,6 @@ export default function POSPage() {
                   setNewClientPhoneValid(s.valid);
                 }}
               />
-              {newClient.phone && newClientPhoneValid && (
-                <p className="text-[11px] text-emerald-700">
-                  Se guardará como {formatWhatsAppNumber(newClient.phone)}
-                </p>
-              )}
             </div>
           </div>
           <DialogFooter>
