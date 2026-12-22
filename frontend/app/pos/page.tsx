@@ -1,6 +1,7 @@
 "use client";
 
 import { ClientPicker, type DirectoryClient } from "@/components/pos/client-picker";
+import { DocumentField, PhoneField } from "@/components/forms/contact-fields";
 import { verifySupervisorPin } from "@/lib/supervisor-pin";
 import { ClientDataPrompt, clientIsMissingData } from "@/components/pos/client-data-prompt";
 import { CreditLimitOverride } from "@/components/pos/credit-limit-override";
@@ -724,6 +725,8 @@ export default function POSPage() {
   // Quick Client State
   const [isQuickClientOpen, setIsQuickClientOpen] = useState(false);
   const [newClient, setNewClient] = useState({ name: "", documentId: "", phone: "" });
+  const [newClientDocValid, setNewClientDocValid] = useState(true);
+  const [newClientPhoneValid, setNewClientPhoneValid] = useState(true);
   const [savingClient, setSavingClient] = useState(false);
 
   // Client document search
@@ -2357,7 +2360,12 @@ export default function POSPage() {
 
   const handleCreateClient = async () => {
     if (!newClient.name.trim()) return toast.error("El nombre es obligatorio");
-    if (!newClient.documentId.trim()) return toast.error("La cédula / RIF es obligatoria");
+    if (!newClientDocValid || !newClient.documentId.trim()) {
+      return toast.error("Ingresa una cédula o RIF válido (ej. V-12345678)");
+    }
+    if (!newClientPhoneValid) {
+      return toast.error("Ingresa un número de WhatsApp válido");
+    }
     setSavingClient(true);
     try {
       const res = await fetch(`${API}/clients`, {
@@ -2372,6 +2380,8 @@ export default function POSPage() {
         setSelectedClientId(created.id || created._id);
         setIsQuickClientOpen(false);
         setNewClient({ name: "", documentId: "", phone: "" });
+        setNewClientDocValid(true);
+        setNewClientPhoneValid(true);
         setClientDocSearch("");
       } else {
         const err = await res.json();
@@ -2399,7 +2409,11 @@ export default function POSPage() {
         setClientDocSearch("");
       } else {
         toast.warning("Cliente no encontrado. Complete el registro.");
-        setNewClient(prev => ({ ...prev, documentId: clientDocSearch.trim() }));
+        const rawDoc = clientDocSearch.trim();
+        const normalizedDoc = /^\d{6,9}$/.test(rawDoc) ? `V-${rawDoc}` : rawDoc;
+        setNewClient(prev => ({ ...prev, documentId: normalizedDoc }));
+        setNewClientDocValid(true);
+        setNewClientPhoneValid(true);
         setIsQuickClientOpen(true);
       }
     } catch {
@@ -4839,8 +4853,18 @@ export default function POSPage() {
       </Dialog>
 
       {/* DIALOG: QUICK CLIENT REGISTRATION */}
-      <Dialog open={isQuickClientOpen} onOpenChange={setIsQuickClientOpen}>
-        <DialogContent className="sm:max-w-[400px]">
+      <Dialog
+        open={isQuickClientOpen}
+        onOpenChange={(open) => {
+          setIsQuickClientOpen(open);
+          if (!open) {
+            setNewClient({ name: "", documentId: "", phone: "" });
+            setNewClientDocValid(true);
+            setNewClientPhoneValid(true);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-[430px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <IconUserPlus size={18} className="text-primary" /> Nuevo cliente
@@ -4853,30 +4877,39 @@ export default function POSPage() {
             <div className="space-y-2">
               <Label>Nombre completo <span className="text-destructive">*</span></Label>
               <Input
-                placeholder="Juan pérez"
+                placeholder="Juan Pérez"
                 value={newClient.name}
                 onChange={(e) => setNewClient({ ...newClient, name: e.target.value })}
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Cédula / RIF</Label>
-                <Input
-                  placeholder="V-12345678"
-                  className="tabular-nums"
-                  value={newClient.documentId}
-                  onChange={(e) => setNewClient({ ...newClient, documentId: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Teléfono</Label>
-                <Input
-                  placeholder="0414-0000000"
-                  className="tabular-nums"
-                  value={newClient.phone}
-                  onChange={(e) => setNewClient({ ...newClient, phone: e.target.value })}
-                />
-              </div>
+            <div className="space-y-2">
+              <Label>Cédula / RIF <span className="text-destructive">*</span></Label>
+              <DocumentField
+                value={newClient.documentId}
+                onChange={(s) => {
+                  setNewClient(prev => ({ ...prev, documentId: s.value }));
+                  setNewClientDocValid(s.valid);
+                }}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label className="flex items-center gap-1.5">
+                <IconBrandWhatsapp size={15} className="text-emerald-600" />
+                WhatsApp
+              </Label>
+              <PhoneField
+                accountCountry={settings?.country}
+                value={newClient.phone}
+                onChange={(s) => {
+                  setNewClient(prev => ({ ...prev, phone: s.value }));
+                  setNewClientPhoneValid(s.valid);
+                }}
+              />
+              {newClient.phone && newClientPhoneValid && (
+                <p className="text-[11px] text-emerald-700">
+                  Se guardará como {formatWhatsAppNumber(newClient.phone)}
+                </p>
+              )}
             </div>
           </div>
           <DialogFooter>
