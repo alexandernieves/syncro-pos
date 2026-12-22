@@ -63,9 +63,36 @@ export function invoiceCaption(data: InvoiceData, design: InvoiceDesign, busines
   return lines.join("\n");
 }
 
-/** Opens WhatsApp Desktop (or wa.me fallback) with the invoice text. */
+function normalizeWaPhone(phone: string): string {
+  let digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("0")) {
+    digits = `58${digits.slice(1)}`;
+  } else if (digits.length === 10 && (digits.startsWith("4") || digits.startsWith("2"))) {
+    digits = `58${digits}`;
+  }
+  return digits;
+}
+
+function buildDirectWhatsAppUrl(phone: string, text: string): string {
+  const clean = normalizeWaPhone(phone);
+  const encoded = encodeURIComponent(text);
+  if (typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
+    return `https://wa.me/${clean}?text=${encoded}`;
+  }
+  return `https://web.whatsapp.com/send?phone=${clean}&text=${encoded}`;
+}
+
+function openWhatsAppTab(url: string) {
+  const win = window.open(url, "syncro-whatsapp-web");
+  if (win) {
+    try { win.opener = null; } catch { /* cross-origin */ }
+    win.focus?.();
+  }
+}
+
+/** Opens WhatsApp Desktop (or direct WhatsApp Web chat) with the invoice text. */
 export function openInvoiceInWhatsApp(phone: string, data: InvoiceData, design: InvoiceDesign, business: InvoiceBusiness) {
-  const cleanPhone = phone.replace(/\D/g, "");
+  const cleanPhone = normalizeWaPhone(phone);
   const text = invoiceCaption(data, design, business, true);
   if (typeof window !== "undefined") {
     const waDesktop = (window as any).electron?.nubiDesktop;
@@ -80,11 +107,11 @@ export function openInvoiceInWhatsApp(phone: string, data: InvoiceData, design: 
           }),
         )
         .catch(() => {
-          window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+          openWhatsAppTab(buildDirectWhatsAppUrl(cleanPhone, text));
         });
       return;
     }
-    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+    openWhatsAppTab(buildDirectWhatsAppUrl(cleanPhone, text));
   }
 }
 
@@ -132,7 +159,7 @@ export async function sendInvoiceWhatsApp(
   design: InvoiceDesign,
   business: InvoiceBusiness,
 ): Promise<WhatsAppInvoiceResult> {
-  const cleanPhone = phone.replace(/\D/g, "");
+  const cleanPhone = normalizeWaPhone(phone);
   if (!cleanPhone || cleanPhone.length < 7) {
     throw new WhatsAppInvoiceError("Número de WhatsApp inválido", false);
   }
@@ -161,12 +188,7 @@ export async function sendInvoiceWhatsApp(
   await copyImageDataUrlToBrowserClipboard(image);
   const fullText = invoiceCaption(data, design, business, true);
   if (typeof window !== "undefined") {
-    window.location.href = `whatsapp://send?phone=${cleanPhone}&text=${encodeURIComponent(caption)}`;
-    window.setTimeout(() => {
-      if (!document.hidden) {
-        window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(fullText)}`, "_blank", "noopener");
-      }
-    }, 650);
+    openWhatsAppTab(buildDirectWhatsAppUrl(cleanPhone, fullText));
   }
 
   return {

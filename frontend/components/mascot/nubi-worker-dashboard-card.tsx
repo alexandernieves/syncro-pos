@@ -65,7 +65,19 @@ export function buildWaLink(phone: string, message: string): string {
   } else if (digits.length === 10 && (digits.startsWith("4") || digits.startsWith("2"))) {
     digits = `58${digits}`;
   }
-  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+  const encoded = encodeURIComponent(message);
+  if (typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
+    return `https://wa.me/${digits}?text=${encoded}`;
+  }
+  return `https://web.whatsapp.com/send?phone=${digits}&text=${encoded}`;
+}
+
+export function openWaDirectChat(phone: string, message: string) {
+  const win = window.open(buildWaLink(phone, message), "syncro-whatsapp-web");
+  if (win) {
+    try { win.opener = null; } catch { /* cross-origin */ }
+    win.focus?.();
+  }
 }
 
 function formatShortTime(iso?: string | null) {
@@ -273,7 +285,7 @@ export function NubiWorkerDashboardCard() {
                         size="sm"
                         variant="outline"
                         className="h-7 px-2 text-[11px] text-emerald-700 hover:text-emerald-800 dark:text-emerald-400"
-                        onClick={() => window.open(buildWaLink(d.phone, d.message), "_blank", "noopener,noreferrer")}
+                        onClick={() => openWaDirectChat(d.phone, d.message)}
                       >
                         <IconBrandWhatsapp size={13} />
                         Enviar

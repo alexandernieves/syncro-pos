@@ -14,7 +14,7 @@ import type { MascotOutfit } from "@/components/mascot/syncro-mascot-3d";
 import type { OrbState } from "@/components/ui/thinking-orb";
 import { NubiArmCopilot } from "@/components/mascot/nubi-arm-copilot";
 import { NubiDirectVoice } from "@/components/mascot/nubi-direct-voice";
-import { buildWaLink, type NubiWorkerTelemetry } from "@/components/mascot/nubi-worker-dashboard-card";
+import { openWaDirectChat, type NubiWorkerTelemetry } from "@/components/mascot/nubi-worker-dashboard-card";
 
 /** Size of the head on screen. */
 const SIZE = 96;
@@ -896,7 +896,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => window.open(buildWaLink(d.phone, d.message), "_blank", "noopener,noreferrer")}
+                        onClick={() => openWaDirectChat(d.phone, d.message)}
                         className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-emerald-500"
                       >
                         <IconBrandWhatsapp size={11} /> Enviar

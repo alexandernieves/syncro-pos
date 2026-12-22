@@ -13,7 +13,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { SyncroAvatar } from "@/components/syncro-avatar";
 import { ARM_VOICES, type ArmVoiceId, type MascotSettings, type VoiceSensitivity, favouriteOutfit, isChristmasSeason, isNubiArmRolledBack, saveMascotSettings, setNubiArmRolledBack, useMascotSettings } from "@/lib/mascot";
 import { VoiceBiometricsCard } from "@/components/mascot/voice-biometrics-card";
-import { buildWaLink } from "@/components/mascot/nubi-worker-dashboard-card";
+import { openWaDirectChat } from "@/components/mascot/nubi-worker-dashboard-card";
 
 const LEVELS = [
   { value: "less", label: "Menos" },
@@ -474,7 +474,7 @@ export function MascotSettingsPanel() {
                             size="sm"
                             variant="outline"
                             className="h-6 px-2 text-[11px] text-emerald-700 dark:text-emerald-400"
-                            onClick={() => window.open(buildWaLink(d.phone, d.message), "_blank", "noopener,noreferrer")}
+                            onClick={() => openWaDirectChat(d.phone, d.message)}
                           >
                             <IconBrandWhatsapp size={12} />
                             Enviar WhatsApp
