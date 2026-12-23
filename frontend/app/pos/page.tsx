@@ -2238,11 +2238,19 @@ export default function POSPage() {
     try {
       const result = await sendInvoiceWhatsApp(saleId, phone, data, invoiceDesign, invoiceBusiness);
       setSalesHistory((prev) => prev.map((s) => (s.id === saleId ? { ...s, ...result } : s)));
+      if (result.deliveryMode === "api") {
+        toast.success(`Foto de factura enviada por WhatsApp a ${data.clientName}`, {
+          id: toastId,
+          description: `Enviada directo a ${result.whatsappInvoiceTo || phone}.`,
+          duration: 6000,
+        });
+        return;
+      }
       const pasteShortcut = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "Cmd+V" : "Ctrl+V";
       if (result.clipboardCopied) {
         toast.success(`Chat abierto para ${data.clientName}`, {
           id: toastId,
-          description: `Imagen copiada al portapapeles: presiona ${pasteShortcut} en WhatsApp para pegarla y Enter para enviar.`,
+          description: `Imagen copiada: pulsa ${pasteShortcut} en WhatsApp para adjuntar la foto y Enter.`,
           action: result.imageDataUrl
             ? {
                 label: "Copiar imagen",
