@@ -2238,16 +2238,26 @@ export default function POSPage() {
     try {
       const result = await sendInvoiceWhatsApp(saleId, phone, data, invoiceDesign, invoiceBusiness);
       setSalesHistory((prev) => prev.map((s) => (s.id === saleId ? { ...s, ...result } : s)));
-      if (result.deliveryMode === "api") {
-        toast.success(`Foto de factura enviada por WhatsApp a ${data.clientName}`, {
-          id: toastId,
-          description: `Enviada directo a ${result.whatsappInvoiceTo || phone}.`,
-          duration: 6000,
-        });
-        return;
-      }
       const pasteShortcut = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "Cmd+V" : "Ctrl+V";
-      if (result.clipboardCopied) {
+      if (result.deliveryMode === "desktop-auto") {
+        toast.success(`Factura cargada en WhatsApp para ${data.clientName}`, {
+          id: toastId,
+          description: "Foto pegada automáticamente en WhatsApp Web · pulsa Enter para enviarla.",
+          duration: 7000,
+        });
+      } else if (result.deliveryMode === "desktop-paste" && result.needsAccessibility) {
+        toast.warning(`Chat abierto con imagen en portapapeles (${pasteShortcut})`, {
+          id: toastId,
+          description: "Autoriza Accesibilidad una vez para que Syncro pegue la foto solo en WhatsApp Web.",
+          action: {
+            label: "Activar permiso",
+            onClick: () => {
+              void (window as any).electron?.requestAccessibility?.();
+            },
+          },
+          duration: 12000,
+        });
+      } else if (result.clipboardCopied) {
         toast.success(`Chat abierto para ${data.clientName}`, {
           id: toastId,
           description: `Imagen copiada: pulsa ${pasteShortcut} en WhatsApp para adjuntar la foto y Enter.`,

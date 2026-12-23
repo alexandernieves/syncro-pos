@@ -64,6 +64,9 @@ contextBridge.exposeInMainWorld('electron', {
   // Only for the server setup page
   saveServer: (url) => ipcRenderer.invoke('save-server', url),
   retry: () => ipcRenderer.invoke('retry'),
+  // WhatsApp Web cross-platform helper (native OS clipboard + Cmd+V / Ctrl+V)
+  whatsappWebPaste: (payload) => ipcRenderer.invoke('whatsapp-web:paste', payload),
+  requestAccessibility: () => ipcRenderer.invoke('whatsapp-web:request-accessibility'),
   // Nubi Escritorio: mascota flotante sobre todo el SO + entrega segura por WhatsApp Desktop
   nubiDesktop: {
     status: () => ipcRenderer.invoke('nubi-desktop:status'),

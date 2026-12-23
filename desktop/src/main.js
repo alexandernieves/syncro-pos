@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, shell, dialog, net, desktopCapturer, session, Tray, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog, net, desktopCapturer, session, Tray, nativeImage, clipboard, systemPreferences } = require('electron');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const { autoUpdater } = require('electron-updater');
@@ -221,6 +221,77 @@ ipcMain.handle('print-html', (e, payload) => {
 ipcMain.handle('printer-info', async (e) => {
   if (!isServer(e.senderFrame.url)) return null;
   return { printer: readConfig().printer || null };
+});
+
+// ── WhatsApp Web cross-platform clipboard + auto-paste (Mac & Windows) ──────
+
+function simulateBrowserPaste() {
+  return new Promise((resolve) => {
+    if (process.platform === 'darwin') {
+      if (!systemPreferences.isTrustedAccessibilityClient(false)) {
+        return resolve({ autoPasted: false, needsAccessibility: true });
+      }
+      const script = [
+        'tell application "System Events"',
+        '  keystroke "v" using {command down}',
+        'end tell',
+      ].join('\n');
+      const proc = spawn('/usr/bin/osascript', ['-e', script], { stdio: 'ignore' });
+      proc.on('exit', (code) => resolve({ autoPasted: code === 0, needsAccessibility: false }));
+      proc.on('error', () => resolve({ autoPasted: false, needsAccessibility: false }));
+      return;
+    }
+    if (process.platform === 'win32') {
+      const ps = [
+        "$ws = New-Object -ComObject WScript.Shell;",
+        "if (-not $ws.AppActivate('WhatsApp')) { Start-Sleep -Milliseconds 700; $null = $ws.AppActivate('WhatsApp') }",
+        "Start-Sleep -Milliseconds 250;",
+        "$ws.SendKeys('^v');",
+      ].join(' ');
+      const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      proc.on('exit', (code) => resolve({ autoPasted: code === 0, needsAccessibility: false }));
+      proc.on('error', () => resolve({ autoPasted: false, needsAccessibility: false }));
+      return;
+    }
+    resolve({ autoPasted: false, needsAccessibility: false });
+  });
+}
+
+ipcMain.handle('whatsapp-web:paste', async (e, payload) => {
+  if (!isServer(e.senderFrame.url)) return { ok: false, copied: false, autoPasted: false };
+  const targetUrl = String(payload?.url || '');
+  const imageDataUrl = String(payload?.imageDataUrl || '');
+
+  let copied = false;
+  if (imageDataUrl.startsWith('data:image/')) {
+    const img = nativeImage.createFromDataURL(imageDataUrl);
+    if (!img.isEmpty()) {
+      clipboard.writeImage(img);
+      copied = true;
+    }
+  }
+
+  if (/^https:\/\/(web\.whatsapp\.com|wa\.me|api\.whatsapp\.com)\//i.test(targetUrl)) {
+    await shell.openExternal(targetUrl);
+    await new Promise((r) => setTimeout(r, process.platform === 'win32' ? 3000 : 2600));
+    if (copied) {
+      const paste = await simulateBrowserPaste();
+      return { ok: true, copied, ...paste };
+    }
+  }
+
+  return { ok: true, copied, autoPasted: false, needsAccessibility: false };
+});
+
+ipcMain.handle('whatsapp-web:request-accessibility', (e) => {
+  if (!isServer(e.senderFrame.url)) return false;
+  if (process.platform === 'darwin') {
+    return systemPreferences.isTrustedAccessibilityClient(true);
+  }
+  return true;
 });
 
 // ── Server setup page ───────────────────────────────────────────────────────

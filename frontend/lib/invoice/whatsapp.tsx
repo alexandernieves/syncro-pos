@@ -142,9 +142,10 @@ export async function copyImageDataUrlToBrowserClipboard(dataUrl: string): Promi
 }
 
 /**
- * Renders the invoice PNG, copies it cleanly to the clipboard (for Cmd+V/Ctrl+V inline attach),
- * and always opens WhatsApp Web with the clean receipt caption (zero stale Evolution swallow,
- * zero ugly URL preview).
+ * Renders the invoice PNG and delivers it via WhatsApp Web:
+ * - On Syncro POS Desktop (v1.5.7+ for Mac & Windows): writes PNG to OS native clipboard, opens
+ *   WhatsApp Web in Chrome/Edge, and simulates Cmd+V / Ctrl+V automatically so the photo loads inline.
+ * - On browser / older Desktop: copies PNG via Clipboard API and opens WhatsApp Web cleanly.
  */
 export async function sendInvoiceWhatsApp(
   _saleId: string,
@@ -159,6 +160,24 @@ export async function sendInvoiceWhatsApp(
   }
 
   const image = await renderInvoiceImage(data, design, business);
+  const electron = typeof window !== "undefined" ? (window as any).electron : undefined;
+
+  if (electron?.whatsappWebPaste) {
+    const caption = invoiceCaption(data, design, business, false);
+    const waUrl = buildDirectWhatsAppUrl(cleanPhone, caption);
+    const res = await electron.whatsappWebPaste({ url: waUrl, imageDataUrl: image });
+    return {
+      whatsappInvoiceStatus: "SENT",
+      whatsappInvoiceTo: `+${cleanPhone}`,
+      whatsappInvoiceSentAt: new Date().toISOString(),
+      whatsappInvoiceError: null,
+      deliveryMode: res?.autoPasted ? "desktop-auto" : "desktop-paste",
+      needsAccessibility: !!res?.needsAccessibility,
+      clipboardCopied: !!res?.copied,
+      imageDataUrl: image,
+    };
+  }
+
   const clipboardCopied = await copyImageDataUrlToBrowserClipboard(image);
   const fullText = invoiceCaption(data, design, business, true);
   if (typeof window !== "undefined") {
