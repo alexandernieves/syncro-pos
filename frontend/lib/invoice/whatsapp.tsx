@@ -2,7 +2,6 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { toPng } from "html-to-image";
 import { InvoiceDocument } from "@/components/invoice/invoice-document";
-import { API_URL } from "@/lib/constants";
 import type { InvoiceDesign } from "./design";
 import { type InvoiceBusiness, type InvoiceData, PAYMENT_LABELS, invoiceNumber, paymentAmountLabel } from "./types";
 
@@ -143,12 +142,12 @@ export async function copyImageDataUrlToBrowserClipboard(dataUrl: string): Promi
 }
 
 /**
- * Renders the invoice PNG and sends it directly as an inline WhatsApp photo when the business has
- * WhatsApp linked in Syncro (/whatsapp/invoices/:saleId). Otherwise copies the PNG cleanly to the
- * clipboard (for Cmd+V/Ctrl+V) and opens WhatsApp Web with the clean receipt text (no ugly links).
+ * Renders the invoice PNG, copies it cleanly to the clipboard (for Cmd+V/Ctrl+V inline attach),
+ * and always opens WhatsApp Web with the clean receipt caption (zero stale Evolution swallow,
+ * zero ugly URL preview).
  */
 export async function sendInvoiceWhatsApp(
-  saleId: string,
+  _saleId: string,
   phone: string,
   data: InvoiceData,
   design: InvoiceDesign,
@@ -160,45 +159,6 @@ export async function sendInvoiceWhatsApp(
   }
 
   const image = await renderInvoiceImage(data, design, business);
-  const shortCaption = invoiceCaption(data, design, business, false);
-  const token =
-    (typeof window !== "undefined" && (localStorage.getItem("token") || sessionStorage.getItem("token"))) || "";
-
-  // 1. Try direct server-side photo delivery first (sends photo + caption inline like Ph Químicos)
-  if (token && saleId && /^[0-9a-f-]{36}$/i.test(saleId)) {
-    try {
-      const res = await fetch(`${API_URL}/whatsapp/invoices/${saleId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          image,
-          caption: shortCaption,
-          phone: `+${cleanPhone}`,
-          fileName: `factura-${saleId.slice(-8)}.png`,
-        }),
-      });
-      if (res.ok) {
-        const record = await res.json().catch(() => null);
-        return {
-          whatsappInvoiceStatus: record?.whatsappInvoiceStatus ?? "SENT",
-          whatsappInvoiceTo: record?.whatsappInvoiceTo ?? `+${cleanPhone}`,
-          whatsappInvoiceSentAt: record?.whatsappInvoiceSentAt ?? new Date().toISOString(),
-          whatsappInvoiceError: null,
-          deliveryMode: "api",
-          imageDataUrl: image,
-        };
-      }
-      // 409 = WhatsApp not connected via QR -> fall back cleanly to WhatsApp Web + clipboard photo
-      if (res.status !== 409) {
-        const err = await res.json().catch(() => null);
-        throw new WhatsAppInvoiceError(err?.message || "No se pudo enviar la factura por WhatsApp", false);
-      }
-    } catch (e) {
-      if (e instanceof WhatsAppInvoiceError) throw e;
-    }
-  }
-
-  // 2. Clean WhatsApp Web fallback: copy PNG to clipboard and prefill clean caption (no URL link)
   const clipboardCopied = await copyImageDataUrlToBrowserClipboard(image);
   const fullText = invoiceCaption(data, design, business, true);
   if (typeof window !== "undefined") {
