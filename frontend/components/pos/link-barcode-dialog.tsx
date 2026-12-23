@@ -4,12 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { IconBarcode, IconLoader2, IconPlus, IconSearch } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { playUiSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
 import { API_URL } from "@/lib/constants";
 
-type Variant = { id: string; name: string; price: number; stock: number; sku: string; barcode?: string; secondaryBarcodes?: string[] };
+type Variant = { id: string; name: string; price: number; stock: number; minStock?: number; sku: string; barcode?: string; secondaryBarcodes?: string[] };
 type Product = { id: string; name: string; variants: Variant[]; category?: { name: string } };
 
 const plain = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -50,15 +52,24 @@ export function LinkBarcodeDialog({
 
   const rows = useMemo(() => {
     const words = plain(query).split(/\s+/).filter(Boolean);
-    const all = products.flatMap((p) =>
-      (p.variants ?? []).map((v) => ({
-        product: p,
-        variant: v,
-        label: p.name + (v.name && !["Principal", "Única", "Unica", "Default"].includes(v.name) ? ` · ${v.name}` : ""),
-        hay: plain(`${p.name} ${v.name} ${v.sku} ${p.category?.name ?? ""}`),
-      })),
-    );
-    if (!words.length) return [];
+    const all = products
+      .flatMap((p) =>
+        (p.variants ?? []).map((v) => {
+          const threshold = Number(v.minStock ?? 5);
+          const priority = v.stock <= 0 ? 0 : v.stock <= threshold ? 1 : 2;
+          return {
+            product: p,
+            variant: v,
+            priority,
+            lowStock: v.stock <= threshold,
+            label: p.name + (v.name && !["Principal", "Única", "Unica", "Default"].includes(v.name) ? ` · ${v.name}` : ""),
+            hay: plain(`${p.name} ${v.name} ${v.sku} ${p.category?.name ?? ""}`),
+          };
+        }),
+      )
+      .sort((a, b) => a.priority - b.priority || a.variant.stock - b.variant.stock);
+
+    if (!words.length) return all.slice(0, 8);
     return all.filter((r) => words.every((w) => r.hay.includes(w))).slice(0, 8);
   }, [products, query]);
 
@@ -80,6 +91,7 @@ export function LinkBarcodeDialog({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.message || "No se pudo vincular el código");
+      playUiSound("slide-confirm");
       toast.success(`Código vinculado a ${row.label}`, { description: "La próxima vez la pistola lo reconoce sola, y se descuenta del mismo stock." });
       onLinked(row.product.id, row.variant.id, code);
     } catch (e: any) {
@@ -121,7 +133,12 @@ export function LinkBarcodeDialog({
 
         <div ref={listRef} role="listbox" aria-label="Productos" className="max-h-72 space-y-1 overflow-y-auto">
           {query && !rows.length && <p className="px-1 py-6 text-center text-sm text-muted-foreground">No hay productos con ese nombre.</p>}
-          {!query && <p className="px-1 py-6 text-center text-sm text-muted-foreground">Escribe el nombre y elige con las flechas y Enter.</p>}
+          {!query && rows.length > 0 && (
+            <p className="px-1 pb-1 text-[11px] font-medium text-muted-foreground">
+              Sugeridos (agotados o con stock bajo primero) — elige uno o busca por nombre:
+            </p>
+          )}
+          {!query && !rows.length && <p className="px-1 py-6 text-center text-sm text-muted-foreground">Escribe el nombre y elige con las flechas y Enter.</p>}
           {rows.map((r, i) => (
             <button
               key={r.variant.id}
@@ -138,7 +155,16 @@ export function LinkBarcodeDialog({
               )}
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{r.label}</p>
+                <div className="flex items-center gap-2">
+                  <p className="truncate text-sm font-medium">{r.label}</p>
+                  {r.variant.stock <= 0 ? (
+                    <Badge variant="destructive" className="h-4 px-1.5 text-[9px] font-bold">Agotado</Badge>
+                  ) : r.lowStock ? (
+                    <Badge className="h-4 border-amber-500/30 bg-amber-500/15 px-1.5 text-[9px] font-bold text-amber-700 hover:bg-amber-500/15">
+                      Stock bajo ({r.variant.stock})
+                    </Badge>
+                  ) : null}
+                </div>
                 <p className="text-xs text-muted-foreground">
                   ${r.variant.price.toFixed(2)} · {r.variant.stock} en stock · {1 + (r.variant.secondaryBarcodes?.length ?? 0) - (r.variant.barcode ? 0 : 1)} código(s)
                 </p>

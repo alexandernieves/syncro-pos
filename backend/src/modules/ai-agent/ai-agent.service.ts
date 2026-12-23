@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PaymentMethod, type Prisma } from '@prisma/client';
+import { MovementType, PaymentMethod, type Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmbeddingsService } from './embeddings.service';
 import { UploadsService } from '../uploads/uploads.service';
@@ -92,6 +92,8 @@ export interface AgentAction {
     | 'edit_product'
     | 'delete_product'
     | 'reconcile_inventory'
+    | 'restock_product'
+    | 'link_barcode'
     | 'create_sale'
     | 'create_client'
     | 'edit_client'
@@ -657,6 +659,8 @@ export class AiAgentService {
           edit_product: { action: 'UPDATE_PRODUCT', entity: 'PRODUCT' },
           delete_product: { action: 'DELETE_PRODUCT', entity: 'PRODUCT' },
           reconcile_inventory: { action: 'NUBI_RECONCILE', entity: 'INVENTORY' },
+          restock_product: { action: 'NUBI_RESTOCK', entity: 'INVENTORY' },
+          link_barcode: { action: 'LINK_BARCODE', entity: 'PRODUCT' },
           create_client: { action: 'NUBI_CREATE_CLIENT', entity: 'USER' },
           edit_client: { action: 'NUBI_EDIT_CLIENT', entity: 'USER' },
           register_client_payment: { action: 'NUBI_CLIENT_PAYMENT', entity: 'SALE' },
@@ -1113,6 +1117,96 @@ export class AiAgentService {
           }
 
           return { success: true, message: `✅ Producto editado exitosamente.` };
+        }
+        case 'restock_product': {
+          const targetBranch = await this.resolveActionBranchId(businessId, branchId);
+          const rawItems: Array<{ variantId?: string; productId?: string; quantity: number; name?: string }> =
+            Array.isArray(action.data?.items) && action.data.items.length
+              ? action.data.items
+              : [{ variantId: action.data?.variantId, productId: action.data?.productId, quantity: Number(action.data?.quantity), name: action.data?.name }];
+
+          const normalized: Array<{ variantId: string; quantity: number }> = [];
+          for (const raw of rawItems) {
+            const qty = Number(raw?.quantity);
+            if (!Number.isFinite(qty) || qty <= 0 || qty > 100000) {
+              throw new Error('La cantidad a ingresar debe ser mayor a 0.');
+            }
+            let targetVariantId = raw?.variantId;
+            if (!targetVariantId && raw?.productId) {
+              const firstVar = await this.prisma.productVariant.findFirst({
+                where: { productId: raw.productId, product: { businessId } },
+                select: { id: true },
+              });
+              targetVariantId = firstVar?.id;
+            }
+            if (!targetVariantId) throw new Error(`Variante no encontrada${raw?.name ? ` para "${raw.name}"` : ''}.`);
+            normalized.push({ variantId: targetVariantId, quantity: qty });
+          }
+
+          let totalAdded = 0;
+          await this.prisma.$transaction(async (tx) => {
+            for (const entry of normalized) {
+              const owned = await tx.productVariant.findFirst({
+                where: { id: entry.variantId, product: { businessId } },
+                select: { id: true },
+              });
+              if (!owned) throw new Error('Producto no encontrado en este negocio.');
+              const inv = await tx.inventory.upsert({
+                where: { variantId_branchId: { variantId: entry.variantId, branchId: targetBranch } },
+                update: { quantity: { increment: entry.quantity } },
+                create: { variantId: entry.variantId, branchId: targetBranch, quantity: entry.quantity },
+              });
+              await tx.inventoryMovement.create({
+                data: {
+                  variantId: entry.variantId,
+                  branchId: targetBranch,
+                  type: MovementType.IN,
+                  quantity: entry.quantity,
+                  reason: 'Ingreso de mercancía (Nubi)',
+                  previousStock: Math.round(inv.quantity - entry.quantity),
+                  newStock: Math.round(inv.quantity),
+                },
+              });
+              await tx.productVariant.update({
+                where: { id: entry.variantId },
+                data: { stock: { increment: entry.quantity } },
+              });
+              totalAdded += entry.quantity;
+            }
+          });
+
+          await this.productsService.invalidateProductsCache(businessId);
+
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+
+          return {
+            success: true,
+            message: `✅ Ingreso registrado: +${totalAdded} unidad(es) en ${normalized.length} producto(s).`,
+          };
+        }
+        case 'link_barcode': {
+          const { variantId, productId, barcode } = action.data || {};
+          const code = String(barcode ?? '').trim();
+          if (!code) throw new Error('Debes indicar el código de barras a vincular.');
+          let targetVariantId = variantId;
+          if (!targetVariantId && productId) {
+            const firstVar = await this.prisma.productVariant.findFirst({
+              where: { productId, product: { businessId } },
+              select: { id: true },
+            });
+            targetVariantId = firstVar?.id;
+          }
+          if (!targetVariantId) throw new Error('Producto no encontrado para vincular código.');
+          const updated = await this.productsService.linkBarcode(targetVariantId, code, { id: userId, businessId });
+          if (msgId) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+          return {
+            success: true,
+            message: `✅ Código ${code} vinculado a "${updated.product.name}". Ya comparte el mismo stock.`,
+          };
         }
         case 'delete_product': {
           const { productId, productName } = action.data;
@@ -1882,7 +1976,33 @@ Busca los UUIDs (ID) exactos de las variantes del Inventario correspondientes. I
 }
 \`\`\`
 
-Tipos de acción disponibles: "register_expense", "register_income", "create_purchase_order", "close_shift", "create_category", "create_supplier", "create_product", "edit_product", "delete_product", "reconcile_inventory", "create_sale", "create_client", "edit_client", "register_client_payment", "sync_bcv_rate", "navigate"
+Si el usuario reporta que LLEGÓ MERCANCÍA o quiere REPONER / SUMAR STOCK (ej: "entraron 24 aguas minerales", "llegaron 10 cajas", o pega foto de nota de entrega / factura de proveedor):
+NO uses "edit_product" porque "edit_product" reemplaza el stock; usa "restock_product" para SUMAR al inventario existente y registrar el kardex:
+\`\`\`action
+{
+  "type": "restock_product",
+  "label": "Ingreso de mercancía: Agua Mineral (+24 uds)",
+  "data": {
+    "items": [
+      { "variantId": "uuid-de-la-variante", "quantity": 24, "name": "Agua Mineral" }
+    ]
+  }
+}
+\`\`\`
+
+Si el usuario pide VINCULAR UN CÓDIGO DE BARRAS NUEVO o diferente a un producto que ya existe en el sistema (ej: "vincula el código 759123456 al Agua Mineral"):
+\`\`\`action
+{
+  "type": "link_barcode",
+  "label": "Vincular código 759123456 a Agua Mineral",
+  "data": {
+    "variantId": "uuid-de-la-variante",
+    "barcode": "759123456"
+  }
+}
+\`\`\`
+
+Tipos de acción disponibles: "register_expense", "register_income", "create_purchase_order", "close_shift", "create_category", "create_supplier", "create_product", "edit_product", "delete_product", "reconcile_inventory", "restock_product", "link_barcode", "create_sale", "create_client", "edit_client", "register_client_payment", "sync_bcv_rate", "navigate"
 
 Si el usuario quiere CREAR UN PRODUCTO NUEVO desde cero (ej: "crea el producto Agua Mineral 500ml a 1 dólar, stock 24, búscale imagen"):
 \`\`\`action
@@ -2931,7 +3051,7 @@ EJECUCIÓN INMEDIATA:
 - Si pide o confirma una acción (ventas, gastos, ingresos, cerrar caja, crear/editar producto, buscar imagen, crear cliente, abono, tasa BCV, soporte, abrir pantalla), genera al final el bloque \`\`\`action\`\`\` con "autoExecute": ${options.armAutoExecute ? 'true' : 'false'} y confirma en presente/pasado corto ("Listo, caja cerrada", "Listo, venta registrada").
 - Para close_shift: si no dijo el monto exacto contado, usa expectedCash (${context.activeShift?.expectedCash?.toFixed(2) ?? 0}) en reportedCash y ciérrala de una vez con "autoExecute": true.
 - Solo pon "autoExecute": false si pide delete_product o si TÚ sugieres contactar soporte sin confirmación.
-Tipos: register_expense(description,amount,category), register_income(description,amount,category), close_shift(reportedCash), create_category(name), create_supplier(name), create_product(name,price,cost,stock,minStock,imageSearchQuery), edit_product(productId,price,cost,stock,name,imageSearchQuery), delete_product(productId,productName), create_sale(items:[{variantId,quantity}],paymentMethod:CASH|CARD|TRANSFER|PAGO_MOVIL|BINANCE|ZINLI|PAYPAL|CREDIT|WALLET,currency:USD|VES|EUR|COP,clientId), create_client(name,phone,documentId), edit_client(clientId,phone), register_client_payment(clientId,amount,notes), sync_bcv_rate(), contact_support(subject,message,category), navigate(path:/dashboard|/pos|/dashboard/inventario|/dashboard/clientes|/dashboard/productos|/dashboard/contabilidad|/dashboard/contabilidad/gastos|/dashboard/contabilidad/tasas|/dashboard/contabilidad/turnos|/dashboard/soporte|/dashboard/configuracion?section=mascota).`;
+Tipos: register_expense(description,amount,category), register_income(description,amount,category), close_shift(reportedCash), create_category(name), create_supplier(name), create_product(name,price,cost,stock,minStock,imageSearchQuery), edit_product(productId,price,cost,stock,name,imageSearchQuery), restock_product(items:[{variantId,quantity,name}]), link_barcode(variantId,barcode), delete_product(productId,productName), create_sale(items:[{variantId,quantity}],paymentMethod:CASH|CARD|TRANSFER|PAGO_MOVIL|BINANCE|ZINLI|PAYPAL|CREDIT|WALLET,currency:USD|VES|EUR|COP,clientId), create_client(name,phone,documentId), edit_client(clientId,phone), register_client_payment(clientId,amount,notes), sync_bcv_rate(), contact_support(subject,message,category), navigate(path:/dashboard|/pos|/dashboard/inventario|/dashboard/clientes|/dashboard/productos|/dashboard/contabilidad|/dashboard/contabilidad/gastos|/dashboard/contabilidad/tasas|/dashboard/contabilidad/turnos|/dashboard/soporte|/dashboard/configuracion?section=mascota).`;
   }
 
   /**
@@ -3304,7 +3424,9 @@ Tipos: register_expense(description,amount,category), register_income(descriptio
         a === 'NUBI_CREATE_CATEGORY' ||
         a === 'NUBI_CREATE_SUPPLIER' ||
         a === 'NUBI_PURCHASE_ORDER' ||
-        a === 'NUBI_RECONCILE'
+        a === 'NUBI_RECONCILE' ||
+        a === 'NUBI_RESTOCK' ||
+        a === 'LINK_BARCODE'
       ) {
         inventoryAndProducts += 1;
       } else if (a === 'NUBI_CREATE_CLIENT' || a === 'NUBI_EDIT_CLIENT' || a === 'NUBI_CLIENT_PAYMENT' || a === 'NUBI_WHATSAPP_CRM') {

@@ -6,6 +6,7 @@ import { verifySupervisorPin } from "@/lib/supervisor-pin";
 import { ClientDataPrompt, clientIsMissingData } from "@/components/pos/client-data-prompt";
 import { CreditLimitOverride } from "@/components/pos/credit-limit-override";
 import { LinkBarcodeDialog } from "@/components/pos/link-barcode-dialog";
+import { PosReceiveDialog } from "@/components/pos/pos-receive-dialog";
 import { ReceiptPrinter, type ReceiptData } from "@/components/pos/receipt-printer";
 import { normalizeInvoiceDesign } from "@/lib/invoice/design";
 import { resolveInvoiceBusiness } from "@/lib/invoice/render";
@@ -38,7 +39,7 @@ import {
   IconEye, IconPencil, IconScan, IconCamera, IconBarcode, IconAlertCircle, IconCircleCheckFilled, IconCheck, IconAlertTriangle,
   IconHexagon, IconWorld, IconBuilding, IconHistory, IconReceipt, IconFilter, IconArrowBackUp,
   IconPlayerPause, IconReceiptOff, IconList, IconFingerprint, IconCalendar as IconCalendarTabler, IconKeyboard,
-  IconPackage, IconScale, IconLock, IconDiscount, IconInfoCircle, IconShieldCheck, IconShieldLock, IconBuildingStore, IconBrandWhatsapp
+  IconPackage, IconPackageImport, IconScale, IconLock, IconDiscount, IconInfoCircle, IconShieldCheck, IconShieldLock, IconBuildingStore, IconBrandWhatsapp
 } from "@tabler/icons-react";
 import { formatWhatsAppNumber } from "@/lib/phone-countries";
 import { playUiSound } from "@/lib/ui-sounds";
@@ -822,6 +823,7 @@ export default function POSPage() {
 
   // Scanner & Waitlist State
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
   const [useCamera, setUseCamera] = useState(false);
   const [isDetected, setIsDetected] = useState(false);
   const [waitlistOpen, setWaitlistOpen] = useState(false);
@@ -1426,7 +1428,7 @@ export default function POSPage() {
     const MAX_GAP_MS = 50; // between keys of the same scan
     const MAX_AVG_MS = 35; // average per character for a real scanner
     const onKeyDown = (e: KeyboardEvent) => {
-      if (scannerOpen) return; // the scanner window reads it itself
+      if (scannerOpen || isReceiveModalOpen) return; // these windows handle scans themselves
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const field = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target : null;
@@ -1464,7 +1466,7 @@ export default function POSPage() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [scannerOpen, scannerAlwaysOn]);
+  }, [scannerOpen, isReceiveModalOpen, scannerAlwaysOn]);
 
   // Calculaciones de Totales
   const originalSubtotal = cart.reduce((acc, item) => acc + (item.product.price * item.quantity), 0);
@@ -3242,6 +3244,16 @@ export default function POSPage() {
                   {parkedTickets.length}
                 </span>
               )}
+            </Button>
+
+            <Button
+              variant="outline"
+              className="h-11 px-3.5 gap-2 rounded-xl border-emerald-500/30 bg-emerald-50/50 hover:bg-emerald-100/50 text-emerald-700 shadow-xs shrink-0 font-bold text-xs"
+              onClick={() => setIsReceiveModalOpen(true)}
+              title="Ingresar mercancía con pistola o vincular código nuevo"
+            >
+              <IconPackageImport size={17} />
+              <span className="hidden lg:inline">Mercancía</span>
             </Button>
           </div>
 
@@ -5401,6 +5413,30 @@ export default function POSPage() {
           db.products.get(productId).then((p: any) => p && db.products.put({ ...p, ...withCode(p) })).catch(() => {});
           const product = products.find(p => p.id === productId);
           if (product) addToCart(withCode(product), undefined, variantId);
+        }}
+      />
+
+      {/* DIALOG: DIRECT POS BARCODE RECEIVE MODAL */}
+      <PosReceiveDialog
+        open={isReceiveModalOpen}
+        onOpenChange={setIsReceiveModalOpen}
+        products={products as any}
+        branchId={(typeof window !== "undefined" ? localStorage.getItem("currentBranchId") : "") || activeShift?.branchId || ""}
+        onCompleted={async () => {
+          await loadData();
+          void refreshRates?.();
+        }}
+        onProductLinked={(productId, variantId, code) => {
+          const withCode = (p: Product): Product => p.id !== productId ? p : {
+            ...p,
+            variants: p.variants.map(v => v.id !== variantId ? v : { ...v, secondaryBarcodes: [...(v.secondaryBarcodes ?? []), code] }),
+          };
+          setProducts(prev => prev.map(withCode));
+          db.products.get(productId).then((p: any) => p && db.products.put({ ...p, ...withCode(p) })).catch(() => {});
+        }}
+        onNewProductRequest={(code) => {
+          setWaitlistData(prev => ({ ...prev, barcode: code }));
+          setWaitlistOpen(true);
         }}
       />
 
