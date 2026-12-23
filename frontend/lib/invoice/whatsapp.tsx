@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { toPng } from "html-to-image";
 import { InvoiceDocument } from "@/components/invoice/invoice-document";
+import { API_URL } from "@/lib/constants";
 import type { InvoiceDesign } from "./design";
 import { type InvoiceBusiness, type InvoiceData, PAYMENT_LABELS, invoiceNumber, paymentAmountLabel } from "./types";
 
@@ -128,6 +129,40 @@ function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
+async function uploadInvoiceImage(blob: Blob, saleId: string): Promise<string | null> {
+  try {
+    const token =
+      (typeof window !== "undefined" && (localStorage.getItem("token") || sessionStorage.getItem("token"))) || "";
+    if (!token) return null;
+
+    const form = new FormData();
+    form.append("file", blob, `factura-${(saleId || "syncro").slice(-6)}.png`);
+
+    const res = await fetch(`${API_URL}/uploads/local`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    const rawUrl = String(data?.url || "").trim();
+    if (!rawUrl) return null;
+
+    if (rawUrl.startsWith("/uploads/")) {
+      const apiPrefix = API_URL.startsWith("http") ? API_URL.replace(/\/$/, "") : `${window.location.origin}${API_URL}`;
+      return `${apiPrefix}${rawUrl}`;
+    }
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/uploads\//i.test(rawUrl) && typeof window !== "undefined") {
+      const pathPart = rawUrl.replace(/^https?:\/\/[^/]+/, "");
+      const apiPrefix = API_URL.startsWith("http") ? API_URL.replace(/\/$/, "") : `${window.location.origin}${API_URL}`;
+      return `${apiPrefix}${pathPart}`;
+    }
+    return rawUrl;
+  } catch {
+    return null;
+  }
+}
+
 export async function copyImageDataUrlToBrowserClipboard(dataUrl: string): Promise<boolean> {
   try {
     if (typeof navigator === "undefined" || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
@@ -142,11 +177,12 @@ export async function copyImageDataUrlToBrowserClipboard(dataUrl: string): Promi
 }
 
 /**
- * Renders the invoice PNG and copies it to the clipboard safely before opening WhatsApp Web
- * with the formatted invoice caption. Zero unofficial API usage — zero ban risk.
+ * Renders the invoice PNG, copies it to the clipboard (for Cmd+V/Ctrl+V inline attach),
+ * uploads the receipt image so its clickable URL is already inside the WhatsApp message,
+ * and opens WhatsApp Web with everything ready.
  */
 export async function sendInvoiceWhatsApp(
-  _saleId: string,
+  saleId: string,
   phone: string,
   data: InvoiceData,
   design: InvoiceDesign,
@@ -158,8 +194,17 @@ export async function sendInvoiceWhatsApp(
   }
 
   const image = await renderInvoiceImage(data, design, business);
-  const clipboardCopied = await copyImageDataUrlToBrowserClipboard(image);
-  const fullText = invoiceCaption(data, design, business, true);
+  const blob = dataUrlToBlob(image);
+  const [clipboardCopied, imageUrl] = await Promise.all([
+    copyImageDataUrlToBrowserClipboard(image),
+    uploadInvoiceImage(blob, saleId),
+  ]);
+
+  let fullText = invoiceCaption(data, design, business, true);
+  if (imageUrl) {
+    fullText += `\n\n🧾 Ver factura: ${imageUrl}`;
+  }
+
   if (typeof window !== "undefined") {
     openWhatsAppTab(buildDirectWhatsAppUrl(cleanPhone, fullText));
   }
