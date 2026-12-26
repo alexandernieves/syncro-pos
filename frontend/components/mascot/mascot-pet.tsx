@@ -118,6 +118,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   const [bulbOut, setBulbOut] = useState(false);
   const [outfit, setOutfit] = useState<MascotOutfit>("none");
   const [morphOpen, setMorphOpen] = useState(false);
+  const [morphExiting, setMorphExiting] = useState(false);
   const [morphAnchor, setMorphAnchor] = useState<MorphAnchor>({ x: 24, y: 200, size: SIZE });
   const [rolledBack, setRolledBack] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -148,7 +149,12 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
         y: pos.current.y >= 0 ? pos.current.y : fallbackY,
         size: SIZE,
       });
-      setMorphOpen((prev) => (typeof force === "boolean" ? force : !prev));
+      setMorphOpen((prev) => {
+        const next = typeof force === "boolean" ? force : !prev;
+        if (!next && prev) setMorphExiting(true);
+        if (next) setMorphExiting(false);
+        return next;
+      });
     },
     [side, top],
   );
@@ -689,11 +695,12 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       <div
         ref={rootRef}
         data-mascot-ignore
-        className={cn(
-          "pointer-events-none fixed left-0 top-0 z-[45] will-change-transform transition-all duration-300 ease-out",
-          morphOpen && "scale-90 opacity-0",
-        )}
-        style={{ width: SIZE, height: SIZE }}
+        className="pointer-events-none fixed left-0 top-0 z-[45] will-change-transform"
+        style={{
+          width: SIZE,
+          height: SIZE,
+          visibility: morphOpen || morphExiting ? "hidden" : "visible",
+        }}
       >
         <span ref={shadowRef} className="absolute -bottom-2 left-1/2 h-3 w-16 rounded-full bg-black/40 blur-md" style={{ opacity: 0.22, transform: "translateX(-50%)" }} />
         <button
@@ -850,7 +857,12 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
         <NubiMorphInput
           open={morphOpen}
           anchor={morphAnchor}
-          onOpenChange={setMorphOpen}
+          onOpenChange={(next) => {
+            if (!next && morphOpen) setMorphExiting(true);
+            if (next) setMorphExiting(false);
+            setMorphOpen(next);
+          }}
+          onMorphComplete={() => setMorphExiting(false)}
         />
       )}
     </>

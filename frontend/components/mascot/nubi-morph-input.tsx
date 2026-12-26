@@ -114,10 +114,12 @@ export function NubiMorphInput({
   open,
   anchor,
   onOpenChange,
+  onMorphComplete,
 }: {
   open: boolean;
   anchor: MorphAnchor;
   onOpenChange: (next: boolean) => void;
+  onMorphComplete?: () => void;
 }) {
   const settings = useMascotSettings();
   const pathname = usePathname();
@@ -139,6 +141,7 @@ export function NubiMorphInput({
 
   // Dragging state for moving capsule + floating cards together
   const [dragPos, setDragPos] = useState<{ left: number; top: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef<{ dx: number; dy: number } | null>(null);
 
   // Mic dictation & TTS playback state
@@ -287,6 +290,7 @@ export function NubiMorphInput({
     };
     const onUp = () => {
       dragRef.current = null;
+      setIsDragging(false);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -302,6 +306,7 @@ export function NubiMorphInput({
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("textarea, input, button, [data-no-drag]")) return;
     e.preventDefault();
+    setIsDragging(true);
     dragRef.current = { dx: e.clientX - currentLeft, dy: e.clientY - currentTop };
   };
 
@@ -715,6 +720,7 @@ export function NubiMorphInput({
   const defaultTop = Math.max(20, Math.min(vh - 110, anchor.y + 18));
   const left = dragPos ? dragPos.left : defaultLeft;
   const top = dragPos ? dragPos.top : defaultTop;
+  const capsuleH = areaHeight + 20 + (imagePreview ? 52 : 0);
   const openBelow = top < vh * 0.56;
 
   const canSend = !busy && (!!input.trim() || !!imagePreview);
@@ -873,65 +879,95 @@ export function NubiMorphInput({
   );
 
   return (
-    <AnimatePresence>
+    <AnimatePresence onExitComplete={onMorphComplete}>
       {open && (
-        <motion.div
+        <div
           ref={wrapperRef}
           data-mascot-ignore
           data-paper
-          initial={{
-            opacity: 0,
-            scaleX: 0.22,
-            scaleY: 1.25,
-            borderRadius: 999,
-          }}
-          animate={{
-            opacity: 1,
-            scaleX: 1,
-            scaleY: 1,
-            borderRadius: 30,
-          }}
-          exit={{
-            opacity: 0,
-            scaleX: 0.22,
-            scaleY: 1.25,
-            borderRadius: 999,
-          }}
-          transition={{
-            duration: 0.58,
-            ease: [0.16, 1, 0.3, 1],
-          }}
-          style={{
-            position: "fixed",
-            left,
-            top,
-            width: pillW,
-            zIndex: 65,
-            transformOrigin: onRightSide ? "right center" : "left center",
-          }}
-          className="pointer-events-auto select-none font-sans"
+          style={{ position: "fixed", inset: 0, zIndex: 65, pointerEvents: "none" }}
+          className="select-none font-sans"
         >
-          {/* Floating scrollable cards stack ABOVE capsule if near bottom */}
-          {!openBelow && floatingStack}
+          {/* Floating scrollable cards stack anchored cleanly to capsule coordinates */}
+          {messages.length > 0 && (
+            <motion.div
+              initial={{ scaleY: 0.75, scaleX: 0.85 }}
+              animate={{ scaleY: 1, scaleX: 1 }}
+              exit={{ scaleY: 0.65, scaleX: 0.7 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              style={{
+                position: "fixed",
+                left,
+                width: pillW,
+                ...(openBelow
+                  ? { top: top + capsuleH + 4 }
+                  : { bottom: vh - top + 6 }),
+                transformOrigin: openBelow ? "top center" : "bottom center",
+                pointerEvents: "auto",
+              }}
+            >
+              {floatingStack}
+            </motion.div>
+          )}
 
-          {/* Pure Draggable Nubi Glazed Ceramic + Liquid Glass Capsule Input */}
-          <div
+          {/* Pure Physical Morph: Nubi's exact 96x96 sphere molds seamlessly into the glazed-ceramic capsule (0 fade, 0 ghosting) */}
+          <motion.div
             onPointerDown={(e) => startDrag(e, left, top)}
+            initial={{
+              left: anchor.x,
+              top: anchor.y,
+              width: anchor.size,
+              height: anchor.size,
+              borderRadius: anchor.size / 2,
+            }}
+            animate={{
+              left,
+              top,
+              width: pillW,
+              height: capsuleH,
+              borderRadius: 30,
+            }}
+            exit={{
+              left: anchor.x,
+              top: anchor.y,
+              width: anchor.size,
+              height: anchor.size,
+              borderRadius: anchor.size / 2,
+            }}
+            transition={
+              isDragging
+                ? { duration: 0 }
+                : {
+                    type: "spring",
+                    stiffness: 250,
+                    damping: 25,
+                    mass: 0.92,
+                  }
+            }
+            style={{
+              position: "fixed",
+              pointerEvents: "auto",
+              background:
+                "radial-gradient(125% 165% at 32% -10%, rgba(255,255,255,0.96) 0%, rgba(245,248,252,0.88) 55%, rgba(230,236,245,0.84) 100%)",
+              boxShadow:
+                "0 0 0 1px rgba(255,255,255,0.96), 0 4px 14px -4px rgba(15,23,42,0.08), inset 0 2px 3px rgba(255,255,255,0.99), inset 0 -5px 11px rgba(195,207,222,0.38)",
+            }}
             className={cn(
-              "relative cursor-grab overflow-hidden rounded-[30px] px-3.5 py-2.5 backdrop-blur-2xl backdrop-saturate-[1.7] transition-all duration-300 active:cursor-grabbing",
+              "cursor-grab overflow-hidden px-3.5 py-2.5 backdrop-blur-2xl backdrop-saturate-[1.7] active:cursor-grabbing",
               busy && "ring-2 ring-primary/35",
             )}
-            style={{
-              background:
-                "radial-gradient(125% 165% at 32% -10%, rgba(255,255,255,0.9) 0%, rgba(245,248,252,0.74) 55%, rgba(230,236,245,0.68) 100%)",
-              boxShadow:
-                "0 0 0 1px rgba(255,255,255,0.95), 0 2px 8px -2px rgba(15,23,42,0.04), inset 0 2px 3px rgba(255,255,255,0.98), inset 0 -5px 11px rgba(195,207,222,0.34)",
-            }}
           >
             {/* Specular highlight across the porcelain top rim */}
             <span className="pointer-events-none absolute left-9 top-1 h-1.5 w-28 rounded-full bg-white/90 blur-[1.5px]" />
 
-            <div className="flex items-end gap-1.5">
+            <motion.div
+              initial={{ scaleX: 0.28, scaleY: 0.85 }}
+              animate={{ scaleX: 1, scaleY: 1 }}
+              exit={{ scaleX: 0.22, scaleY: 0.85 }}
+              transition={{ type: "spring", stiffness: 290, damping: 27 }}
+              style={{ transformOrigin: onRightSide ? "right center" : "left center" }}
+              className="flex items-end gap-1.5"
+            >
               {/* Vertically centered drag handle */}
               <span
                 title="Arrastrar cápsula y tarjetas"
@@ -1047,7 +1083,7 @@ export function NubiMorphInput({
                   {busy ? <IconLoader2 size={15} className="animate-spin" /> : <IconSend size={14} />}
                 </button>
               </div>
-            </div>
+            </motion.div>
 
             {imagePreview && (
               <div className="mt-2 flex items-center gap-2 rounded-2xl bg-white/80 px-2.5 py-1.5 text-xs text-stone-700 ring-1 ring-stone-200/80">
@@ -1062,11 +1098,8 @@ export function NubiMorphInput({
                 </button>
               </div>
             )}
-          </div>
-
-          {/* Floating scrollable cards stack BELOW capsule */}
-          {openBelow && floatingStack}
-        </motion.div>
+          </motion.div>
+        </div>
       )}
     </AnimatePresence>
   );
