@@ -200,10 +200,10 @@ export function RegisterForm() {
       <header className="relative z-10 shrink-0 w-full px-6 py-3.5">
         <div className="max-w-5xl mx-auto flex items-center justify-between">
           <a href="/" className="flex items-center gap-2.5">
-            <div className="size-8 rounded-lg overflow-hidden border border-border flex items-center justify-center bg-card">
-              <img src="/syncro.png" alt="Syncro CRM" className="size-full object-cover" />
+            <div className="size-8 rounded-lg overflow-hidden flex items-center justify-center shadow-xs">
+              <img src="/finance-nubi-512.png" alt="Nubi" className="size-full object-cover" />
             </div>
-            <span className="font-bold text-sm tracking-tight text-foreground">Syncro CRM</span>
+            <span className="font-bold text-sm tracking-tight text-foreground">Nubi</span>
           </a>
 
 
@@ -378,7 +378,7 @@ export function RegisterForm() {
       </main>
 
       <footer className="relative z-10 shrink-0 w-full px-6 py-2.5 text-center text-[11px] text-muted-foreground">
-        Syncro CRM © {new Date().getFullYear()}
+        Nubi © {new Date().getFullYear()}
       </footer>
     </div>
   );

@@ -88,14 +88,14 @@ export default function LoginPage() {
 
       <div className="relative z-10 flex w-full max-w-sm flex-col gap-6">
         <a href="/" className="flex items-center gap-2.5 self-center font-bold text-sm tracking-tight text-foreground">
-          <div className="flex size-8 items-center justify-center overflow-hidden rounded-lg border border-border bg-card shadow-xs">
+          <div className="flex size-8 items-center justify-center overflow-hidden rounded-lg shadow-xs">
             <img
-              src="/syncro.png"
-              alt="Syncro CRM"
+              src="/finance-nubi-512.png"
+              alt="Nubi"
               className="size-full object-cover"
             />
           </div>
-          Syncro CRM
+          Nubi
         </a>
         <LoginForm />
       </div>
