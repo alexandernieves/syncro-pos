@@ -67,10 +67,10 @@ export function BranchSwitcher({ disabled }: { disabled?: boolean }) {
   if (!mounted || branches.length === 0) return null;
 
   return (
-    <div className={`flex items-center gap-1.5 px-2.5 h-9 rounded-lg border border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] transition-all shadow-xs ${disabled ? 'opacity-60 grayscale' : ''}`}>
-      <IconMapPin size={15} className="text-[#6B665B] shrink-0" />
+    <div className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg border border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] transition-all shadow-xs min-w-0 ${disabled ? 'opacity-60 grayscale' : ''}`}>
+      <IconMapPin size={14} className="text-[#6B665B] shrink-0" />
       <Select value={selectedBranch} onValueChange={handleBranchChange} disabled={disabled}>
-        <SelectTrigger className="h-full w-[160px] text-xs font-bold border-none bg-transparent hover:bg-transparent focus:ring-0 shadow-none px-0 text-[#16140F]">
+        <SelectTrigger className="h-full w-[108px] sm:w-[160px] text-[11px] sm:text-xs font-bold border-none bg-transparent hover:bg-transparent focus:ring-0 shadow-none px-0 text-[#16140F] truncate">
           <SelectValue placeholder="Seleccionar sucursal" />
         </SelectTrigger>
         <SelectContent className="bg-white border border-[#DAD5CC] rounded-lg shadow-xl">

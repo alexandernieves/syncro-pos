@@ -1345,11 +1345,11 @@ export default function ProductosPage() {
   );
 
   return (
-    <div className="flex flex-col gap-6 p-4 lg:p-6">
-      <div className="flex justify-between items-end">
+    <div className="flex flex-col gap-5 sm:gap-6 p-3 sm:p-4 lg:p-6 min-w-0">
+      <div className="flex flex-col lg:flex-row lg:justify-between lg:items-end gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold font-heading">Syncro retail hub</h1>
+            <h1 className="text-xl sm:text-2xl font-bold font-heading">Syncro retail hub</h1>
             <Badge variant="outline" className={cn(
               "hidden sm:inline-flex text-[10px] h-5 py-0 px-1.5 font-bold",
               isOnline ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" : "bg-rose-500/10 text-rose-600 border-rose-500/20"
@@ -1357,9 +1357,9 @@ export default function ProductosPage() {
               {isOnline ? 'Online' : 'Offline'}
             </Badge>
           </div>
-          <p className="text-muted-foreground text-sm">Gestión avanzada de productos y variantes</p>
+          <p className="text-muted-foreground text-xs sm:text-sm">Gestión avanzada de productos y variantes</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* View toggle */}
           <div className="flex items-center border rounded-lg overflow-hidden bg-muted/40 p-0.5 gap-0.5">
             <button
@@ -1387,21 +1387,21 @@ export default function ProductosPage() {
               <IconLayoutGrid size={16} />
             </button>
           </div>
-          <Button variant="outline" className="gap-2 border-primary/20 text-muted-foreground" onClick={handleExport}>
-            <IconDownload size={16} /> Exportar
+          <Button variant="outline" size="sm" className="h-9 gap-1.5 border-primary/20 text-muted-foreground text-xs sm:text-sm" onClick={handleExport}>
+            <IconDownload size={15} /> Exportar
           </Button>
-          <Button variant="outline" className="gap-2 border-primary/20 text-muted-foreground" onClick={() => setImportOpen(true)}>
-            <IconUpload size={16} /> Importar
+          <Button variant="outline" size="sm" className="h-9 gap-1.5 border-primary/20 text-muted-foreground text-xs sm:text-sm" onClick={() => setImportOpen(true)}>
+            <IconUpload size={15} /> Importar
           </Button>
-          <Button variant="outline" className="gap-2 border-primary/20 text-primary" onClick={handleStartScanner}>
-            <IconScan size={16} /> Escaneo
+          <Button variant="outline" size="sm" className="h-9 gap-1.5 border-primary/20 text-primary text-xs sm:text-sm" onClick={handleStartScanner}>
+            <IconScan size={15} /> Escaneo
           </Button>
-          <Button variant="outline" className="gap-2 border-primary/20 text-orange-500 hover:bg-orange-500/10" onClick={loadWaitlist}>
-            <IconList size={16} /> Lista de espera 
+          <Button variant="outline" size="sm" className="h-9 gap-1.5 border-primary/20 text-orange-500 hover:bg-orange-500/10 text-xs sm:text-sm" onClick={loadWaitlist}>
+            <IconList size={15} /> Lista de espera 
             {waitlistItems.length > 0 && <Badge className="ml-1 px-1 h-4 bg-orange-500">{waitlistItems.length}</Badge>}
           </Button>
-          <Button className="gap-2 shadow-lg shadow-primary/20" onClick={() => router.push("/dashboard/productos/nuevo")}>
-            <IconPlus size={16} /> Nuevo producto
+          <Button size="sm" className="h-9 gap-1.5 shadow-lg shadow-primary/20 text-xs sm:text-sm" onClick={() => router.push("/dashboard/productos/nuevo")}>
+            <IconPlus size={15} /> Nuevo producto
           </Button>
         </div>
       </div>

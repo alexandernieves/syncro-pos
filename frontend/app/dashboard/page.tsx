@@ -279,7 +279,7 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
           />
         </div>
       </div>
-      <div className="rounded-xl border border-[#79716b]/10 bg-card overflow-hidden">
+      <div className="rounded-xl border border-[#79716b]/10 bg-card overflow-x-auto">
         <Table>
           <TableHeader className="bg-muted/50">
             <TableRow className="hover:bg-transparent border-[#79716b]/10 font-semibold tracking-tight text-[10px] text-[#79716b]">

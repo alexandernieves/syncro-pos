@@ -221,11 +221,11 @@ export function PosTable<TData>({
       </div>
 
       {/* ── Pagination ── */}
-      <div className="flex items-center justify-between gap-4 flex-wrap">
-        <p className="text-sm text-muted-foreground">
+      <div className="flex items-center justify-between gap-2 sm:gap-4 flex-wrap">
+        <p className="text-xs sm:text-sm text-muted-foreground">
           {table.getFilteredRowModel().rows.length} registro(s)
         </p>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-4">
           <div className="hidden items-center gap-2 sm:flex">
             <Label htmlFor="page-size" className="text-sm">Filas por página</Label>
             <Select
@@ -242,7 +242,7 @@ export function PosTable<TData>({
               </SelectContent>
             </Select>
           </div>
-          <span className="text-sm font-medium">
+          <span className="text-xs sm:text-sm font-medium whitespace-nowrap">
             Página {table.getState().pagination.pageIndex + 1} de {table.getPageCount() || 1}
           </span>
           <div className="flex items-center gap-1">

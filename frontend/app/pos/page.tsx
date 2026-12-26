@@ -724,6 +724,7 @@ export default function POSPage() {
   const [isSubmittingAbono, setIsSubmittingAbono] = useState(false);
 
   // Quick Client State
+  const [mobilePosTab, setMobilePosTab] = useState<"catalog" | "cart">("catalog");
   const [isQuickClientOpen, setIsQuickClientOpen] = useState(false);
   const [newClient, setNewClient] = useState({ name: "", documentId: "", phone: "" });
   const [newClientDocValid, setNewClientDocValid] = useState(true);
@@ -2817,17 +2818,17 @@ export default function POSPage() {
     return (
       <div className="h-screen w-full flex flex-col bg-[#E9E6E0]">
         {/* Header for opening screen */}
-        <header className="h-14 bg-[#E9E6E0] border-b border-[#DAD5CC] px-6 flex items-center justify-between shrink-0">
-          <div className="flex items-center">
+        <header className="min-h-14 h-auto bg-[#E9E6E0] border-b border-[#DAD5CC] px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center min-w-0">
             {canAccessDashboard && (
-              <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 mr-4 text-[#16140F]">
+              <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 mr-2 sm:mr-4 text-[#16140F] shrink-0">
                 <IconArrowLeft className="size-4" />
               </Button>
             )}
-            <h1 className="font-bold text-lg tracking-tight text-[#16140F]">Syncro CRM</h1>
+            <h1 className="font-bold text-sm sm:text-lg tracking-tight text-[#16140F] whitespace-nowrap">Syncro CRM</h1>
           </div>
           
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-3 ml-auto">
             {/* FECHA VALOR STACKED */}
             <div className="hidden sm:flex flex-col items-end mr-1">
               <p className="text-[10px] text-[#6B665B] font-bold tracking-tight leading-none opacity-60">Fecha valor</p>
@@ -2841,7 +2842,7 @@ export default function POSPage() {
             {/* BASE CURRENCY DROPDOWN PILL: [ USD ⌄ ] */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="h-9 px-3 gap-1.5 font-bold text-xs bg-[#FAF7F2] border-[#DAD5CC] text-[#16140F] hover:bg-[#F5F1E8] rounded-lg transition-all shadow-xs">
+                <Button variant="outline" className="h-8 sm:h-9 px-2 sm:px-3 gap-1 sm:gap-1.5 font-bold text-[11px] sm:text-xs bg-[#FAF7F2] border-[#DAD5CC] text-[#16140F] hover:bg-[#F5F1E8] rounded-lg transition-all shadow-xs">
                   {currency} <IconChevronDown size={14} className="text-[#6B665B]" />
                 </Button>
               </DropdownMenuTrigger>
@@ -2887,7 +2888,7 @@ export default function POSPage() {
                   setSyncingBcv(false);
                 }
               }}
-              className="h-9 px-3.5 gap-2 font-bold text-xs bg-[#FAF7F2] border-[#DAD5CC] text-[#16140F] hover:bg-[#F5F1E8] rounded-lg transition-all shadow-xs disabled:opacity-50"
+              className="h-8 sm:h-9 px-2 sm:px-3.5 gap-1.5 sm:gap-2 font-bold text-[11px] sm:text-xs bg-[#FAF7F2] border-[#DAD5CC] text-[#16140F] hover:bg-[#F5F1E8] rounded-lg transition-all shadow-xs disabled:opacity-50"
             >
               <IconRefresh size={14} className={cn("text-primary", syncingBcv && "animate-spin")} />
               <span>BCV: {(currency === 'EUR' ? bcvEurRate : currentExchangeRate)?.toFixed(2)}</span>
@@ -3057,15 +3058,17 @@ export default function POSPage() {
       {/* Animated ticket after the sale */}
       <ReceiptPrinter receipt={receipt} design={invoiceDesign} business={invoiceBusiness} onDone={resetAfterSale} />
 
-      <header className="h-13 bg-[#FAF7F2] border-b border-[#E8E4DC] px-4 flex items-center justify-between sticky top-0 z-10 shrink-0 print:hidden text-xs shadow-xs">
-        <div className="flex items-center gap-3">
+      <header className="min-h-13 h-auto bg-[#FAF7F2] border-b border-[#E8E4DC] px-2.5 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-1.5 sticky top-0 z-10 shrink-0 print:hidden text-xs shadow-xs">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           {canAccessDashboard && (
-            <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 rounded-lg hover:bg-[#F5F1E8]">
+            <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 rounded-lg hover:bg-[#F5F1E8] shrink-0">
               <IconArrowLeft className="size-4 text-[#16140F]" />
             </Button>
           )}
-          <div className="flex items-center gap-2">
-            <h1 className="font-bold text-sm tracking-tight whitespace-nowrap text-[#16140F]">Syncro CRM</h1>
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="font-bold text-sm tracking-tight whitespace-nowrap text-[#16140F]">
+              Syncro<span className="hidden sm:inline"> CRM</span>
+            </h1>
             <Badge variant="outline" className={cn(
               "hidden sm:inline-flex text-[9px] h-4.5 py-0 px-1.5 font-bold rounded-md",
               isOnline ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" : "bg-rose-500/10 text-rose-600 border-rose-500/20"
@@ -3074,10 +3077,10 @@ export default function POSPage() {
             </Badge>
           </div>
 
-          <Separator orientation="vertical" className="h-5 mx-1 bg-[#DAD5CC]" />
+          <Separator orientation="vertical" className="hidden sm:block h-5 mx-1 bg-[#DAD5CC]" />
 
           {/* Cajero & Date Info moved to the left */}
-          <div className="hidden sm:flex items-center gap-3">
+          <div className="hidden md:flex items-center gap-3">
             <div className="flex flex-col justify-center">
               <span className="text-[9px] text-[#6B665B] font-bold leading-none">Cajero</span>
               <span className="text-xs font-bold text-[#16140F] leading-none mt-0.5">{user?.name || "Administrador"}</span>
@@ -3096,11 +3099,11 @@ export default function POSPage() {
         {/* Santa theme: baubles in the free space of the bar, away from products and ticket */}
         {santaTheme && <XmasGarland className="mx-4 hidden flex-1 self-stretch md:block" />}
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 ml-auto">
           {/* Base Currency Select Dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="h-8 px-2.5 gap-1.5 font-bold text-xs bg-[#FAF7F2] border-[#DAD5CC] text-[#16140F] hover:bg-[#F5F1E8] rounded-lg transition-all shadow-xs">
+              <Button variant="outline" className="h-8 px-2 sm:px-2.5 gap-1 font-bold text-[11px] sm:text-xs bg-[#FAF7F2] border-[#DAD5CC] text-[#16140F] hover:bg-[#F5F1E8] rounded-lg transition-all shadow-xs">
                 {baseCurrency} <IconChevronDown size={13} strokeWidth={2.5} className="text-[#6B665B]" />
               </Button>
             </DropdownMenuTrigger>
@@ -3118,7 +3121,7 @@ export default function POSPage() {
           </DropdownMenu>
 
           {/* BCV Sync Button */}
-          <Button variant="outline" size="sm" className="h-8 border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] text-[#16140F] gap-1.5 px-2.5 rounded-lg font-bold text-xs shadow-xs" onClick={handleSyncBcv} disabled={syncingBcv}>
+          <Button variant="outline" size="sm" className="h-8 border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] text-[#16140F] gap-1 px-2 sm:px-2.5 rounded-lg font-bold text-[11px] sm:text-xs shadow-xs" onClick={handleSyncBcv} disabled={syncingBcv}>
             <IconRefresh size={13} className={cn("text-primary", syncingBcv && "animate-spin")} />
             <span>BCV: {currentExchangeRate.toFixed(2)}</span>
           </Button>
@@ -3140,16 +3143,47 @@ export default function POSPage() {
         </div>
       </header>
 
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden gap-4 p-4 lg:p-6 pb-2">
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden gap-3 lg:gap-4 p-2.5 sm:p-4 lg:p-6 pb-2 min-h-0">
+
+        {/* MOBILE VIEW SWITCHER (<lg) */}
+        <div className="flex lg:hidden items-center gap-1.5 p-1 bg-[#EAE5DC]/70 border border-[#DAD5CC] rounded-xl shrink-0">
+          <button
+            type="button"
+            onClick={() => setMobilePosTab("catalog")}
+            className={cn(
+              "flex-1 h-9 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5",
+              mobilePosTab === "catalog"
+                ? "bg-[#FAF7F2] text-[#16140F] shadow-xs"
+                : "text-[#6B665B]"
+            )}
+          >
+            <IconBox size={15} /> Catálogo
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobilePosTab("cart")}
+            className={cn(
+              "flex-1 h-9 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5",
+              mobilePosTab === "cart"
+                ? "bg-[#FAF7F2] text-primary shadow-xs"
+                : "text-[#6B665B]"
+            )}
+          >
+            <IconShoppingCart size={15} /> Carrito ({cart.reduce((acc, item) => acc + item.quantity, 0)}) · ${updatedTotal.toFixed(2)}
+          </button>
+        </div>
 
         {/* SECCIÓN IZQUIERDA: CONTENIDO PRINCIPAL (PRODUCTOS O HISTORIAL) */}
-        <div className="flex-1 flex flex-col gap-4 overflow-hidden">
+        <div className={cn(
+          "flex-1 min-h-0 flex-col gap-3 lg:gap-4 overflow-hidden",
+          mobilePosTab === "catalog" ? "flex" : "hidden lg:flex"
+        )}>
 
           {/* BARRA DE CONTROLES SUPERIOR */}
-          <div className="flex items-center justify-between gap-1.5 shrink-0 flex-wrap xl:flex-nowrap">
+          <div className="flex items-center justify-between gap-1.5 shrink-0 flex-wrap 2xl:flex-nowrap">
             {/* Buscador (Solo en vista POS) */}
             <div className={cn(
-              "flex items-center gap-1.5 bg-[#FAF7F2] border border-[#E8E4DC] rounded-xl px-2.5 h-11 flex-1 min-w-[220px] overflow-hidden shadow-xs transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20",
+              "flex items-center gap-1.5 bg-[#FAF7F2] border border-[#E8E4DC] rounded-xl px-2.5 h-11 flex-1 min-w-[220px] lg:min-w-[300px] 2xl:min-w-[220px] overflow-hidden shadow-xs transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20",
               view === 'history' && "opacity-50 pointer-events-none grayscale"
             )}>
               <IconSearch className="text-[#6B665B] size-4 shrink-0" />
@@ -3495,7 +3529,10 @@ export default function POSPage() {
         </div>
 
         {/* SECCIÓN DERECHA: CARRITO Y PAGO */}
-        <div className="w-full lg:w-[390px] xl:w-[410px] flex flex-col h-full bg-[#FAF7F2] border border-[#E8E4DC] rounded-2xl overflow-hidden shadow-xs shrink-0">
+        <div className={cn(
+          "w-full lg:w-[390px] xl:w-[410px] min-h-0 flex-1 lg:flex-none flex-col lg:h-full bg-[#FAF7F2] border border-[#E8E4DC] rounded-2xl overflow-hidden shadow-xs shrink-0",
+          mobilePosTab === "cart" ? "flex" : "hidden lg:flex"
+        )}>
           <div className="p-4 border-b border-[#E8E4DC] bg-[#FAF7F2] shrink-0">
             <div className="flex justify-between items-start">
               <div>
@@ -3821,12 +3858,12 @@ export default function POSPage() {
       </div>
 
       <Dialog open={isPaymentModalOpen} onOpenChange={setIsPaymentModalOpen}>
-        <DialogContent className="sm:max-w-5xl lg:max-w-6xl gap-0 p-0 overflow-hidden border shadow-2xl rounded-lg">
-          <div className="grid grid-cols-1 md:grid-cols-12 h-full max-h-[90vh]">
+        <DialogContent className="sm:max-w-5xl lg:max-w-6xl gap-0 p-0 max-h-[92dvh] overflow-y-auto md:overflow-hidden border shadow-2xl rounded-lg">
+          <div className="grid grid-cols-1 md:grid-cols-12 md:h-full md:max-h-[90vh]">
 
             {/* LEFT COLUMN: ORDER SUMMARY */}
-            <div className="md:col-span-5 bg-muted/20 border-r flex flex-col overflow-hidden">
-              <div className="p-5 border-b bg-background/50">
+            <div className="md:col-span-5 bg-muted/20 border-b md:border-b-0 md:border-r flex flex-col md:overflow-hidden">
+              <div className="p-4 sm:p-5 border-b bg-background/50">
                 <DialogTitle className="text-base font-semibold tracking-tight text-foreground flex items-center gap-2">
                   <IconList className="size-4 text-primary" /> Resumen de compra
                 </DialogTitle>
@@ -3867,8 +3904,8 @@ export default function POSPage() {
             </div>
 
             {/* RIGHT COLUMN: PAYMENT PROCESSING */}
-            <div className="md:col-span-7 flex flex-col overflow-hidden bg-background">
-              <div className="p-5 border-b flex justify-between items-center h-[69px]">
+            <div className="md:col-span-7 flex flex-col md:overflow-hidden bg-background">
+              <div className="p-4 sm:p-5 border-b flex flex-wrap justify-between items-center gap-2 min-h-[64px]">
                 <div>
                   <DialogTitle className="text-base font-semibold tracking-tight text-foreground">Procesar pago</DialogTitle>
                   <p className="text-[11px] text-muted-foreground font-medium">Complete la información de pago</p>
@@ -4024,7 +4061,7 @@ export default function POSPage() {
                         )}
 
                         {tempPaymentMethod !== "CREDIT" && (
-                          <div className={cn(tempPaymentMethod === "CASH" ? "col-span-6" : "col-span-3", "relative group")}>
+                          <div className={cn(tempPaymentMethod === "CASH" ? "col-span-5 sm:col-span-6" : "col-span-3", "relative group")}>
                             <button
                               type="button"
                               onClick={() => setTempCurrency(branchCurrencyList[(branchCurrencyList.indexOf(tempCurrency) + 1) % branchCurrencyList.length])}
@@ -4061,9 +4098,9 @@ export default function POSPage() {
                         )}
 
                         {tempPaymentMethod !== "CREDIT" && (
-                          <div className="col-span-2">
+                          <div className={cn(tempPaymentMethod === "CASH" ? "col-span-3 sm:col-span-2" : "col-span-2")}>
                             <Button
-                              className="w-full h-10 rounded-md text-xs font-semibold"
+                              className="w-full h-10 px-2 rounded-md text-xs font-semibold"
                               onClick={() => {
                                 const amountNum = Number(tempAmount);
                                 if (isNaN(amountNum) || amountNum <= 0) return;
@@ -5288,7 +5325,10 @@ export default function POSPage() {
       <FinanceWidget placement="left" />
       <SupportNotifier />
       <SupportChatWidget placement="left" defaultTop={34} />
-      <MascotPet docked side="left" top={88} />
+      {/* Nubi: visible on tablet/desktop POS; hidden on phones so checkout footer stays clear */}
+      <div className="hidden md:block">
+        <MascotPet docked side="left" top={88} />
+      </div>
       <RemoteAssistHost />
 
       {/* DIALOG: ESCÁNER Y CÁMARA (ESTILO UNIFICADO) */}

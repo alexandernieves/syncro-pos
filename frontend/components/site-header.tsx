@@ -51,12 +51,12 @@ export function SiteHeader() {
   };
 
   return (
-    <header className="h-(--header-height) bg-background border-b px-4 lg:px-6 flex items-center justify-between sticky top-0 z-10 shrink-0">
-      <div className="flex items-center gap-4">
+    <header className="min-h-(--header-height) bg-background border-b px-2.5 sm:px-4 lg:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-10 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-4">
         <SidebarTrigger className="-ml-1" />
         <Separator
           orientation="vertical"
-          className="mx-2 data-[orientation=vertical]:h-4"
+          className="hidden sm:block mx-2 data-[orientation=vertical]:h-4"
         />
         
         <div className="flex items-center gap-2">
@@ -65,9 +65,9 @@ export function SiteHeader() {
       </div>
 
       {/* Santa theme: baubles hanging in the free space of the bar */}
-      {santa && <XmasGarland className="mx-4 flex-1 self-stretch" />}
+      {santa && <XmasGarland className="mx-4 hidden sm:block flex-1 self-stretch" />}
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-3 ml-auto">
         {/* FECHA VALOR STACKED (AS REQUESTED) */}
         {!isSyncro && (
           <div className="hidden lg:flex flex-col items-end mr-2">
@@ -77,11 +77,11 @@ export function SiteHeader() {
         )}
 
         {!isSyncro && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="h-9 px-3 gap-2 font-semibold text-[12px] bg-muted/20 border-border/40 hover:bg-muted/40 rounded-md transition-all shadow-none">
-                  {currency} <IconChevronDown size={14} className="text-muted-foreground" />
+                <Button variant="outline" className="h-8 sm:h-9 px-2 sm:px-3 gap-1 sm:gap-2 font-semibold text-[11px] sm:text-[12px] bg-muted/20 border-border/40 hover:bg-muted/40 rounded-md transition-all shadow-none">
+                  {currency} <IconChevronDown size={13} className="text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-24 border-none shadow-2xl rounded-xl p-1">
@@ -99,7 +99,7 @@ export function SiteHeader() {
 
             <Button 
               variant="outline" 
-              className="h-9 px-3 gap-2 font-semibold text-[12px] bg-muted/20 border-border/40 hover:bg-muted/40 rounded-md transition-all shadow-none"
+              className="h-8 sm:h-9 px-2 sm:px-3 gap-1.5 sm:gap-2 font-semibold text-[11px] sm:text-[12px] bg-muted/20 border-border/40 hover:bg-muted/40 rounded-md transition-all shadow-none"
               onClick={handleSync}
               disabled={isSyncing}
               title="Actualizar tasa BCV manualmente"
@@ -111,7 +111,7 @@ export function SiteHeader() {
               variant="outline"
               size="icon"
               asChild
-              className="h-9 w-9 bg-muted/20 border-border/40 hover:bg-muted/40 rounded-md transition-all shadow-none"
+              className="hidden sm:inline-flex h-9 w-9 bg-muted/20 border-border/40 hover:bg-muted/40 rounded-md transition-all shadow-none"
               title="Histórico de tasa BCV"
             >
               <Link href="/dashboard/contabilidad/tasas" aria-label="Histórico de tasa BCV">
@@ -124,7 +124,7 @@ export function SiteHeader() {
         
         {/* Hiding currency/sync for Syncro role */}
         
-        <Separator orientation="vertical" className="h-6 mx-1" />
+        <Separator orientation="vertical" className="hidden sm:block h-6 mx-1" />
         
         {(() => {
           const isPos = user?.role === 'pos' || user?.role === 'Cajero';
