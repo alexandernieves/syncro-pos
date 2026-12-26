@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthService } from './auth.service';
+import { GoogleAuthService } from './google-auth.service';
 import { AuthController } from './auth.controller';
 import { BiometricController } from './biometric.controller';
 import { BiometricService } from './biometric.service';
@@ -41,7 +42,7 @@ import { PrismaModule } from '../prisma/prisma.module';
       inject: [ConfigService],
     }),
   ],
-  providers: [AuthService, JwtStrategy, BiometricService],
+  providers: [AuthService, GoogleAuthService, JwtStrategy, BiometricService],
   controllers: [AuthController, BiometricController],
   exports: [AuthService],
 })

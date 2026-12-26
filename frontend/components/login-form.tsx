@@ -27,6 +27,7 @@ import { Eye, EyeOff, Trash2, ArrowLeft, ChevronRight } from "lucide-react"
 import { adoptAccount, isPosOnlyUser } from "@/lib/auth-helpers"
 import { type BioSupport, biometricSupport, hasBiometric, signInWithBiometric } from "@/lib/biometric"
 import { FingerprintScan, type ScanState } from "@/components/fingerprint-scan"
+import { GoogleAuthButton } from "@/components/google-auth-button"
 
 interface SavedProfile {
   email: string
@@ -99,6 +100,7 @@ export function LoginForm({
   const rememberId = useId()
   const [isStandalone, setIsStandalone] = useState(false)
   const [mounted, setMounted] = useState(false)
+  const [googleExchanging, setGoogleExchanging] = useState(false)
   const router = useRouter()
   const isDesktop = typeof window !== "undefined" && "electron" in window
 
@@ -120,6 +122,44 @@ export function LoginForm({
       // Only load saved profiles in browser mode with a valid auth token
       if (!standalone) {
         loadSavedProfiles()
+      }
+
+      const params = new URLSearchParams(window.location.search)
+      const googleCode = params.get("google_code")
+      const googleError = params.get("google_error")
+      if (googleCode || googleError) {
+        window.history.replaceState({}, "", window.location.pathname)
+      }
+      if (googleError) {
+        toast.error(googleError, { duration: 6000 })
+      } else if (googleCode) {
+        setGoogleExchanging(true)
+        ;(async () => {
+          try {
+            const res = await fetch(`${API_URL}/auth/google/exchange`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code: googleCode }),
+            })
+            const data = await res.json().catch(() => null)
+            if (!res.ok || !data?.access_token || !data?.user) {
+              throw new Error(data?.message || "No se pudo completar el acceso con Google")
+            }
+            const userEmail = String(data.user.email || "")
+            const alreadySaved = cachedProfiles().some(
+              (p) => p.email.toLowerCase() === userEmail.toLowerCase(),
+            )
+            toast.success(
+              data.isNewUser
+                ? "¡Cuenta creada con Google! Bienvenido a Nubi."
+                : "¡Sesión iniciada con Google!",
+            )
+            await finishLogin(data, userEmail, Boolean(data.remember) || alreadySaved)
+          } catch (err: any) {
+            setGoogleExchanging(false)
+            toast.error(err?.message || "Error al iniciar sesión con Google")
+          }
+        })()
       }
     }
 
@@ -397,6 +437,21 @@ export function LoginForm({
   }
 
   if (!mounted) return null
+
+  if (googleExchanging) {
+    return (
+      <div className={cn("flex flex-col gap-6 w-full", className)} {...props}>
+        <Card className="border border-border/80 shadow-sm animate-in fade-in duration-200">
+          <CardHeader className="text-center">
+            <CardTitle className="text-xl font-bold">Conectando con Google</CardTitle>
+            <CardDescription>
+              Preparando tu cuenta de Nubi...
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </div>
+    )
+  }
 
   // ── 1️⃣ MODE: Password entry for a saved profile ──────────────────────────
   if (viewMode === "password" && selectedProfile) {
@@ -687,6 +742,10 @@ export function LoginForm({
                 <Button type="submit" className="w-full" disabled={loading}>
                   {loading ? "Iniciando sesión..." : "Iniciar sesión"}
                 </Button>
+                <div className="my-2 flex w-full items-center gap-3 text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <span className="h-px flex-1 bg-border" /> o <span className="h-px flex-1 bg-border" />
+                </div>
+                <GoogleAuthButton remember={rememberProfile} disabled={loading} />
                 {savedProfiles.length > 0 && (
                   <Button
                     type="button"
