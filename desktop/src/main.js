@@ -223,64 +223,146 @@ ipcMain.handle('printer-info', async (e) => {
   return { printer: readConfig().printer || null };
 });
 
-// ── WhatsApp Web cross-platform clipboard + auto-paste (Mac & Windows) ──────
+// ── WhatsApp Web single persistent window + native Chromium auto-paste (Mac & Windows) ──
 
-function simulateBrowserPaste() {
-  return new Promise((resolve) => {
-    if (process.platform === 'darwin') {
-      if (!systemPreferences.isTrustedAccessibilityClient(false)) {
-        return resolve({ autoPasted: false, needsAccessibility: true });
-      }
-      const script = [
-        'tell application "System Events"',
-        '  keystroke "v" using {command down}',
-        'end tell',
-      ].join('\n');
-      const proc = spawn('/usr/bin/osascript', ['-e', script], { stdio: 'ignore' });
-      proc.on('exit', (code) => resolve({ autoPasted: code === 0, needsAccessibility: false }));
-      proc.on('error', () => resolve({ autoPasted: false, needsAccessibility: false }));
-      return;
+const WA_USER_AGENT = process.platform === 'win32'
+  ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+let waWin = null;
+let waSendSeq = 0;
+
+function toDirectWebWhatsAppUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    if (u.hostname === 'wa.me') {
+      const phone = u.pathname.replace(/\D/g, '');
+      const text = u.searchParams.get('text') || '';
+      return `https://web.whatsapp.com/send?phone=${encodeURIComponent(phone)}&text=${encodeURIComponent(text)}`;
     }
-    if (process.platform === 'win32') {
-      const ps = [
-        "$ws = New-Object -ComObject WScript.Shell;",
-        "if (-not $ws.AppActivate('WhatsApp')) { Start-Sleep -Milliseconds 700; $null = $ws.AppActivate('WhatsApp') }",
-        "Start-Sleep -Milliseconds 250;",
-        "$ws.SendKeys('^v');",
-      ].join(' ');
-      const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      proc.on('exit', (code) => resolve({ autoPasted: code === 0, needsAccessibility: false }));
-      proc.on('error', () => resolve({ autoPasted: false, needsAccessibility: false }));
-      return;
+    if (u.hostname === 'api.whatsapp.com' && u.pathname.startsWith('/send')) {
+      return `https://web.whatsapp.com/send${u.search}`;
     }
-    resolve({ autoPasted: false, needsAccessibility: false });
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function ensureWaWindow() {
+  if (waWin && !waWin.isDestroyed()) return waWin;
+  const waSession = session.fromPartition('persist:whatsapp-web');
+  waSession.setUserAgent(WA_USER_AGENT);
+
+  waWin = new BrowserWindow({
+    width: 1120,
+    height: 760,
+    minWidth: 760,
+    minHeight: 540,
+    title: 'WhatsApp Web · Syncro POS',
+    icon: path.join(__dirname, '../build/icon.png'),
+    backgroundColor: '#111b21',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      partition: 'persist:whatsapp-web',
+    },
   });
+  waWin.setMenuBarVisibility(false);
+  waWin.webContents.setUserAgent(WA_USER_AGENT);
+  waWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  waWin.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault();
+      waWin.hide();
+    }
+  });
+  waWin.on('closed', () => {
+    waWin = null;
+  });
+  return waWin;
+}
+
+async function waitForComposerAndPaste(targetWin, img, seq) {
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    if (seq !== waSendSeq || targetWin.isDestroyed()) return false;
+    try {
+      const ready = await targetWin.webContents.executeJavaScript(`(() => {
+        const qr = document.querySelector('canvas[aria-label]');
+        if (qr) return false;
+        const box = document.querySelector('footer div[contenteditable="true"], div[contenteditable="true"][data-tab="10"]');
+        if (!box) return false;
+        const r = box.getBoundingClientRect();
+        if (r.width < 40 || r.height < 12) return false;
+        box.focus();
+        return true;
+      })()`, true);
+      if (ready) {
+        await new Promise((r) => setTimeout(r, 300));
+        if (seq !== waSendSeq || targetWin.isDestroyed()) return false;
+        if (img && !img.isEmpty()) clipboard.writeImage(img);
+        if (targetWin.isMinimized()) targetWin.restore();
+        targetWin.show();
+        targetWin.focus();
+        targetWin.webContents.focus();
+        targetWin.webContents.paste();
+
+        await new Promise((r) => setTimeout(r, 450));
+        if (seq !== waSendSeq || targetWin.isDestroyed()) return true;
+        const hasPreview = await targetWin.webContents.executeJavaScript(`(() => {
+          return !!document.querySelector('img[src^="blob:"]');
+        })()`, true).catch(() => false);
+        if (!hasPreview) {
+          await targetWin.webContents.executeJavaScript(`(() => {
+            const box = document.querySelector('footer div[contenteditable="true"], div[contenteditable="true"][data-tab="10"]');
+            if (box) box.focus();
+          })()`, true).catch(() => undefined);
+          if (img && !img.isEmpty()) clipboard.writeImage(img);
+          targetWin.webContents.paste();
+        }
+        return true;
+      }
+    } catch {
+      /* page navigating; keep polling */
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  return false;
 }
 
 ipcMain.handle('whatsapp-web:paste', async (e, payload) => {
   if (!isServer(e.senderFrame.url)) return { ok: false, copied: false, autoPasted: false };
-  const targetUrl = String(payload?.url || '');
+  const rawUrl = String(payload?.url || '');
   const imageDataUrl = String(payload?.imageDataUrl || '');
 
   let copied = false;
+  let img = null;
   if (imageDataUrl.startsWith('data:image/')) {
-    const img = nativeImage.createFromDataURL(imageDataUrl);
+    img = nativeImage.createFromDataURL(imageDataUrl);
     if (!img.isEmpty()) {
       clipboard.writeImage(img);
       copied = true;
     }
   }
 
-  if (/^https:\/\/(web\.whatsapp\.com|wa\.me|api\.whatsapp\.com)\//i.test(targetUrl)) {
-    await shell.openExternal(targetUrl);
-    await new Promise((r) => setTimeout(r, process.platform === 'win32' ? 3000 : 2600));
-    if (copied) {
-      const paste = await simulateBrowserPaste();
-      return { ok: true, copied, ...paste };
+  if (/^https:\/\/(web\.whatsapp\.com|wa\.me|api\.whatsapp\.com)\//i.test(rawUrl)) {
+    const seq = ++waSendSeq;
+    const directUrl = toDirectWebWhatsAppUrl(rawUrl);
+    const w = ensureWaWindow();
+    if (w.isMinimized()) w.restore();
+    w.show();
+    w.focus();
+    await w.loadURL(directUrl, { userAgent: WA_USER_AGENT }).catch(() => undefined);
+    if (copied && img) {
+      const autoPasted = await waitForComposerAndPaste(w, img, seq);
+      return { ok: true, copied, autoPasted, needsAccessibility: false };
     }
+    return { ok: true, copied, autoPasted: false, needsAccessibility: false };
   }
 
   return { ok: true, copied, autoPasted: false, needsAccessibility: false };
@@ -288,9 +370,6 @@ ipcMain.handle('whatsapp-web:paste', async (e, payload) => {
 
 ipcMain.handle('whatsapp-web:request-accessibility', (e) => {
   if (!isServer(e.senderFrame.url)) return false;
-  if (process.platform === 'darwin') {
-    return systemPreferences.isTrustedAccessibilityClient(true);
-  }
   return true;
 });
 
@@ -621,7 +700,12 @@ if (!app.requestSingleInstanceLock()) {
   // Windows only shows an app's notifications when it knows the app's id
   if (process.platform === 'win32') app.setAppUserModelId('com.syncro.pos');
 
-  app.on('before-quit', () => { quitting = true; remoteDesktop.stop(); nubiDesktop.stop(); });
+  app.on('before-quit', () => {
+    quitting = true;
+    remoteDesktop.stop();
+    nubiDesktop.stop();
+    if (waWin && !waWin.isDestroyed()) waWin.destroy();
+  });
 
   app.whenReady().then(() => {
     allowOwnWindowCapture();

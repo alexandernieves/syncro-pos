@@ -82,10 +82,21 @@ function buildDirectWhatsAppUrl(phone: string, text: string): string {
   return `https://web.whatsapp.com/send?phone=${clean}&text=${encoded}`;
 }
 
+let waTabRef: Window | null = null;
+
 function openWhatsAppTab(url: string) {
+  if (waTabRef && !waTabRef.closed) {
+    try {
+      waTabRef.location.href = url;
+      waTabRef.focus?.();
+      return;
+    } catch {
+      /* fallback to named open */
+    }
+  }
   const win = window.open(url, "syncro-whatsapp-web");
   if (win) {
-    try { win.opener = null; } catch { /* cross-origin */ }
+    waTabRef = win;
     win.focus?.();
   }
 }
