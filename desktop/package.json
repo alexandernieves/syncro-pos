@@ -1,7 +1,7 @@
 {
   "name": "syncro-desktop",
   "productName": "Nubi",
-  "version": "1.5.9",
+  "version": "1.5.10",
   "description": "Nubi desktop app: opens the business's Nubi server and prints tickets directly",
   "author": "Nubi",
   "private": true,
