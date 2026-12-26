@@ -94,3 +94,14 @@ export function currentAccountId(): string | null {
     return null;
   }
 }
+
+/** True when this account is a POS cashier restricted from the owner's dashboard/accounting. */
+export function isPosOnlyUser(user: { role?: string | null; permissions?: string[] | null } | null | undefined): boolean {
+  if (!user) return false;
+  const role = (user.role || "").trim().toLowerCase();
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  if (role === "pos") return true;
+  if (perms.includes("pos") && !perms.some((p) => p !== "pos")) return true;
+  if (role === "cajero" && perms.length === 0) return true;
+  return false;
+}

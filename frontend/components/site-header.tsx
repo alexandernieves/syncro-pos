@@ -7,6 +7,7 @@ import { NotificationBell } from "./notification-bell";
 import { CopRateButton } from "./cop-rate-button";
 import { useCurrency } from "@/context/CurrencyContext";
 import { cn } from "@/lib/utils";
+import { isPosOnlyUser } from "@/lib/auth-helpers";
 import { IconRefresh, IconChevronDown, IconHistory } from "@tabler/icons-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -127,7 +128,7 @@ export function SiteHeader() {
         <Separator orientation="vertical" className="hidden sm:block h-6 mx-1" />
         
         {(() => {
-          const isPos = user?.role === 'pos' || user?.role === 'Cajero';
+          const isPos = isPosOnlyUser(user);
           return !isPos && !isSyncro ? <NotificationBell /> : null;
         })()}
         {!isSyncro && <BranchSwitcher />}

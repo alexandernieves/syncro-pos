@@ -14,6 +14,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { useRouter, usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { API_URL } from "@/lib/constants";
+import { isPosOnlyUser } from "@/lib/auth-helpers";
 
 export default function DashboardLayout({
   children,
@@ -78,9 +79,7 @@ export default function DashboardLayout({
 
     try {
       const user = JSON.parse(userStr);
-      const p = user.permissions || [];
-      const isPosOnly = p.includes("pos") && !p.some((perm: string) => perm !== "pos");
-      if (isPosOnly || user.role === "pos") {
+      if (isPosOnlyUser(user)) {
         router.replace("/pos");
         return;
       }

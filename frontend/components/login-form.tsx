@@ -24,7 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { takeSuspendedMessage } from "@/components/suspended-session-guard"
 import { toast } from "sonner"
 import { Eye, EyeOff, Trash2, ArrowLeft, ChevronRight } from "lucide-react"
-import { adoptAccount } from "@/lib/auth-helpers"
+import { adoptAccount, isPosOnlyUser } from "@/lib/auth-helpers"
 import { type BioSupport, biometricSupport, hasBiometric, signInWithBiometric } from "@/lib/biometric"
 import { FingerprintScan, type ScanState } from "@/components/fingerprint-scan"
 
@@ -247,9 +247,7 @@ export function LoginForm({
       document.cookie = `token=${token}; path=/; max-age=28800; SameSite=Strict; Secure`
     }
     if (refreshProfile) handleLoginSuccess(data.user, targetEmail, token)
-    const p = data.user.permissions || []
-    const isPosOnly = p.includes("pos") && !p.some((perm: string) => perm !== "pos")
-    const targetPath = isPosOnly || data.user.role === "pos" ? "/pos" : standalone ? "/dashboard/soporte" : "/dashboard"
+    const targetPath = isPosOnlyUser(data.user) ? "/pos" : standalone ? "/dashboard/soporte" : "/dashboard"
     setTimeout(() => window.location.assign(targetPath), 500)
   }
 
@@ -323,11 +321,8 @@ export function LoginForm({
         // Clear sensitive fields immediately after login
         setPassword("")
         setEmail("")
-        const p = data.user.permissions || []
-        const isPosOnly =
-          p.includes("pos") && !p.some((perm: string) => perm !== "pos")
         const targetPath =
-          isPosOnly || data.user.role === "pos"
+          isPosOnlyUser(data.user)
             ? "/pos"
             : window.matchMedia("(display-mode: standalone)").matches
             ? "/dashboard/soporte"

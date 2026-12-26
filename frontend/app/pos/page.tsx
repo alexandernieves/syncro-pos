@@ -84,7 +84,7 @@ import { RemoteAssistHost } from "@/components/remote/remote-assist-host";
 import { MascotPet } from "@/components/mascot/mascot-pet";
 import { PosAccountMenu } from "@/components/pos/pos-account-menu";
 import { LoanDisburseButton } from "@/components/pos/loan-disburse-dialog";
-import { signOutAndReload } from "@/lib/auth-helpers";
+import { isPosOnlyUser, signOutAndReload } from "@/lib/auth-helpers";
 import { type Currency as CashCurrency, CURRENCY_META, cashChange, cashDue, formatMoney, fromUsd, toUsd } from "@/lib/currency";
 
 const API = API_URL;
@@ -1765,7 +1765,7 @@ export default function POSPage() {
       const counted = Object.fromEntries(shiftCurrencies.map((c) => [c, countedValue(c)]));
       const expectedCash = ((activeShift as any).expectedCash || {}) as Partial<Record<CashCurrency, number>>;
 
-      const isCashier = user?.role === "pos";
+      const isCashier = isPosOnlyUser(user);
       const isBlindClose = isCashier && (settings?.blindShiftClose !== false);
 
       const res = await fetch(`${API}/shifts/close/${activeShift.id}`, {
@@ -5092,7 +5092,7 @@ export default function POSPage() {
               </div>
               {shiftCurrencies.map((c) => {
                 const expected = Number(((activeShift as any)?.expectedCash || {})[c] ?? 0);
-                const showExpected = !(user?.role === "pos" && settings?.blindShiftClose !== false);
+                const showExpected = !(isPosOnlyUser(user) && settings?.blindShiftClose !== false);
                 const v = countedCash[c] ?? "";
                 const bad = !(c === "USD" && countBills) && v.trim() !== "" && !/^\d+([.,]\d{1,2})?$/.test(v.trim());
                 return (
@@ -5133,7 +5133,7 @@ export default function POSPage() {
             {/* Digital: not in the drawer */}
             <div className="space-y-3">
               <h4 className="text-sm font-semibold">Digital (no va en la gaveta)</h4>
-              {!(user?.role === "pos" && settings?.blindShiftClose !== false) && (
+              {!(isPosOnlyUser(user) && settings?.blindShiftClose !== false) && (
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   {([["CARD", "Punto de venta"], ["PAGO_MOVIL", "Pago móvil"], ["TRANSFER", "Transferencia"], ["BINANCE", "Binance"], ["ZINLI", "Zinli"], ["PAYPAL", "PayPal"]] as const).filter(([k]) => (activeShift?.expectedTotals?.[k] || 0) > 0).map(([k, label]) => {
                     const usd = activeShift?.expectedTotals?.[k] || 0;
