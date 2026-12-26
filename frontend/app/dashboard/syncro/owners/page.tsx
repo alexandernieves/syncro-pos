@@ -38,13 +38,27 @@ export default function OwnersManagementPage() {
     {
       id: "name",
       header: "Negocio",
-      accessorFn: (b) => `${b.name} ${b.owner?.email ?? ""} ${b.owner?.name ?? ""} ${b.ruc ?? ""}`,
-      cell: ({ row: { original: b } }) => (
-        <div className="min-w-0">
-          <p className="truncate font-semibold">{b.name}</p>
-          <p className="truncate text-xs text-muted-foreground">{b.owner ? `${b.owner.name ?? ""} · ${b.owner.email}` : "Sin dueño"}</p>
-        </div>
-      ),
+      accessorFn: (b) => `${b.name} ${b.owner?.email ?? ""} ${b.owner?.name ?? ""} ${b.phone ?? ""} ${b.ruc ?? ""}`,
+      cell: ({ row: { original: b } }) => {
+        const waDigits = (b.phone ?? "").replace(/\D/g, "");
+        return (
+          <div className="min-w-0">
+            <p className="truncate font-semibold">{b.name}</p>
+            <p className="truncate text-xs text-muted-foreground">{b.owner ? `${b.owner.name ?? ""} · ${b.owner.email}` : "Sin dueño"}</p>
+            {b.phone && (
+              <a
+                href={`https://wa.me/${waDigits}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
+              >
+                WhatsApp: {b.phone}
+              </a>
+            )}
+          </div>
+        );
+      },
     },
     {
       id: "status",

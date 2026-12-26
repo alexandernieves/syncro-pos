@@ -307,6 +307,7 @@ export class AuthService {
   async register(userData: any) {
     const {
       businessName: rawBusinessName,
+      phone: rawPhone,
       // Pulled out and dropped on purpose. The trade is no longer asked for,
       // but an older client may still post it, and anything left in
       // `userFields` is forwarded straight into the user record.
@@ -316,12 +317,14 @@ export class AuthService {
     void _discardedBusinessType;
 
     const businessName = rawBusinessName || userFields.name || 'Mi Negocio';
+    const phone = typeof rawPhone === 'string' ? rawPhone.trim() : '';
 
     // 1. Create the business
     const business = await this.prisma.business.create({
       data: {
         name:         businessName,
         email:        userFields.email,
+        phone:        phone || null,
         status:       'ACTIVE',
         subscription: 'BASIC',
       },
@@ -360,6 +363,7 @@ export class AuthService {
         enabledModules,
         blindShiftClose,
         businessName,
+        phone: phone || '',
         pagoMovilEnabled: country === 'Venezuela',
       },
     });

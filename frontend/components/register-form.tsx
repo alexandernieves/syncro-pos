@@ -19,6 +19,7 @@ import {
 } from "@tabler/icons-react";
 import { Eye, EyeOff } from "lucide-react";
 import { adoptAccount } from "@/lib/auth-helpers";
+import { PhoneField } from "@/components/forms/contact-fields";
 
 const COUNTRIES = ["Venezuela"];
 
@@ -62,6 +63,8 @@ export function RegisterForm() {
    */
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [phoneValid, setPhoneValid] = useState(true);
   const [password, setPassword] = useState("");
   const [country, setCountry] = useState("Venezuela");
   const [city, setCity] = useState("");
@@ -79,6 +82,7 @@ export function RegisterForm() {
     setErrorMsg(null);
     if (!name.trim()) { setErrorMsg("Ingresa el nombre o razón social de tu negocio"); return toast.error("Ingresa el nombre o razón social de tu negocio"); }
     if (!email.trim()) { setErrorMsg("Ingresa tu correo electrónico"); return toast.error("Ingresa tu correo electrónico"); }
+    if (!phone.trim() || !phoneValid) { setErrorMsg("Ingresa un número de WhatsApp válido (ej. 412 1234567)"); return toast.error("Ingresa un número de WhatsApp válido"); }
     if (!country) { setErrorMsg("Seleccione su país"); return toast.error("Seleccione su país"); }
     if (!city.trim()) { setErrorMsg("Seleccione su estado o ciudad"); return toast.error("Seleccione su estado o ciudad"); }
     if (password.length < 6) { setErrorMsg("La contraseña debe tener al menos 6 caracteres"); return toast.error("La contraseña debe tener al menos 6 caracteres"); }
@@ -95,6 +99,7 @@ export function RegisterForm() {
           name: name.trim(),
           businessName: name.trim(),
           email: email.trim().toLowerCase(),
+          phone: phone.trim(),
           password,
           country,
           city: city.trim(),
@@ -215,12 +220,12 @@ export function RegisterForm() {
       </header>
 
       {/* Main content — fixed viewport, no scroll */}
-      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto flex items-center justify-center px-6 py-6">
+      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto flex items-start justify-center px-4 sm:px-6 py-4">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="w-full max-w-sm"
+          className="w-full max-w-sm my-auto"
         >
               <div className="rounded-xl border border-border/80 bg-card p-6 shadow-sm">
                 <h2 className="text-lg font-bold tracking-tight text-foreground mb-4">
@@ -261,6 +266,21 @@ export function RegisterForm() {
                         required
                       />
                     </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="whatsapp" className="text-xs font-medium text-foreground">
+                      WhatsApp (para activación VIP)
+                    </Label>
+                    <PhoneField
+                      id="whatsapp"
+                      value={phone}
+                      accountCountry={country}
+                      onChange={({ value, valid }) => {
+                        setPhone(value);
+                        setPhoneValid(valid);
+                      }}
+                    />
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">

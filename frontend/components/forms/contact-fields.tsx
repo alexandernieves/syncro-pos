@@ -88,7 +88,7 @@ export type FieldState = { value: string; valid: boolean };
  * WhatsApp number: country with search + national number. Reports the full number (+58412…)
  * and whether it's a valid mobile for that country. An empty field counts as valid (optional).
  */
-export function PhoneField({ value, onChange, accountCountry, autoFocus }: { value: string; onChange: (s: FieldState) => void; accountCountry?: string | null; autoFocus?: boolean }) {
+export function PhoneField({ id, value, onChange, accountCountry, autoFocus }: { id?: string; value: string; onChange: (s: FieldState) => void; accountCountry?: string | null; autoFocus?: boolean }) {
   const fallback = countryFromAccount(accountCountry);
   const [country, setCountry] = useState<PhoneCountry>(fallback);
   const [national, setNational] = useState("");
@@ -119,6 +119,7 @@ export function PhoneField({ value, onChange, accountCountry, autoFocus }: { val
       <div className={cn(fieldShell, invalid && "border-destructive", validNumber && "border-emerald-500/60 focus-within:border-emerald-600 focus-within:ring-emerald-500/20")}>
         <CountryPicker value={country} onChange={(c) => { setCountry(c); emit(c, national); }} />
         <input
+          id={id}
           autoFocus={autoFocus}
           value={national}
           inputMode="tel"
