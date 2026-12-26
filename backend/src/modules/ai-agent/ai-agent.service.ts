@@ -90,6 +90,7 @@ export interface AgentAction {
     | 'create_category'
     | 'create_supplier'
     | 'create_product'
+    | 'bulk_create_products'
     | 'edit_product'
     | 'delete_product'
     | 'reconcile_inventory'
@@ -376,6 +377,12 @@ export class AiAgentService {
           );
           if (execRes.success) {
             autoExecuted = true;
+            if (action.type === 'bulk_create_products' && execRes.message) {
+              finalMessage = execRes.message;
+              await this.prisma.aiChatMessage
+                .update({ where: { id: savedMessage.id }, data: { content: finalMessage } })
+                .catch(() => undefined);
+            }
           } else {
             finalMessage = execRes.message.replace(/^⚠️\s*/, '');
             finalAction = null;
@@ -597,6 +604,39 @@ export class AiAgentService {
     return undefined;
   }
 
+  private async enrichProductsWithInternetImages(
+    targets: Array<{ productId: string; query: string }>,
+    userId: string,
+    businessId: string,
+  ): Promise<number> {
+    if (!targets.length) return 0;
+    let found = 0;
+    const chunkSize = 5;
+    for (let i = 0; i < targets.length; i += chunkSize) {
+      const batch = targets.slice(i, i + chunkSize);
+      const results = await Promise.allSettled(
+        batch.map(async (item) => {
+          const url = await this.searchAndUploadImage(item.query, userId);
+          if (!url) return false;
+          await this.prisma.product.update({
+            where: { id: item.productId },
+            data: { image: url },
+          });
+          await this.productsService.invalidateProductsCache(businessId, item.productId);
+          return true;
+        }),
+      );
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value) found++;
+      }
+    }
+    if (found > 0) {
+      await this.productsService.invalidateProductsCache(businessId);
+      this.invalidateBusinessContext(businessId);
+    }
+    return found;
+  }
+
   private async resolveActionBranchId(businessId: string, branchId?: string): Promise<string> {
     if (branchId) {
       const own = await this.prisma.branch.findFirst({ where: { id: branchId, businessId }, select: { id: true } });
@@ -657,6 +697,7 @@ export class AiAgentService {
           close_shift: { action: 'NUBI_CLOSE_SHIFT', entity: 'SYSTEM' },
           create_category: { action: 'NUBI_CREATE_CATEGORY', entity: 'PRODUCT' },
           create_supplier: { action: 'NUBI_CREATE_SUPPLIER', entity: 'INVENTORY' },
+          bulk_create_products: { action: 'NUBI_BULK_CREATE_PRODUCTS', entity: 'PRODUCT' },
           edit_product: { action: 'UPDATE_PRODUCT', entity: 'PRODUCT' },
           delete_product: { action: 'DELETE_PRODUCT', entity: 'PRODUCT' },
           reconcile_inventory: { action: 'NUBI_RECONCILE', entity: 'INVENTORY' },
@@ -1085,6 +1126,146 @@ export class AiAgentService {
           }
 
           return { success: true, message: `✅ Producto "${created.name}" creado correctamente.` };
+        }
+        case 'bulk_create_products': {
+          const rawItems = Array.isArray(action.data?.items) ? action.data.items : [];
+          if (!rawItems.length) throw new Error('No se detectaron productos para registrar.');
+          const targetBranch = await this.resolveActionBranchId(businessId, branchId);
+          const existingProducts = await this.prisma.product.findMany({
+            where: { businessId },
+            select: {
+              id: true,
+              name: true,
+              image: true,
+              variants: { select: { id: true, barcode: true, price: true, cost: true } },
+            },
+          });
+
+          const byName = new Map(existingProducts.map((p) => [p.name.trim().toLowerCase(), p]));
+          const byBarcode = new Map<string, (typeof existingProducts)[number]>();
+          for (const p of existingProducts) {
+            for (const v of p.variants) {
+              if (v.barcode) byBarcode.set(String(v.barcode).trim(), p);
+            }
+          }
+
+          let createdCount = 0;
+          let updatedCount = 0;
+          const imageTargets: Array<{ productId: string; query: string }> = [];
+
+          for (let idx = 0; idx < Math.min(rawItems.length, 80); idx++) {
+            const raw = rawItems[idx] || {};
+            const cleanName = String(raw.name || '').trim();
+            if (!cleanName) continue;
+
+            const barcode = raw.barcode ? String(raw.barcode).trim() : null;
+            const parsedCost =
+              raw.cost !== undefined && raw.cost !== '' && raw.cost !== null && Number.isFinite(Number(raw.cost))
+                ? Math.max(0, Math.round(Number(raw.cost) * 100) / 100)
+                : null;
+            const parsedPriceRaw =
+              raw.price !== undefined && raw.price !== '' && raw.price !== null && Number.isFinite(Number(raw.price))
+                ? Math.max(0, Math.round(Number(raw.price) * 100) / 100)
+                : null;
+            const finalPrice =
+              parsedPriceRaw !== null && parsedPriceRaw > 0
+                ? parsedPriceRaw
+                : parsedCost !== null && parsedCost > 0
+                  ? Math.round(parsedCost * 1.3 * 100) / 100
+                  : 0;
+            const qty = Number.isFinite(Number(raw.stock)) ? Math.max(0, Number(raw.stock)) : 0;
+            const minStock = Number.isFinite(Number(raw.minStock)) ? Math.max(0, Number(raw.minStock)) : 5;
+            const query = String(raw.imageSearchQuery || cleanName).trim();
+
+            const match = (barcode ? byBarcode.get(barcode) : undefined) || byName.get(cleanName.toLowerCase());
+            if (match) {
+              const firstVariant = match.variants[0];
+              if (firstVariant) {
+                if (finalPrice > 0 || parsedCost !== null) {
+                  await this.prisma.productVariant.update({
+                    where: { id: firstVariant.id },
+                    data: {
+                      ...(finalPrice > 0 ? { price: finalPrice } : {}),
+                      ...(parsedCost !== null ? { cost: parsedCost } : {}),
+                    },
+                  });
+                }
+                if (qty > 0) {
+                  await this.prisma.inventory.upsert({
+                    where: { variantId_branchId: { variantId: firstVariant.id, branchId: targetBranch } },
+                    update: { quantity: { increment: qty } },
+                    create: { variantId: firstVariant.id, branchId: targetBranch, quantity: qty },
+                  });
+                }
+              }
+              if (!match.image && query) {
+                imageTargets.push({ productId: match.id, query });
+              }
+              updatedCount++;
+              continue;
+            }
+
+            const created = await this.productsService.create(
+              {
+                businessId,
+                branchId: targetBranch,
+                name: cleanName,
+                categoryId: raw.categoryId || null,
+                supplierId: raw.supplierId || null,
+                _actorMeta: {
+                  actorType: 'NUBI_ARM',
+                  executionSource,
+                  label: action.label,
+                },
+                variants: [
+                  {
+                    name: 'Default',
+                    sku: raw.sku || `SKU-${Date.now()}-${idx}`,
+                    barcode,
+                    price: finalPrice,
+                    cost: parsedCost,
+                    stock: qty,
+                    minStock,
+                    branchId: targetBranch,
+                  },
+                ],
+              },
+              userId,
+            );
+            byName.set(cleanName.toLowerCase(), { id: created.id, name: created.name, image: created.image, variants: [] });
+            if (query) {
+              imageTargets.push({ productId: created.id, query });
+            }
+            createdCount++;
+          }
+
+          await this.productsService.invalidateProductsCache(businessId);
+
+          const inlineTargets = imageTargets.slice(0, 8);
+          const bgTargets = imageTargets.slice(8);
+          const foundInline = inlineTargets.length
+            ? await this.enrichProductsWithInternetImages(inlineTargets, userId, businessId)
+            : 0;
+          if (bgTargets.length) {
+            void this.enrichProductsWithInternetImages(bgTargets, userId, businessId);
+          }
+
+          if (msgId && !msgId.startsWith('temp-')) {
+            await this.prisma.aiChatMessage.update({ where: { id: msgId }, data: { actionConfirmed: true } }).catch(() => undefined);
+          }
+
+          const parts: string[] = [];
+          if (createdCount > 0) parts.push(`${createdCount} producto(s) nuevos creados`);
+          if (updatedCount > 0) parts.push(`${updatedCount} existente(s) actualizados con nuevo stock`);
+          const imgNote = bgTargets.length
+            ? `Descargué ${foundInline} foto(s) de internet y estoy completando las otras ${bgTargets.length} en segundo plano.`
+            : foundInline > 0
+              ? `También asigné ${foundInline} foto(s) de internet automáticamente.`
+              : '';
+          return {
+            success: true,
+            message: `✅ Listo: ${parts.join(' y ') || 'catálogo procesado'}. ${imgNote}`.trim(),
+          };
         }
         case 'edit_product': {
           const { productId, variantId, name, description, categoryId, supplierId, isWeighable, image, imageSearchQuery, price, cost, stock, minStock, barcode } = action.data;
@@ -2031,7 +2212,25 @@ Si el usuario pide VINCULAR UN CÓDIGO DE BARRAS NUEVO o diferente a un producto
 }
 \`\`\`
 
-Tipos de acción disponibles: "register_expense", "register_income", "create_purchase_order", "close_shift", "create_category", "create_supplier", "create_product", "edit_product", "delete_product", "reconcile_inventory", "restock_product", "link_barcode", "create_sale", "create_client", "edit_client", "register_client_payment", "sync_bcv_rate", "navigate"
+Tipos de acción disponibles: "register_expense", "register_income", "create_purchase_order", "close_shift", "create_category", "create_supplier", "create_product", "bulk_create_products", "edit_product", "delete_product", "reconcile_inventory", "restock_product", "link_barcode", "create_sale", "create_client", "edit_client", "register_client_payment", "sync_bcv_rate", "navigate"
+
+Si el usuario adjunta una FOTO de una factura de proveedor, nota de entrega, cuaderno, estante o lista con VARIOS productos (ej: "registra estos productos", "carga este inventario", "agrega esta lista"):
+- Extrae TODOS los productos visibles en un solo bloque \`\`\`action\`\`\` de tipo "bulk_create_products".
+- Si la foto solo muestra COSTO unitario (factura de compra), coloca ese valor en "cost" y calcula "price" sugerido con +30% de ganancia (a menos que el usuario pida otro margen). Si la foto muestra precios de venta al público, colócalos en "price".
+- Si los montos en la imagen están en Bolívares (Bs/VES), divídelos entre la tasa BCV actual del negocio para guardarlos en USD.
+- Incluye siempre "imageSearchQuery" descriptivo en español con marca/presentación para buscarle foto de internet automáticamente a cada producto.
+\`\`\`action
+{
+  "type": "bulk_create_products",
+  "label": "Registrar 3 productos desde imagen",
+  "autoExecute": true,
+  "data": {
+    "items": [
+      { "name": "Harina PAN 1 kg", "price": 1.30, "cost": 1.00, "stock": 20, "imageSearchQuery": "Harina PAN 1kg empaque" }
+    ]
+  }
+}
+\`\`\`
 
 Si el usuario quiere CREAR UN PRODUCTO NUEVO desde cero (ej: "crea el producto Agua Mineral 500ml a 1 dólar, stock 24, búscale imagen"):
 \`\`\`action
@@ -2332,7 +2531,7 @@ ${otherInfo}`;
       let attemptErr = '';
       try {
         const generationConfig: Record<string, any> = {
-          maxOutputTokens: voiceMode ? (useSearch ? 700 : 420) : useSearch ? 1600 : 1000,
+          maxOutputTokens: imageDataUrl ? 4096 : voiceMode ? (useSearch ? 700 : 420) : useSearch ? 1600 : 1000,
           temperature: 0.3,
         };
         const tc = this.buildThinkingConfig(model, !useSearch);

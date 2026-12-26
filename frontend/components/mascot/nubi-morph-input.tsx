@@ -88,16 +88,16 @@ async function compressImageFile(file: File | Blob): Promise<string> {
       i.onerror = reject;
       i.src = dataUrl;
     });
-    const maxDim = 1200;
+    const maxDim = 1600;
     const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-    if (scale >= 1 && dataUrl.length < 350_000) return dataUrl;
+    if (scale >= 1 && dataUrl.length < 450_000) return dataUrl;
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(img.width * scale));
     canvas.height = Math.max(1, Math.round(img.height * scale));
     const ctx = canvas.getContext("2d");
     if (!ctx) return dataUrl;
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.84);
+    return canvas.toDataURL("image/jpeg", 0.88);
   } catch {
     return dataUrl;
   }
@@ -498,7 +498,11 @@ export function NubiMorphInput({
 
   const sendCommand = useCallback(
     async (rawText?: string) => {
-      const text = (rawText ?? input).trim() || (imagePreview ? "Analiza esta imagen y dime qué debo registrar o configurar en Syncro." : "");
+      const text =
+        (rawText ?? input).trim() ||
+        (imagePreview
+          ? "Analiza esta imagen. Si ves productos, una factura, nota de entrega o lista de precios, regístralos automáticamente en el sistema con sus fotos de internet; si es otro documento, dime o ejecuta lo que corresponda en Syncro."
+          : "");
       if (!text || busy) return;
 
       const { token, branchId } = getAuth();
@@ -615,6 +619,12 @@ export function NubiMorphInput({
           playUiSound("fish");
           window.dispatchEvent(new Event("nubi-worker:updated"));
           window.dispatchEvent(new CustomEvent("nubi:data-changed", { detail: { action: finalAction } }));
+          if (finalAction?.type === "bulk_create_products") {
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent("nubi:data-changed", { detail: { action: finalAction } }));
+              router.refresh();
+            }, 7000);
+          }
           router.refresh();
         } else if (finalText) {
           playUiSound("nubi-reply");
@@ -665,6 +675,12 @@ export function NubiMorphInput({
         setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, actionStatus: "confirmed" } : m)));
         window.dispatchEvent(new Event("nubi-worker:updated"));
         window.dispatchEvent(new CustomEvent("nubi:data-changed", { detail: { action: msg.action } }));
+        if (msg.action.type === "bulk_create_products") {
+          window.setTimeout(() => {
+            window.dispatchEvent(new CustomEvent("nubi:data-changed", { detail: { action: msg.action } }));
+            router.refresh();
+          }, 7000);
+        }
         router.refresh();
         toast.success(data.message);
       } else {
@@ -950,7 +966,9 @@ export function NubiMorphInput({
                         ? "Escuchando voz..."
                         : transcribing
                           ? "Convirtiendo voz a texto..."
-                          : `Dile a ${name} qué hacer`
+                          : imagePreview
+                            ? `Ej: Registra estos productos`
+                            : `Dile a ${name} qué hacer`
                     }
                     style={{ height: areaHeight }}
                     className={cn(
