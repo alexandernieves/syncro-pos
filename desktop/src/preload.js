@@ -64,8 +64,6 @@ contextBridge.exposeInMainWorld('electron', {
   // Only for the server setup page
   saveServer: (url) => ipcRenderer.invoke('save-server', url),
   retry: () => ipcRenderer.invoke('retry'),
-  // Google OAuth modal inside Nubi Desktop
-  openGoogleAuth: (url) => ipcRenderer.invoke('auth:google', url),
   // WhatsApp Web cross-platform helper (native OS clipboard + Cmd+V / Ctrl+V)
   whatsappWebPaste: (payload) => ipcRenderer.invoke('whatsapp-web:paste', payload),
   requestAccessibility: () => ipcRenderer.invoke('whatsapp-web:request-accessibility'),

@@ -4,7 +4,6 @@ import { ModuleRef } from '@nestjs/core';
 import { UsersService } from '../users/users.service';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { randomBytes } from 'crypto';
 import { SettingsService } from '../settings/settings.service';
 import { BranchesService } from '../branches/branches.service';
 import { HistoryService } from '../history/history.service';
@@ -399,69 +398,6 @@ export class AuthService {
     // 6. Welcome push: right away on a device, or as soon as they turn notifications on
     void this.pushCampaigns.automate('welcome_business', { userIds: [owner.id] }, {}, `welcome_business:${owner.id}`);
     return owner;
-  }
-
-  // ── Google Automatic Sign-In / First-Time Registration ────────────────────
-  async loginOrRegisterWithGoogle(profile: {
-    email: string;
-    name?: string;
-    givenName?: string;
-    picture?: string;
-  }) {
-    const cleanEmail = String(profile.email || '').trim().toLowerCase();
-    if (!cleanEmail) throw new BadRequestException('Correo electrónico requerido');
-
-    const existing = await this.prisma.user.findFirst({
-      where: { email: { equals: cleanEmail, mode: 'insensitive' } },
-    });
-
-    if (existing) {
-      if (existing.role === 'deleted') {
-        throw new UnauthorizedException('Esta cuenta fue eliminada o deshabilitada.');
-      }
-
-      const patch: Record<string, string> = {};
-      if (!existing.name && profile.name) patch.name = profile.name.trim().slice(0, 80);
-      if (!existing.avatar && profile.picture) patch.avatar = profile.picture.trim();
-
-      const userForSession = Object.keys(patch).length
-        ? await this.prisma.user.update({ where: { id: existing.id }, data: patch })
-        : existing;
-
-      const session = await this.login(userForSession);
-      return { ...session, isNewUser: false };
-    }
-
-    const fallbackName = cleanEmail.split('@')[0] || 'Usuario';
-    const cleanName = String(profile.name || profile.givenName || fallbackName).trim().slice(0, 80) || fallbackName;
-    const randomPassword = randomBytes(32).toString('base64url');
-
-    let owner: any;
-    try {
-      owner = await this.register({
-        name: cleanName,
-        businessName: cleanName,
-        email: cleanEmail,
-        password: randomPassword,
-        avatar: profile.picture?.trim() || undefined,
-        country: 'Venezuela',
-      });
-    } catch (err: any) {
-      // Handle rare concurrent double-click race on same Google email
-      if (err?.code === 'P2002' || err?.status === 409) {
-        const raceUser = await this.prisma.user.findFirst({
-          where: { email: { equals: cleanEmail, mode: 'insensitive' } },
-        });
-        if (raceUser && raceUser.role !== 'deleted') {
-          const session = await this.login(raceUser);
-          return { ...session, isNewUser: false };
-        }
-      }
-      throw err;
-    }
-
-    const session = await this.login(owner);
-    return { ...session, isNewUser: true };
   }
 
   // ── Saved Profiles ─────────────────────────────────────────────────────────

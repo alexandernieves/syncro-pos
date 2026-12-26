@@ -20,7 +20,6 @@ import {
 import { Eye, EyeOff } from "lucide-react";
 import { adoptAccount } from "@/lib/auth-helpers";
 import { PhoneField } from "@/components/forms/contact-fields";
-import { GoogleAuthButton } from "@/components/google-auth-button";
 
 const COUNTRIES = ["Venezuela"];
 
@@ -232,13 +231,6 @@ export function RegisterForm() {
                 <h2 className="text-lg font-bold tracking-tight text-foreground mb-4">
                   Crea tu cuenta
                 </h2>
-
-                <div className="mb-4 space-y-3">
-                  <GoogleAuthButton remember disabled={loading} />
-                  <div className="flex w-full items-center gap-3 text-[11px] uppercase tracking-wide text-muted-foreground">
-                    <span className="h-px flex-1 bg-border" /> o con correo <span className="h-px flex-1 bg-border" />
-                  </div>
-                </div>
 
                 <form onSubmit={handleSubmit} className="space-y-3">
                   <div className="space-y-1.5">

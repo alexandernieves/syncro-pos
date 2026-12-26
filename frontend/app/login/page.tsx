@@ -25,8 +25,6 @@ export default function LoginPage() {
 
   useEffect(() => {
     setMounted(true)
-    const params = new URLSearchParams(window.location.search)
-    if (params.has("google_code") || params.has("google_error")) return
     const clientToken = localStorage.getItem("client_token")
     const adminToken = localStorage.getItem("token")
     // Still signed in: straight to the panel. An expired session stays here to sign in again.

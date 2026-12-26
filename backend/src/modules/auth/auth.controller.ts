@@ -6,26 +6,19 @@ import {
   ConflictException,
   Get,
   Request,
-  Req,
-  Res,
   UseGuards,
   Query,
   Delete,
   BadRequestException,
   Ip,
 } from '@nestjs/common';
-import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
 import { AuthGuard } from '@nestjs/passport';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
-import { GoogleAuthService } from './google-auth.service';
 
 @Controller('auth')
 export class AuthController {
-  constructor(
-    private authService: AuthService,
-    private googleAuthService: GoogleAuthService,
-  ) {}
+  constructor(private authService: AuthService) {}
 
   // ── Login ─────────────────────────────────────────────────────────────────
   // Strict rate-limit: max 8 attempts per 15 minutes per IP and account
@@ -104,80 +97,6 @@ export class AuthController {
       }
       throw err;
     }
-  }
-
-  // ── Google OAuth (Auto Sign-In / Auto First-Time Register) ────────────────
-  @SkipThrottle()
-  @Get('google/status')
-  googleStatus() {
-    return { enabled: this.googleAuthService.isConfigured() };
-  }
-
-  @Throttle({ default: { limit: 30, ttl: 900000 } })
-  @Get('google')
-  googleStart(
-    @Req() req: ExpressRequest,
-    @Res() res: ExpressResponse,
-    @Query('origin') origin?: string,
-    @Query('remember') remember?: string,
-  ) {
-    const frontendOrigin = this.googleAuthService.resolveFrontendOrigin(req, origin);
-    try {
-      const { url } = this.googleAuthService.buildAuthUrl(
-        req,
-        origin,
-        remember === '1' || remember === 'true',
-      );
-      return res.redirect(url);
-    } catch (err: any) {
-      const msg = err?.message || 'No se pudo iniciar con Google.';
-      return res.redirect(`${frontendOrigin}/login/?google_error=${encodeURIComponent(msg)}`);
-    }
-  }
-
-  @SkipThrottle()
-  @Get('google/callback')
-  async googleCallback(
-    @Req() req: ExpressRequest,
-    @Res() res: ExpressResponse,
-    @Query('code') code?: string,
-    @Query('state') state?: string,
-    @Query('error') error?: string,
-  ) {
-    let fallbackOrigin = this.googleAuthService.resolveFrontendOrigin(req);
-    try {
-      if (state) {
-        try {
-          const parsed = this.googleAuthService.parseState(state);
-          fallbackOrigin = this.googleAuthService.resolveFrontendOrigin(req, parsed.origin);
-        } catch {
-          // keep server-derived origin
-        }
-      }
-      if (error) {
-        const msg =
-          error === 'access_denied'
-            ? 'Inicio de sesión con Google cancelado.'
-            : 'Google no autorizó el acceso.';
-        return res.redirect(`${fallbackOrigin}/login/?google_error=${encodeURIComponent(msg)}`);
-      }
-      if (!code || !state) {
-        return res.redirect(
-          `${fallbackOrigin}/login/?google_error=${encodeURIComponent('Respuesta incompleta de Google.')}`,
-        );
-      }
-      const { redirectUrl } = await this.googleAuthService.handleCallback(req, code, state);
-      return res.redirect(redirectUrl);
-    } catch (err: any) {
-      const msg = err?.message || 'No se pudo iniciar sesión con Google.';
-      return res.redirect(`${fallbackOrigin}/login/?google_error=${encodeURIComponent(msg)}`);
-    }
-  }
-
-  @Throttle({ default: { limit: 30, ttl: 900000 } })
-  @Post('google/exchange')
-  googleExchange(@Body('code') code: string) {
-    return this.googleAuthService.exchangeCode(code);
   }
 
   // ── Verify Password ───────────────────────────────────────────────────────
