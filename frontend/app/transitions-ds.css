@@ -1,0 +1,301 @@
+/* ==========================================================================
+   transitions.dev (transitions-ds + transitions-polish)
+   Global motion token scale, Radix/shadcn data-slot adapters, and GPU-first
+   asymmetric open/close choreography with prefers-reduced-motion support.
+   ========================================================================== */
+
+:root {
+  /* ── Primitive scale ──────────────────────────────────────────────────── */
+  --duration-stagger: 40ms;
+  --duration-micro: 80ms;
+  --duration-quick: 150ms;
+  --duration-fast: 250ms;
+  --duration-medium: 350ms;
+  --duration-slow: 400ms;
+  --duration-very-slow: 500ms;
+
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: ease-in-out;
+  --ease-out: ease-out;
+  --ease-linear: linear;
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --ease-bounce-strong: cubic-bezier(0.34, 3.85, 0.64, 1);
+
+  --distance-micro: 4px;
+  --distance-small: 6px;
+  --distance-base: 8px;
+  --distance-medium: 12px;
+  --distance-large: 30px;
+
+  --scale-large: 0.96;
+  --scale-medium: 0.97;
+  --scale-small: 0.98;
+  --scale-tiny: 0.99;
+
+  --blur-small: 2px;
+  --blur-medium: 3px;
+  --blur-large: 8px;
+
+  /* ── Semantic motion tokens (--motion-*) ──────────────────────────────── */
+  --motion-hover-in: 120ms;
+  --motion-hover-out: 200ms;
+  --motion-press: var(--duration-micro);
+  --motion-release: var(--duration-quick);
+  --motion-press-scale: 0.97;
+  --motion-press-scale-icon: 0.95;
+
+  --motion-overlay-enter: var(--duration-fast);   /* 250ms */
+  --motion-overlay-exit: var(--duration-quick);   /* 150ms */
+  --motion-sheet-enter: var(--duration-slow);     /* 400ms */
+  --motion-sheet-exit: var(--duration-fast);      /* 250ms */
+  --motion-toast-enter: var(--duration-medium);   /* 350ms */
+  --motion-toast-exit: var(--duration-fast);      /* 250ms */
+
+  --motion-swap: var(--duration-quick);
+  --motion-swap-icon: var(--duration-fast);
+  --motion-slide: var(--duration-fast);
+  --motion-collapse: var(--duration-fast);
+
+  --motion-list-enter: var(--duration-fast);
+  --motion-list-exit: var(--duration-quick);
+  --motion-list-collapse: 200ms;
+  --motion-stagger: var(--duration-stagger);
+
+  --motion-indicator-in: var(--duration-quick);
+  --motion-indicator-out: 100ms;
+  --motion-feedback-delay: 300ms;
+  --motion-feedback-min: 500ms;
+
+  --motion-ease: var(--ease-smooth-out);
+  --motion-ease-exit: var(--motion-ease);
+  --motion-ease-swap: ease-in-out;
+  --motion-ease-pop: var(--ease-bounce);
+  --motion-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-distance-enter: var(--distance-micro);
+  --motion-blur-swap: var(--blur-small);
+}
+
+/* ── Radix / shadcn Overlay Adapters (Dialog, AlertDialog, Dropdown, Popover, Select) ── */
+.t-rx-overlay,
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"],
+[data-slot="popover-content"],
+[data-slot="select-content"],
+[data-slot="hover-card-content"],
+[data-slot="dialog-content"],
+[data-slot="alert-dialog-content"] {
+  --t-rx-scale-in: var(--scale-medium);
+  --t-rx-scale-out: var(--scale-tiny);
+  will-change: transform, opacity;
+}
+
+[data-slot="dialog-content"],
+[data-slot="alert-dialog-content"] {
+  --t-rx-scale-in: var(--scale-large);
+  --t-rx-scale-out: var(--scale-large);
+}
+
+.t-rx-overlay[data-state="open"],
+[data-slot="dropdown-menu-content"][data-state="open"],
+[data-slot="dropdown-menu-sub-content"][data-state="open"],
+[data-slot="popover-content"][data-state="open"],
+[data-slot="select-content"][data-state="open"],
+[data-slot="hover-card-content"][data-state="open"],
+[data-slot="dialog-content"][data-state="open"],
+[data-slot="alert-dialog-content"][data-state="open"] {
+  animation: t-rx-in var(--motion-overlay-enter) var(--motion-ease) both;
+}
+
+.t-rx-overlay[data-state="closed"],
+[data-slot="dropdown-menu-content"][data-state="closed"],
+[data-slot="dropdown-menu-sub-content"][data-state="closed"],
+[data-slot="popover-content"][data-state="closed"],
+[data-slot="select-content"][data-state="closed"],
+[data-slot="hover-card-content"][data-state="closed"],
+[data-slot="dialog-content"][data-state="closed"],
+[data-slot="alert-dialog-content"][data-state="closed"] {
+  animation: t-rx-out var(--motion-overlay-exit) var(--motion-ease-exit) both;
+}
+
+[data-radix-popper-content-wrapper] > :is(
+  .t-rx-overlay,
+  [data-slot="dropdown-menu-content"],
+  [data-slot="dropdown-menu-sub-content"],
+  [data-slot="popover-content"],
+  [data-slot="select-content"],
+  [data-slot="hover-card-content"]
+) {
+  transform-origin: var(
+    --radix-dropdown-menu-content-transform-origin,
+    var(
+      --radix-popover-content-transform-origin,
+      var(
+        --radix-select-content-transform-origin,
+        var(--radix-hover-card-content-transform-origin, center)
+      )
+    )
+  );
+}
+
+.t-rx-backdrop[data-state="open"],
+[data-slot="dialog-overlay"][data-state="open"],
+[data-slot="alert-dialog-overlay"][data-state="open"],
+[data-slot="sheet-overlay"][data-state="open"] {
+  animation: t-rx-fade-in var(--motion-overlay-enter) var(--motion-ease) both;
+}
+
+.t-rx-backdrop[data-state="closed"],
+[data-slot="dialog-overlay"][data-state="closed"],
+[data-slot="alert-dialog-overlay"][data-state="closed"],
+[data-slot="sheet-overlay"][data-state="closed"] {
+  animation: t-rx-fade-out var(--motion-overlay-exit) var(--motion-ease-exit) both;
+}
+
+/* ── Tooltip (fast delayed enter, instant quiet exit) ─────────────────── */
+[data-slot="tooltip-content"] {
+  transform-origin: var(--radix-tooltip-content-transform-origin, center);
+}
+[data-slot="tooltip-content"][data-state="delayed-open"],
+[data-slot="tooltip-content"][data-state="instant-open"] {
+  animation: t-rx-tooltip-in 150ms var(--ease-out) both;
+}
+[data-slot="tooltip-content"][data-state="closed"] {
+  animation: t-rx-fade-out 50ms var(--ease-out) both;
+}
+
+/* ── Sheet / Drawer (edge slide, asymmetric enter/exit) ───────────────── */
+.t-rx-sheet[data-side="bottom"],
+[data-slot="sheet-content"][data-side="bottom"] { --t-rx-from: 0 100%; }
+.t-rx-sheet[data-side="right"],
+[data-slot="sheet-content"][data-side="right"] { --t-rx-from: 100% 0; }
+.t-rx-sheet[data-side="left"],
+[data-slot="sheet-content"][data-side="left"] { --t-rx-from: -100% 0; }
+.t-rx-sheet[data-side="top"],
+[data-slot="sheet-content"][data-side="top"] { --t-rx-from: 0 -100%; }
+
+.t-rx-sheet[data-state="open"],
+[data-slot="sheet-content"][data-state="open"] {
+  animation: t-rx-sheet-in var(--motion-sheet-enter) var(--motion-ease) both;
+}
+.t-rx-sheet[data-state="closed"],
+[data-slot="sheet-content"][data-state="closed"] {
+  animation: t-rx-sheet-out var(--motion-sheet-exit) var(--motion-ease-exit) both;
+}
+
+/* ── Accordion / Collapsible ──────────────────────────────────────────── */
+.t-rx-collapse,
+[data-slot="accordion-content"],
+[data-slot="collapsible-content"] {
+  overflow: hidden;
+}
+.t-rx-collapse[data-state="open"],
+[data-slot="accordion-content"][data-state="open"],
+[data-slot="collapsible-content"][data-state="open"] {
+  animation: t-rx-expand var(--motion-collapse) var(--motion-ease);
+}
+.t-rx-collapse[data-state="closed"],
+[data-slot="accordion-content"][data-state="closed"],
+[data-slot="collapsible-content"][data-state="closed"] {
+  animation: t-rx-shrink var(--motion-collapse) var(--motion-ease);
+}
+
+/* ── Interactive Button Press & Hover (hover-gated for touch safety) ──── */
+.t-press,
+[data-slot="button"] {
+  transition:
+    scale var(--motion-release) var(--motion-ease),
+    background-color var(--motion-hover-out) ease,
+    color var(--motion-hover-out) ease,
+    border-color var(--motion-hover-out) ease,
+    opacity var(--motion-hover-out) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .t-press:hover:not(:disabled),
+  [data-slot="button"]:hover:not(:disabled) {
+    transition-duration: var(--motion-release), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in);
+  }
+}
+
+.t-press:active:not(:disabled),
+[data-slot="button"]:active:not(:disabled) {
+  scale: var(--motion-press-scale);
+  transition-duration: var(--motion-press), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in);
+}
+
+/* ── Switch smooth elastic thumb travel ───────────────────────────────── */
+[data-slot="switch"] {
+  transition: background-color var(--motion-hover-in) var(--motion-ease);
+}
+[data-slot="switch-thumb"] {
+  transition: transform 240ms var(--ease-bounce);
+}
+
+/* ── Keyframes (GPU-composited only: opacity, scale, translate) ───────── */
+@keyframes t-rx-in {
+  from {
+    opacity: 0;
+    scale: var(--t-rx-scale-in);
+  }
+}
+@keyframes t-rx-out {
+  to {
+    opacity: 0;
+    scale: var(--t-rx-scale-out);
+  }
+}
+@keyframes t-rx-tooltip-in {
+  from {
+    opacity: 0;
+    scale: var(--scale-small);
+  }
+}
+@keyframes t-rx-fade-in {
+  from { opacity: 0; }
+}
+@keyframes t-rx-fade-out {
+  to { opacity: 0; }
+}
+@keyframes t-rx-sheet-in {
+  from { translate: var(--t-rx-from, 100% 0); }
+}
+@keyframes t-rx-sheet-out {
+  to { translate: var(--t-rx-from, 100% 0); }
+}
+@keyframes t-rx-expand {
+  from { height: 0; opacity: 0; }
+  to { height: var(--radix-accordion-content-height, var(--radix-collapsible-content-height)); }
+}
+@keyframes t-rx-shrink {
+  from { height: var(--radix-accordion-content-height, var(--radix-collapsible-content-height)); }
+  to { height: 0; opacity: 0; }
+}
+
+/* ── Accessibility: honor OS Reduced Motion preference everywhere ─────── */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-press-scale: 1;
+    --motion-press-scale-icon: 1;
+    --motion-distance-enter: 0px;
+    --motion-blur-swap: 0px;
+    --motion-ease-pop: var(--motion-ease);
+  }
+  .t-rx-overlay,
+  [data-slot="dropdown-menu-content"],
+  [data-slot="dropdown-menu-sub-content"],
+  [data-slot="popover-content"],
+  [data-slot="select-content"],
+  [data-slot="hover-card-content"],
+  [data-slot="dialog-content"],
+  [data-slot="alert-dialog-content"] {
+    --t-rx-scale-in: 1;
+    --t-rx-scale-out: 1;
+  }
+  [data-slot="sheet-content"][data-state="open"] { animation-name: t-rx-fade-in; }
+  [data-slot="sheet-content"][data-state="closed"] { animation-name: t-rx-fade-out; }
+  [data-slot="accordion-content"][data-state],
+  [data-slot="collapsible-content"][data-state] { animation: none; }
+  .t-press:active,
+  [data-slot="button"]:active { scale: none; }
+  [data-slot="switch-thumb"] { transition: none; }
+}
