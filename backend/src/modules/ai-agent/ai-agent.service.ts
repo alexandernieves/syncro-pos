@@ -1141,6 +1141,7 @@ export class AiAgentService {
             },
           });
 
+          const byId = new Map(existingProducts.map((p) => [p.id, p]));
           const byName = new Map(existingProducts.map((p) => [p.name.trim().toLowerCase(), p]));
           const byBarcode = new Map<string, (typeof existingProducts)[number]>();
           for (const p of existingProducts) {
@@ -1151,6 +1152,8 @@ export class AiAgentService {
 
           let createdCount = 0;
           let updatedCount = 0;
+          let totalUnitsAdded = 0;
+          let computedCostTotal = 0;
           const imageTargets: Array<{ productId: string; query: string }> = [];
 
           for (let idx = 0; idx < Math.min(rawItems.length, 80); idx++) {
@@ -1177,25 +1180,57 @@ export class AiAgentService {
             const minStock = Number.isFinite(Number(raw.minStock)) ? Math.max(0, Number(raw.minStock)) : 5;
             const query = String(raw.imageSearchQuery || cleanName).trim();
 
-            const match = (barcode ? byBarcode.get(barcode) : undefined) || byName.get(cleanName.toLowerCase());
+            if (qty > 0 && parsedCost !== null && parsedCost > 0) {
+              computedCostTotal += qty * parsedCost;
+            }
+
+            const match =
+              (raw.productId ? byId.get(String(raw.productId).trim()) : undefined) ||
+              (barcode ? byBarcode.get(barcode) : undefined) ||
+              byName.get(cleanName.toLowerCase());
+
             if (match) {
-              const firstVariant = match.variants[0];
-              if (firstVariant) {
-                if (finalPrice > 0 || parsedCost !== null) {
+              const targetVariant =
+                (raw.variantId ? match.variants.find((v) => v.id === String(raw.variantId).trim()) : undefined) ||
+                match.variants[0];
+              if (targetVariant) {
+                const nextPrice =
+                  parsedPriceRaw !== null && parsedPriceRaw > 0
+                    ? parsedPriceRaw
+                    : !(Number(targetVariant.price) > 0) && finalPrice > 0
+                      ? finalPrice
+                      : null;
+                if (nextPrice !== null || parsedCost !== null) {
                   await this.prisma.productVariant.update({
-                    where: { id: firstVariant.id },
+                    where: { id: targetVariant.id },
                     data: {
-                      ...(finalPrice > 0 ? { price: finalPrice } : {}),
+                      ...(nextPrice !== null ? { price: nextPrice } : {}),
                       ...(parsedCost !== null ? { cost: parsedCost } : {}),
                     },
                   });
                 }
                 if (qty > 0) {
-                  await this.prisma.inventory.upsert({
-                    where: { variantId_branchId: { variantId: firstVariant.id, branchId: targetBranch } },
+                  const inv = await this.prisma.inventory.upsert({
+                    where: { variantId_branchId: { variantId: targetVariant.id, branchId: targetBranch } },
                     update: { quantity: { increment: qty } },
-                    create: { variantId: firstVariant.id, branchId: targetBranch, quantity: qty },
+                    create: { variantId: targetVariant.id, branchId: targetBranch, quantity: qty },
                   });
+                  await this.prisma.productVariant.update({
+                    where: { id: targetVariant.id },
+                    data: { stock: { increment: qty } },
+                  });
+                  await this.prisma.inventoryMovement.create({
+                    data: {
+                      variantId: targetVariant.id,
+                      branchId: targetBranch,
+                      type: MovementType.IN,
+                      quantity: qty,
+                      reason: 'Ingreso de mercancía por foto (Nubi)',
+                      previousStock: Math.max(0, Math.round(inv.quantity - qty)),
+                      newStock: Math.round(inv.quantity),
+                    },
+                  });
+                  totalUnitsAdded += qty;
                 }
               }
               if (!match.image && query) {
@@ -1232,11 +1267,97 @@ export class AiAgentService {
               },
               userId,
             );
-            byName.set(cleanName.toLowerCase(), { id: created.id, name: created.name, image: created.image, variants: [] });
+            const createdVariant = created.variants?.[0];
+            if (createdVariant && qty > 0) {
+              await this.prisma.inventoryMovement.create({
+                data: {
+                  variantId: createdVariant.id,
+                  branchId: targetBranch,
+                  type: MovementType.IN,
+                  quantity: qty,
+                  reason: 'Ingreso inicial por foto (Nubi)',
+                  previousStock: 0,
+                  newStock: Math.round(qty),
+                },
+              });
+              totalUnitsAdded += qty;
+            }
+            byId.set(created.id, { id: created.id, name: created.name, image: created.image, variants: created.variants ?? [] });
+            byName.set(cleanName.toLowerCase(), { id: created.id, name: created.name, image: created.image, variants: created.variants ?? [] });
             if (query) {
               imageTargets.push({ productId: created.id, query });
             }
             createdCount++;
+          }
+
+          let expenseNote = '';
+          const shouldRecordExpense = action.data?.recordExpense === true;
+          const explicitExpense =
+            action.data?.expenseAmount !== undefined && Number.isFinite(Number(action.data.expenseAmount))
+              ? Number(action.data.expenseAmount)
+              : 0;
+          const expenseUsd = Math.round((explicitExpense > 0 ? explicitExpense : computedCostTotal) * 100) / 100;
+
+          if (shouldRecordExpense && expenseUsd > 0) {
+            const requestedMethod = String(action.data?.paymentMethod || 'CASH_OTHER').toUpperCase();
+            const allowedMethods = new Set(['CASH_DRAWER', 'CASH_OTHER', 'PAGO_MOVIL', 'TRANSFER', 'CARD', 'ZELLE', 'BINANCE', 'OTHER']);
+            let method = allowedMethods.has(requestedMethod) ? requestedMethod : 'CASH_OTHER';
+            let shiftId: string | null = null;
+            if (method === 'CASH_DRAWER') {
+              const openShift = await this.prisma.shift.findFirst({
+                where: { userId, branchId: targetBranch, status: 'OPEN' as any },
+                select: { id: true },
+              });
+              if (openShift) shiftId = openShift.id;
+              else method = 'CASH_OTHER';
+            }
+            const actorUser = userId
+              ? await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true } })
+              : null;
+            const desc = String(action.data?.expenseDescription || 'Compra / ingreso de mercancía por factura').trim().slice(0, 280);
+
+            await this.prisma.$transaction(async (tx) => {
+              const entry = await tx.accountingEntry.create({
+                data: {
+                  description: `Compra de mercancía: ${desc}`,
+                  type: 'EXPENSE',
+                  amount: expenseUsd,
+                  category: 'COMPRA_INVENTARIO',
+                  branchId: targetBranch,
+                  userId,
+                },
+              });
+              await tx.expense.create({
+                data: {
+                  amount: expenseUsd,
+                  category: 'COMPRA_INVENTARIO',
+                  description: desc,
+                  branchId: targetBranch,
+                  businessId,
+                  userId,
+                },
+              });
+              await tx.financeMovement.create({
+                data: {
+                  businessId,
+                  branchId: targetBranch,
+                  userId,
+                  userName: actorUser?.name || null,
+                  type: 'OUT',
+                  category: 'INSUMOS',
+                  amount: expenseUsd,
+                  currency: 'USD',
+                  amountCurrency: expenseUsd,
+                  method,
+                  description: desc,
+                  source: 'NUBI_ARM',
+                  shiftId,
+                  accountingEntryId: entry.id,
+                  status: 'ACTIVE',
+                },
+              });
+            });
+            expenseNote = ` Egreso registrado por $${expenseUsd.toFixed(2)}${shiftId ? ' (descontado de la caja abierta)' : ''}.`;
           }
 
           await this.productsService.invalidateProductsCache(businessId);
@@ -1255,16 +1376,17 @@ export class AiAgentService {
           }
 
           const parts: string[] = [];
-          if (createdCount > 0) parts.push(`${createdCount} producto(s) nuevos creados`);
-          if (updatedCount > 0) parts.push(`${updatedCount} existente(s) actualizados con nuevo stock`);
+          if (createdCount > 0) parts.push(`${createdCount} producto(s) nuevos`);
+          if (updatedCount > 0) parts.push(`${updatedCount} existente(s) repuestos`);
+          if (totalUnitsAdded > 0) parts.push(`+${totalUnitsAdded} unidades en inventario`);
           const imgNote = bgTargets.length
-            ? `Descargué ${foundInline} foto(s) de internet y estoy completando las otras ${bgTargets.length} en segundo plano.`
+            ? ` Descargué ${foundInline} foto(s) y estoy completando ${bgTargets.length} en segundo plano.`
             : foundInline > 0
-              ? `También asigné ${foundInline} foto(s) de internet automáticamente.`
+              ? ` También asigné ${foundInline} foto(s) de internet.`
               : '';
           return {
             success: true,
-            message: `✅ Listo: ${parts.join(' y ') || 'catálogo procesado'}. ${imgNote}`.trim(),
+            message: `✅ Listo: ${parts.join(', ') || 'catálogo procesado'}.${expenseNote}${imgNote}`.trim(),
           };
         }
         case 'edit_product': {
@@ -2214,19 +2336,25 @@ Si el usuario pide VINCULAR UN CÓDIGO DE BARRAS NUEVO o diferente a un producto
 
 Tipos de acción disponibles: "register_expense", "register_income", "create_purchase_order", "close_shift", "create_category", "create_supplier", "create_product", "bulk_create_products", "edit_product", "delete_product", "reconcile_inventory", "restock_product", "link_barcode", "create_sale", "create_client", "edit_client", "register_client_payment", "sync_bcv_rate", "navigate"
 
-Si el usuario adjunta una FOTO de una factura de proveedor, nota de entrega, cuaderno, estante o lista con VARIOS productos (ej: "registra estos productos", "carga este inventario", "agrega esta lista"):
+Si el usuario adjunta una FOTO de una factura de proveedor, nota de entrega, cuaderno, estante o lista con VARIOS productos (ej: "registra estos productos", "ingresa esta mercancía", "llegaron estos six packs", "carga esta factura"):
 - Extrae TODOS los productos visibles en un solo bloque \`\`\`action\`\`\` de tipo "bulk_create_products".
-- Si la foto solo muestra COSTO unitario (factura de compra), coloca ese valor en "cost" y calcula "price" sugerido con +30% de ganancia (a menos que el usuario pida otro margen). Si la foto muestra precios de venta al público, colócalos en "price".
-- Si los montos en la imagen están en Bolívares (Bs/VES), divídelos entre la tasa BCV actual del negocio para guardarlos en USD.
-- Incluye siempre "imageSearchQuery" descriptivo en español con marca/presentación para buscarle foto de internet automáticamente a cada producto.
+- PRODUCTOS EXISTENTES: si el artículo de la foto corresponde a un producto que YA está en el Inventario del contexto (aunque venga abreviado en la factura, ej. "COCA COLA 6PK" -> "Refresco Coca-Cola"), incluye su "productId" y "variantId" reales para sumar stock en lugar de duplicar.
+- CONVERSIÓN DE PAQUETES / SIX-PACKS / BULTOS: si el comercio vende por unidad individual y la factura viene por paquetes (ej. "5 six packs" = 30 unidades, "2 cajas x 24" = 48 unidades, "3 bultos x 12" = 36), pon en "stock" el TOTAL DE UNIDADES sueltas y calcula "cost" por unidad (costo total ÷ total de unidades).
+- Si la foto solo muestra COSTO unitario (factura de compra), coloca ese valor en "cost" y calcula "price" sugerido con +30% de ganancia (o conserva el precio actual si ya existe el producto, salvo que pidan cambiarlo). Si los montos vienen en Bolívares (Bs/VES), divídelos entre la tasa BCV del negocio para guardarlos en USD.
+- EGRESO DE COMPRA DE MERCANCÍA: si el usuario pide registrar el ingreso de mercancía de una factura pagada / gasto / egreso ("ingresa esta mercancía y anota el gasto", "llegó esta factura y se pagó de caja/pago móvil", "registra ingreso y egreso"), pon "recordExpense": true, "expenseAmount": monto total de la factura en USD, "paymentMethod": "CASH_DRAWER" (si salió de la caja/gaveta), "PAGO_MOVIL", "TRANSFER", "ZELLE", "BINANCE", "CARD" o "CASH_OTHER", y "expenseDescription": breve detalle (ej: "Factura proveedor Coca-Cola"). Si solo está cargando catálogo inicial sin pago de caja hoy, deja "recordExpense": false.
+- Incluye siempre "imageSearchQuery" descriptivo en español con marca/presentación para buscar foto de internet si es producto nuevo sin imagen.
 \`\`\`action
 {
   "type": "bulk_create_products",
-  "label": "Registrar 3 productos desde imagen",
+  "label": "Ingresar mercancía desde factura",
   "autoExecute": true,
   "data": {
+    "recordExpense": true,
+    "expenseAmount": 45.00,
+    "paymentMethod": "CASH_OTHER",
+    "expenseDescription": "Compra 5 six packs Coca-Cola según factura",
     "items": [
-      { "name": "Harina PAN 1 kg", "price": 1.30, "cost": 1.00, "stock": 20, "imageSearchQuery": "Harina PAN 1kg empaque" }
+      { "productId": "uuid-si-ya-existe-o-null", "variantId": "uuid-si-ya-existe-o-null", "name": "Refresco Coca-Cola", "price": 1.50, "cost": 1.15, "stock": 30, "imageSearchQuery": "Refresco Coca-Cola" }
     ]
   }
 }
