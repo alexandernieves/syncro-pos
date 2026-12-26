@@ -1,19 +1,19 @@
 {
-  "name": "Syncro Soporte",
-  "short_name": "SyncroChat",
-  "description": "Mensajería en tiempo real con Soporte Syncro CRM",
+  "name": "Nubi",
+  "short_name": "Nubi",
+  "description": "Tu asistente y punto de venta inteligente",
   "start_url": "/dashboard/soporte?pwa=true",
   "display": "standalone",
   "background_color": "#09090b",
   "theme_color": "#09090b",
   "icons": [
     {
-      "src": "/syncro.png",
+      "src": "/finance-nubi-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/syncro.png",
+      "src": "/finance-nubi-512.png",
       "sizes": "512x512",
       "type": "image/png"
     }

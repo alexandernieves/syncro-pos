@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Punto de venta | Syncro",
+  title: "Punto de venta | Nubi",
   description: "Terminal de venta de alta disponibilidad",
 };
 

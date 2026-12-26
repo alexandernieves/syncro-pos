@@ -84,7 +84,7 @@ function createWindow() {
     height: 860,
     minWidth: 1024,
     minHeight: 640,
-    title: 'Syncro POS',
+    title: 'Nubi',
     icon: path.join(__dirname, '../build/icon.png'),
     backgroundColor: '#0b0b0c',
     show: false,
@@ -110,10 +110,10 @@ function createWindow() {
     if (!hiddenHintShown && process.platform === 'win32' && tray) {
       hiddenHintShown = true;
       tray.displayBalloon({
-        title: 'Syncro sigue abierto',
+        title: 'Nubi sigue abierto',
         content: gymBridge.running()
           ? 'El lector facial sigue conectado y te avisaremos de mensajes nuevos. Para volver, haz clic en este ícono junto al reloj.'
-          : 'Te avisaremos de mensajes nuevos. Para volver a Syncro, haz clic en este ícono junto al reloj.',
+          : 'Te avisaremos de mensajes nuevos. Para volver a Nubi, haz clic en este ícono junto al reloj.',
         iconType: 'info',
       });
     }
@@ -259,7 +259,7 @@ function ensureWaWindow() {
     height: 760,
     minWidth: 760,
     minHeight: 540,
-    title: 'WhatsApp Web · Syncro POS',
+    title: 'WhatsApp Web · Nubi',
     icon: path.join(__dirname, '../build/icon.png'),
     backgroundColor: '#111b21',
     webPreferences: {
@@ -521,7 +521,7 @@ async function startUpdate() {
     if (isMac) {
       const current = macAppPath();
       if (!current) {
-        dialog.showMessageBox(win, { type: 'warning', message: 'No se puede actualizar desde aquí', detail: 'Mueve Syncro POS a la carpeta Aplicaciones y ábrela desde ahí.' });
+        dialog.showMessageBox(win, { type: 'warning', message: 'No se puede actualizar desde aquí', detail: 'Mueve Nubi a la carpeta Aplicaciones y ábrela desde ahí.' });
         return;
       }
       swapMac(current, await downloadMac(available));
@@ -578,7 +578,7 @@ async function buildMenu() {
   const template = [
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     {
-      label: 'Syncro',
+      label: 'Nubi',
       submenu: [
         { label: 'Cambiar servidor…', click: () => showSetup('server') },
         {
@@ -674,13 +674,13 @@ function updateTray() {
   if (!tray) {
     const icon = nativeImage.createFromPath(path.join(__dirname, '../build/icon.png')).resize({ width: 18, height: 18 });
     tray = new Tray(icon);
-    tray.setToolTip(gymBridge.running() ? 'Syncro POS · lector facial' : 'Syncro POS');
+    tray.setToolTip(gymBridge.running() ? 'Nubi · lector facial' : 'Nubi');
     tray.on('click', showWindow);
   }
   tray.setContextMenu(Menu.buildFromTemplate([
     ...(gymBridge.running() ? [{ label: gymBridge.label(), enabled: false }, { type: 'separator' }] : []),
-    { label: 'Abrir Syncro', click: showWindow },
-    { label: 'Salir de Syncro', click: confirmQuit },
+    { label: 'Abrir Nubi', click: showWindow },
+    { label: 'Salir de Nubi', click: confirmQuit },
   ]));
 }
 

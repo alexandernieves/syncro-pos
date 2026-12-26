@@ -1,9 +1,9 @@
 {
   "name": "syncro-desktop",
-  "productName": "Syncro POS",
-  "version": "1.5.8",
-  "description": "Syncro desktop app: opens the business's Syncro server and prints tickets directly",
-  "author": "Syncro",
+  "productName": "Nubi",
+  "version": "1.5.9",
+  "description": "Nubi desktop app: opens the business's Nubi server and prints tickets directly",
+  "author": "Nubi",
   "private": true,
   "main": "src/main.js",
   "syncro": {
@@ -27,7 +27,7 @@
   },
   "build": {
     "appId": "com.syncro.pos",
-    "productName": "Syncro POS",
+    "productName": "Nubi",
     "asar": true,
     "directories": {
       "output": "dist",
@@ -54,7 +54,7 @@
     },
     "win": {
       "icon": "build/icon.ico",
-      "artifactName": "Syncro-POS-Setup-${version}.${ext}",
+      "artifactName": "Nubi-Setup-${version}.${ext}",
       "target": [
         {
           "target": "nsis",
@@ -73,16 +73,16 @@
       "uninstallerIcon": "build/icon.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Syncro POS"
+      "shortcutName": "Nubi"
     },
     "mac": {
       "icon": "build/icon.png",
       "category": "public.app-category.business",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Syncro usa el micrófono para hablar con el equipo de Syncro durante la asistencia en vivo.",
-        "NSAppleEventsUsageDescription": "Durante la asistencia en vivo que tú aceptas, Syncro usa System Events para escribir en tu computadora por el equipo de Syncro."
+        "NSMicrophoneUsageDescription": "Nubi usa el micrófono para hablar con el equipo de soporte durante la asistencia en vivo.",
+        "NSAppleEventsUsageDescription": "Durante la asistencia en vivo que tú aceptas, Nubi usa System Events para escribir en tu computadora."
       },
-      "artifactName": "Syncro-POS-${version}-${arch}.${ext}",
+      "artifactName": "Nubi-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",

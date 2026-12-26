@@ -35,11 +35,12 @@ const caveat = Caveat({
 });
 
 export const metadata: Metadata = {
-  title: "Syncro CRM",
-  description: "Sistema de gestión y auditoría comercial premium.",
+  title: "Nubi",
+  description: "Tu asistente y punto de venta inteligente.",
   manifest: "/manifest.json",
   icons: {
-    icon: "/syncro.png",
+    icon: "/finance-nubi-512.png",
+    apple: "/finance-nubi-apple.png",
   },
   other: {
     google: "notranslate",

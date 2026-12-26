@@ -101,5 +101,5 @@ export function DesktopVersion({ className }: { className?: string }) {
     bridge()?.updateStatus?.().then((s) => s?.current && setVersion(s.current)).catch(() => {});
   }, []);
   if (!version) return null;
-  return <p className={cn("px-2 pb-1 text-[10px] text-muted-foreground/80 tabular-nums group-data-[collapsible=icon]:hidden", className)}>Syncro POS v{version}</p>;
+  return <p className={cn("px-2 pb-1 text-[10px] text-muted-foreground/80 tabular-nums group-data-[collapsible=icon]:hidden", className)}>Nubi v{version}</p>;
 }
