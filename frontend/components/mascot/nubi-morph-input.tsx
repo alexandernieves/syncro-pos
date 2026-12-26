@@ -961,11 +961,15 @@ export function NubiMorphInput({
             <span className="pointer-events-none absolute left-9 top-1 h-1.5 w-28 rounded-full bg-white/90 blur-[1.5px]" />
 
             <motion.div
-              initial={{ scaleX: 0.28, scaleY: 0.85 }}
-              animate={{ scaleX: 1, scaleY: 1 }}
-              exit={{ scaleX: 0.22, scaleY: 0.85 }}
-              transition={{ type: "spring", stiffness: 290, damping: 27 }}
-              style={{ transformOrigin: onRightSide ? "right center" : "left center" }}
+              initial={{ clipPath: "inset(0 48% 0 48%)" }}
+              animate={{
+                clipPath: "inset(0 0% 0 0%)",
+                transition: { duration: 0.2, delay: 0.08, ease: [0.16, 1, 0.3, 1] },
+              }}
+              exit={{
+                clipPath: "inset(0 50% 0 50%)",
+                transition: { duration: 0.08, ease: "easeIn" },
+              }}
               className="flex items-end gap-1.5"
             >
               {/* Vertically centered drag handle */}
