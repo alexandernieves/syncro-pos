@@ -4,18 +4,24 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  IconArrowLeft,
   IconCheck,
   IconCopy,
+  IconDeviceMobile,
   IconGripVertical,
   IconLoader2,
   IconMicrophone,
   IconPaperclip,
   IconPlayerStop,
+  IconQrcode,
+  IconRefresh,
   IconSend,
   IconTrash,
+  IconUpload,
   IconVolume,
   IconX,
 } from "@tabler/icons-react";
+import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -150,6 +156,21 @@ export function NubiMorphInput({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
 
+  // Desktop QR mobile camera attachment dropdown
+  const isElectronDesktop =
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { electron?: { isDesktop?: boolean } }).electron?.isDesktop || "electron" in window);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [attachView, setAttachView] = useState<"menu" | "qr">("menu");
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [qrSession, setQrSession] = useState<{
+    token: string;
+    businessName: string;
+    branchName: string;
+    expiresAt: number;
+  } | null>(null);
+
   const wrapperRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -174,6 +195,9 @@ export function NubiMorphInput({
       }, 240);
       return () => window.clearTimeout(t);
     }
+    setAttachMenuOpen(false);
+    setAttachView("menu");
+    setQrSession(null);
     return undefined;
   }, [open]);
 
@@ -502,10 +526,11 @@ export function NubiMorphInput({
   };
 
   const sendCommand = useCallback(
-    async (rawText?: string) => {
+    async (rawText?: string, overrideImage?: string | null) => {
+      const attachedImg = overrideImage !== undefined ? overrideImage : imagePreview;
       const text =
         (rawText ?? input).trim() ||
-        (imagePreview
+        (attachedImg
           ? "Analiza esta imagen. Si ves productos, una factura, nota de entrega o lista de precios, regístralos automáticamente en el sistema con sus fotos de internet; si es otro documento, dime o ejecuta lo que corresponda en Syncro."
           : "");
       if (!text || busy) return;
@@ -516,7 +541,6 @@ export function NubiMorphInput({
         return;
       }
 
-      const attachedImg = imagePreview;
       if (!rawText) {
         setInput("");
         setAreaHeight(MIN_TEXTAREA_H);
@@ -652,6 +676,97 @@ export function NubiMorphInput({
     },
     [busy, imagePreview, input, pathname, router, sessionId],
   );
+
+  const startQrCapture = useCallback(async () => {
+    const { token, branchId } = getAuth();
+    if (!token) {
+      toast.error("Inicia sesión nuevamente para usar el código QR.");
+      return;
+    }
+    setAttachView("qr");
+    setQrLoading(true);
+    setQrError(null);
+    setQrSession(null);
+    try {
+      const res = await fetch(`${API_URL}/ai-agent/mobile-capture/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ branchId: branchId || undefined }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.token) {
+        throw new Error(data?.message || "No se pudo generar el código QR.");
+      }
+      setQrSession({
+        token: data.token,
+        businessName: data.businessName || "Mi Negocio",
+        branchName: data.branchName || "Sucursal Principal",
+        expiresAt: data.expiresAt || Date.now() + 10 * 60_000,
+      });
+    } catch (err: any) {
+      setQrError(err?.message || "No se pudo generar el código QR.");
+    } finally {
+      setQrLoading(false);
+    }
+  }, []);
+
+  // Poll for phone camera photo while QR dropdown is visible
+  useEffect(() => {
+    if (!open || !attachMenuOpen || attachView !== "qr" || !qrSession?.token) return;
+    let alive = true;
+    const poll = async () => {
+      const { token } = getAuth();
+      if (!token) return;
+      try {
+        const res = await fetch(
+          `${API_URL}/ai-agent/mobile-capture/session/${encodeURIComponent(qrSession.token)}`,
+          {
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${token}` },
+          },
+        );
+        if (!alive) return;
+        if (res.status === 404) {
+          setQrError("El código QR venció. Toca regenerar.");
+          setQrSession(null);
+          return;
+        }
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!alive) return;
+        if (data?.status === "uploaded" && data?.imageDataUrl) {
+          setAttachMenuOpen(false);
+          setAttachView("menu");
+          setQrSession(null);
+          playUiSound("options");
+          toast.success("Foto recibida desde tu teléfono");
+          const promptText = String(data.prompt || "").trim();
+          if (data.autoSend !== false) {
+            void sendCommand(
+              promptText || "Registra estos productos en el inventario",
+              data.imageDataUrl,
+            );
+          } else {
+            setImagePreview(data.imageDataUrl);
+            if (promptText) {
+              setInput(promptText);
+              window.setTimeout(syncTextareaHeight, 0);
+            }
+          }
+        }
+      } catch {
+        // transient network error; retry on next tick
+      }
+    };
+    const id = window.setInterval(() => void poll(), 1200);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [open, attachMenuOpen, attachView, qrSession?.token, sendCommand, syncTextareaHeight]);
 
   const handleConfirmAction = async (msg: MorphMessage) => {
     if (!msg.action) return;
@@ -1059,9 +1174,32 @@ export function NubiMorphInput({
 
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  title="Adjuntar o pegar imagen (Cmd+V)"
-                  className="flex size-8 items-center justify-center rounded-full text-stone-500 transition hover:bg-white/80 hover:text-stone-800"
+                  onClick={() => {
+                    if (isElectronDesktop) {
+                      playUiSound("options");
+                      setAttachMenuOpen((v) => {
+                        const next = !v;
+                        if (next) {
+                          setAttachView("menu");
+                          setQrError(null);
+                        }
+                        return next;
+                      });
+                    } else {
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  title={
+                    isElectronDesktop
+                      ? "Adjuntar foto (PC o QR desde celular)"
+                      : "Adjuntar o pegar imagen (Cmd+V)"
+                  }
+                  className={cn(
+                    "flex size-8 items-center justify-center rounded-full transition",
+                    attachMenuOpen
+                      ? "bg-primary/15 text-primary"
+                      : "text-stone-500 hover:bg-white/80 hover:text-stone-800",
+                  )}
                 >
                   <IconPaperclip size={16} />
                 </button>
@@ -1108,6 +1246,152 @@ export function NubiMorphInput({
               </div>
             )}
           </motion.div>
+
+          {/* Desktop attachment dropdown + live mobile camera QR inside the same popover */}
+          {attachMenuOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: openBelow ? -6 : 6, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              style={{
+                position: "fixed",
+                left: Math.max(
+                  12,
+                  Math.min(
+                    vw - (attachView === "qr" ? 264 : 236) - 12,
+                    left + pillW - (attachView === "qr" ? 264 : 236),
+                  ),
+                ),
+                width: attachView === "qr" ? 264 : 236,
+                ...(openBelow ? { top: top + capsuleH + 8 } : { bottom: vh - top + 8 }),
+                pointerEvents: "auto",
+                zIndex: 70,
+                background:
+                  "radial-gradient(125% 155% at 25% 0%, rgba(255,255,255,0.97) 0%, rgba(247,249,252,0.94) 60%, rgba(235,240,247,0.92) 100%)",
+                boxShadow:
+                  "0 0 0 1px rgba(255,255,255,0.96), 0 14px 32px -10px rgba(15,23,42,0.22), inset 0 1.5px 2px rgba(255,255,255,0.99)",
+              }}
+              className="rounded-2xl p-2 text-stone-800 backdrop-blur-2xl"
+            >
+              {attachView === "menu" ? (
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-stone-700 transition hover:bg-white/90 hover:text-stone-900"
+                  >
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-stone-600">
+                      <IconUpload size={15} />
+                    </span>
+                    <span>Subir desde esta PC</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound("tick");
+                      void startQrCapture();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-stone-800 transition hover:bg-primary/10 hover:text-primary"
+                  >
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                      <IconQrcode size={15} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate">Tomar foto con celular</div>
+                      <div className="text-[10px] font-normal text-stone-500">Generar código QR</div>
+                    </div>
+                  </button>
+                </div>
+              ) : (
+                <div className="p-1.5">
+                  <div className="mb-2 flex items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachView("menu");
+                        setQrSession(null);
+                      }}
+                      className="rounded-full p-1 text-stone-500 hover:bg-white hover:text-stone-800"
+                      title="Volver"
+                    >
+                      <IconArrowLeft size={14} />
+                    </button>
+                    <span className="flex items-center gap-1 text-[11px] font-bold text-stone-800">
+                      <IconDeviceMobile size={13} className="text-primary" />
+                      Cámara móvil Nubi
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachMenuOpen(false);
+                        setQrSession(null);
+                      }}
+                      className="rounded-full p-1 text-stone-400 hover:bg-white hover:text-stone-700"
+                      title="Cerrar"
+                    >
+                      <IconX size={13} />
+                    </button>
+                  </div>
+
+                  {qrLoading ? (
+                    <div className="flex h-[180px] flex-col items-center justify-center gap-2 text-xs text-stone-500">
+                      <IconLoader2 size={20} className="animate-spin text-primary" />
+                      <span>Generando QR...</span>
+                    </div>
+                  ) : qrError || !qrSession ? (
+                    <div className="flex h-[180px] flex-col items-center justify-center gap-2 px-2 text-center">
+                      <p className="text-xs font-medium text-rose-600">
+                        {qrError || "No se pudo generar el QR."}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void startQrCapture()}
+                        className="inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-primary/90"
+                      >
+                        <IconRefresh size={13} /> Reintentar
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center text-center">
+                      <div className="rounded-2xl bg-white p-2.5 shadow-inner ring-1 ring-stone-200/80">
+                        <QRCodeSVG
+                          value={`${typeof window !== "undefined" ? window.location.origin : ""}/nubi-cam/?t=${encodeURIComponent(qrSession.token)}`}
+                          size={156}
+                          level="M"
+                          includeMargin={false}
+                        />
+                      </div>
+                      <p className="mt-2 max-w-full truncate text-[11px] font-semibold text-stone-800">
+                        {qrSession.businessName} · {qrSession.branchName}
+                      </p>
+                      <p className="mt-0.5 text-[10.5px] leading-snug text-stone-500">
+                        Escanea con tu teléfono para cargar inventario, sumar stock o conteo físico
+                      </p>
+                      <div className="mt-2 flex w-full items-center justify-between gap-2 border-t border-stone-200/70 pt-2 text-[10px] text-stone-500">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
+                          <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+                          Esperando foto...
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void startQrCapture()}
+                          className="inline-flex items-center gap-1 font-medium text-stone-600 hover:text-stone-900"
+                          title="Generar nuevo QR"
+                        >
+                          <IconRefresh size={11} /> Nuevo
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </motion.div>
+          )}
         </div>
       )}
     </AnimatePresence>

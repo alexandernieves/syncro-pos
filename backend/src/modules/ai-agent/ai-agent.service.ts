@@ -377,7 +377,10 @@ export class AiAgentService {
           );
           if (execRes.success) {
             autoExecuted = true;
-            if (action.type === 'bulk_create_products' && execRes.message) {
+            if (
+              ['bulk_create_products', 'restock_product', 'reconcile_inventory'].includes(action.type) &&
+              execRes.message
+            ) {
               finalMessage = execRes.message;
               await this.prisma.aiChatMessage
                 .update({ where: { id: savedMessage.id }, data: { content: finalMessage } })
@@ -754,34 +757,47 @@ export class AiAgentService {
 
       switch (action.type) {
         case 'reconcile_inventory': {
-          const { items } = action.data;
+          const targetBranch = await this.resolveActionBranchId(businessId, branchId);
+          const items = Array.isArray(action.data?.items) ? action.data.items : [];
+          if (!items.length) throw new Error('No se indicaron artículos para el conteo físico.');
 
+          let adjustedCount = 0;
           await this.prisma.$transaction(async (tx) => {
             for (const item of items) {
+              const qty = Number(item?.quantity);
+              if (!item?.variantId || !Number.isFinite(qty) || qty < 0) continue;
+
+              const owned = await tx.productVariant.findFirst({
+                where: { id: item.variantId, product: { businessId } },
+                select: { id: true },
+              });
+              if (!owned) continue;
+
               const currentInv = await tx.inventory.findUnique({
-                where: { variantId_branchId: { variantId: item.variantId, branchId } }
+                where: { variantId_branchId: { variantId: item.variantId, branchId: targetBranch } }
               });
 
               const currentQty = currentInv?.quantity || 0;
-              const diff = item.quantity - currentQty;
+              const diff = qty - currentQty;
+              adjustedCount++;
 
               if (diff === 0) continue;
 
               await tx.inventory.upsert({
-                where: { variantId_branchId: { variantId: item.variantId, branchId } },
-                update: { quantity: item.quantity },
-                create: { variantId: item.variantId, branchId, quantity: item.quantity }
+                where: { variantId_branchId: { variantId: item.variantId, branchId: targetBranch } },
+                update: { quantity: qty },
+                create: { variantId: item.variantId, branchId: targetBranch, quantity: qty }
               });
 
               await tx.inventoryMovement.create({
                 data: {
                   variantId: item.variantId,
-                  branchId,
+                  branchId: targetBranch,
                   type: 'ADJUSTMENT',
                   quantity: diff,
-                  reason: 'audit',
+                  reason: 'Conteo físico / auditoría (Nubi)',
                   previousStock: currentQty,
-                  newStock: item.quantity
+                  newStock: qty
                 }
               });
 
@@ -792,13 +808,15 @@ export class AiAgentService {
             }
           });
 
+          await this.productsService.invalidateProductsCache(businessId);
+
           if (msgId) {
             await this.prisma.aiChatMessage.update({
               where: { id: msgId },
               data: { actionConfirmed: true }
             });
           }
-          return { success: true, message: `✅ Auditoría de inventario finalizada con éxito. ${items.length} artículos conciliados.` };
+          return { success: true, message: `✅ Conteo físico / auditoría finalizada con éxito. ${adjustedCount || items.length} artículos conciliados.` };
         }
         case 'register_expense': {
           const [accountingEntry, expense] = await this.prisma.$transaction([
@@ -2293,12 +2311,13 @@ Si te pide buscar una imagen en internet para el producto, incluye "imageSearchQ
 }
 \`\`\`
 
-Si el usuario reporta el conteo físico de inventario para hacer una conciliación/auditoría (ej: "conté 15 unidades de topper torta y 8 de jarra, finaliza la auditoría"):
+Si el usuario reporta el conteo físico de inventario (por texto o adjuntando una FOTO de hoja de conteo/cuaderno/estante) para hacer una conciliación/auditoría (ej: "conté 15 unidades de topper torta y 8 de jarra, finaliza la auditoría" o "toma estas cantidades como conteo físico"):
 Busca los UUIDs (ID) exactos de las variantes del Inventario correspondientes. Incluye el nombre (name) del producto para mostrar en la interfaz de confirmación.
 \`\`\`action
 {
   "type": "reconcile_inventory",
   "label": "Auditoría de inventario: Topper Torta (15 uds), Jarra (8 uds)",
+  "autoExecute": true,
   "data": {
     "items": [
       { "variantId": "uuid-de-la-variante-1", "quantity": 15, "name": "Topper Torta" },
@@ -2308,12 +2327,13 @@ Busca los UUIDs (ID) exactos de las variantes del Inventario correspondientes. I
 }
 \`\`\`
 
-Si el usuario reporta que LLEGÓ MERCANCÍA o quiere REPONER / SUMAR STOCK (ej: "entraron 24 aguas minerales", "llegaron 10 cajas", o pega foto de nota de entrega / factura de proveedor):
-NO uses "edit_product" porque "edit_product" reemplaza el stock; usa "restock_product" para SUMAR al inventario existente y registrar el kardex:
+Si el usuario reporta que LLEGÓ MERCANCÍA o quiere REPONER / SUMAR STOCK (ej: "entraron 24 aguas minerales", "llegaron 10 cajas", o adjunta FOTO de nota de entrega / lista pidiendo sumar stock al inventario existente):
+NO uses "edit_product" porque "edit_product" reemplaza el stock; si todos los productos ya existen en el Inventario del contexto usa "restock_product" para SUMAR al inventario existente y registrar el kardex (y si hay productos nuevos o precios por crear, usa "bulk_create_products"):
 \`\`\`action
 {
   "type": "restock_product",
   "label": "Ingreso de mercancía: Agua Mineral (+24 uds)",
+  "autoExecute": true,
   "data": {
     "items": [
       { "variantId": "uuid-de-la-variante", "quantity": 24, "name": "Agua Mineral" }

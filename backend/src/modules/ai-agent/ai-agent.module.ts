@@ -1,6 +1,8 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { AiAgentController } from './ai-agent.controller';
+import { MobileCaptureController } from './mobile-capture.controller';
 import { AiAgentService } from './ai-agent.service';
+import { MobileCaptureService } from './mobile-capture.service';
 import { EmbeddingsService } from './embeddings.service';
 import { VoiceBiometricsService } from './voice-biometrics.service';
 import { NubiDigitalWorkerService } from './nubi-digital-worker.service';
@@ -22,8 +24,8 @@ import { WhatsAppModule } from '../whatsapp/whatsapp.module';
     SettingsModule,
     forwardRef(() => WhatsAppModule),
   ],
-  controllers: [AiAgentController],
-  providers: [AiAgentService, EmbeddingsService, VoiceBiometricsService, NubiDigitalWorkerService],
-  exports: [AiAgentService, VoiceBiometricsService, NubiDigitalWorkerService],
+  controllers: [AiAgentController, MobileCaptureController],
+  providers: [AiAgentService, MobileCaptureService, EmbeddingsService, VoiceBiometricsService, NubiDigitalWorkerService],
+  exports: [AiAgentService, MobileCaptureService, VoiceBiometricsService, NubiDigitalWorkerService],
 })
 export class AiAgentModule {}
