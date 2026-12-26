@@ -14,6 +14,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { StorefrontService } from './storefront.service';
 import type { CreateOrderInput } from './storefront.service';
 import { ProductImporterService } from './product-importer.service';
+import { assertPrivilege } from '../../common/access';
 
 /**
  * Syncro Shop API.
@@ -178,10 +179,13 @@ export class StorefrontController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard)
   @Post('admin/import-preview')
   previewImport(
     @Body() body: { url?: string; rawText?: string; productName?: string },
+    @Request() req: any,
   ) {
+    assertPrivilege(req.user, 'productos', 'configuracion');
     return this.importer.previewImport(body ?? {});
   }
 
@@ -201,6 +205,7 @@ export class StorefrontController {
     },
     @Request() req: any,
   ) {
+    assertPrivilege(req.user, 'productos', 'configuracion');
     return this.importer.applyImportAndPublish(
       req.user?.businessId,
       productId,
@@ -212,6 +217,7 @@ export class StorefrontController {
   @UseGuards(JwtAuthGuard)
   @Put('admin/checkout-form')
   saveCheckoutForm(@Body() body: { form: unknown }, @Request() req: any) {
+    assertPrivilege(req.user, 'productos', 'configuracion');
     return this.storefront.saveCheckoutForm(req.user?.businessId, body.form);
   }
 }

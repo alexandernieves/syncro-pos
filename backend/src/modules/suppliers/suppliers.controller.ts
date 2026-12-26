@@ -1,7 +1,8 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards, Req, BadRequestException, Query } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards, Req, BadRequestException, Query, ForbiddenException } from '@nestjs/common';
 import { SuppliersService } from './suppliers.service';
 import { SuppliersAlertsService } from './suppliers-alerts.service';
 import { AuthGuard } from '@nestjs/passport';
+import { assertPrivilege, isSyncroTeam } from '../../common/access';
 
 @Controller('suppliers')
 @UseGuards(AuthGuard('jwt'))
@@ -12,6 +13,7 @@ export class SuppliersController {
   ) {}
 
   @Post() create(@Req() req: any, @Body() body: any) {
+    assertPrivilege(req.user, 'proveedores', 'inventario', 'productos');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -20,6 +22,7 @@ export class SuppliersController {
   }
 
   @Get() findAll(@Req() req: any) {
+    assertPrivilege(req.user, 'proveedores', 'inventario', 'productos');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -28,6 +31,7 @@ export class SuppliersController {
   }
 
   @Get(':id') findOne(@Req() req: any, @Param('id') id: string) {
+    assertPrivilege(req.user, 'proveedores', 'inventario', 'productos');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -36,6 +40,7 @@ export class SuppliersController {
   }
 
   @Get(':id/stats') getStats(@Req() req: any, @Param('id') id: string) {
+    assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -44,6 +49,7 @@ export class SuppliersController {
   }
 
   @Get(':id/suggestions') getSuggestions(@Req() req: any, @Param('id') id: string) {
+    assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -52,6 +58,7 @@ export class SuppliersController {
   }
 
   @Put(':id') update(@Req() req: any, @Param('id') id: string, @Body() body: any) {
+    assertPrivilege(req.user, 'proveedores');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -60,13 +67,14 @@ export class SuppliersController {
   }
 
   @Post('seed') seed(@Req() req: any) {
-    if (!req.user || !req.user.id) {
-      throw new BadRequestException('Usuario no autenticado');
+    if (!isSyncroTeam(req.user)) {
+      throw new ForbiddenException('Solo el equipo de Syncro puede ejecutar el seed global');
     }
     return this.suppliersService.seed();
   }
 
   @Delete(':id') remove(@Req() req: any, @Param('id') id: string) {
+    assertPrivilege(req.user, 'proveedores');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -76,6 +84,7 @@ export class SuppliersController {
 
   @Get('alerts/all')
   async getAllAlerts(@Req() req: any, @Query('branchId') branchId?: string) {
+    assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -85,6 +94,7 @@ export class SuppliersController {
 
   @Get('alerts/summary')
   async getAlertsSummary(@Req() req: any) {
+    assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }

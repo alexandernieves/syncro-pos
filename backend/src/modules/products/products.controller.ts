@@ -3,8 +3,9 @@ import { ProductsService } from './products.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UploadsService } from '../uploads/uploads.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { assertOwned, ownedBy } from '../../common/ownership';
+import { assertOwned } from '../../common/ownership';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertPrivilege, assertSafePublicUrl, assertStaff } from '../../common/access';
 
 @Controller('products')
 export class ProductsController {
@@ -116,9 +117,10 @@ export class ProductsController {
   @UseGuards(JwtAuthGuard)
   @Post('upload-by-url')
   async uploadByUrl(@Body() body: { imageUrl: string }, @Request() req: any) {
+    assertStaff(req.user);
+    const parsed = await assertSafePublicUrl(body?.imageUrl);
     const email = req.user.email;
-    const url = body.imageUrl;
-    const s3Url = await this.uploadsService.uploadFromUrl(url, email);
+    const s3Url = await this.uploadsService.uploadFromUrl(parsed.toString(), email);
     return { url: s3Url };
   }
 
@@ -154,6 +156,7 @@ export class ProductsController {
 
   @UseGuards(JwtAuthGuard)
   @Delete(':id') async remove(@Param('id') id: string, @Request() req: any) { 
+    assertPrivilege(req.user, 'productos', 'inventario');
     console.log('[ProductsController] DELETE request received for ID:', id);
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
@@ -170,17 +173,20 @@ export class ProductsController {
   @UseGuards(JwtAuthGuard)
   @Post('variants/:variantId/barcodes')
   linkBarcode(@Param('variantId') variantId: string, @Body() body: { barcode?: string }, @Request() req: any) {
+    assertStaff(req.user);
     return this.productsService.linkBarcode(variantId, body?.barcode ?? '', { id: req.user?.id || req.user?.sub, businessId: req.user?.businessId });
   }
 
   @UseGuards(JwtAuthGuard)
   @Get('validate-barcode/:barcode') validateBarcode(@Param('barcode') barcode: string, @Request() req: any) {
+    assertStaff(req.user);
     const businessId = req.user?.businessId;
     return this.productsService.validateBarcode(barcode, businessId);
   }
 
   @UseGuards(JwtAuthGuard)
   @Get('waitlist/all') getWaitlist(@Request() req: any) {
+    assertStaff(req.user);
     const businessId = req.user?.businessId;
     return this.productsService.getWaitlist(businessId);
   }
@@ -188,6 +194,7 @@ export class ProductsController {
   @UseGuards(JwtAuthGuard)
   @Post('waitlist')
   addToWaitlist(@Body() body: any, @Request() req: any) {
+    assertStaff(req.user);
     const userId = req.user?.id || req.user?.sub;
     
     return this.productsService.addToWaitlist({
@@ -202,6 +209,7 @@ export class ProductsController {
 
   @UseGuards(JwtAuthGuard)
   @Delete('waitlist/:id') async removeFromWaitlist(@Param('id') id: string, @Request() req: any) {
+    assertPrivilege(req.user, 'productos', 'inventario');
     await assertOwned(this.prisma, 'productWaitlist', id, req.user);
     return this.productsService.removeFromWaitlist(id);
   }
@@ -212,12 +220,14 @@ export class ProductsController {
     @Body() body: { productIds: string[]; published: boolean; branchId?: string },
     @Request() req: any,
   ) {
+    assertPrivilege(req.user, 'productos', 'configuracion');
     return this.productsService.bulkSetSyncroShopPublished(body.productIds, body.published, body.branchId, req.user?.businessId);
   }
 
   @UseGuards(JwtAuthGuard)
   @Get('syncro-shop/featured-count')
   getFeaturedCount(@Request() req: any) {
+    assertStaff(req.user);
     return this.productsService.getFeaturedCount(req.user?.businessId);
   }
 
@@ -228,6 +238,7 @@ export class ProductsController {
     @Body() body: { published?: boolean; featured?: boolean; branchId?: string },
     @Request() req: any,
   ) {
+    assertPrivilege(req.user, 'productos', 'configuracion');
     return this.productsService.setSyncroShopStatus(id, body, req.user?.businessId);
   }
 

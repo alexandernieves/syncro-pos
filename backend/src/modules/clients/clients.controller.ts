@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Put, Patch, Delete, Param, Body, Query, UseGuards, Request, BadRequestException } from '@nestjs/common';
 import { ClientsService } from './clients.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { assertManager, assertPrivilege } from '../../common/access';
 
 /** Routes that act on the person's client at a business: an account with none can't use them */
 function needClient(req: any): { clientId: string; businessId: string } {
@@ -166,12 +167,14 @@ export class ClientsController {
 
   @Post('submissions/:id/approve')
   async approveSubmission(@Param('id') id: string, @Request() req: any) {
+    assertPrivilege(req.user, 'clientes', 'contabilidad');
     const businessId = req.user.businessId;
     return this.clientsService.approveSubmission(id, businessId);
   }
 
   @Post('submissions/:id/reject')
   async rejectSubmission(@Param('id') id: string, @Request() req: any) {
+    assertPrivilege(req.user, 'clientes', 'contabilidad');
     const businessId = req.user.businessId;
     return this.clientsService.rejectSubmission(id, businessId);
   }
@@ -236,6 +239,7 @@ export class ClientsController {
 
   @Post('mass-surcharge')
   async massSurcharge(@Body() body: { clientIds: string[]; surchargeType: string; surchargeValue: number }, @Request() req: any) {
+    assertPrivilege(req.user, 'clientes', 'contabilidad');
     const businessId = req.user.businessId;
     return this.clientsService.massSurcharge(body.clientIds, body.surchargeType, body.surchargeValue, businessId);
   }
@@ -272,6 +276,7 @@ export class ClientsController {
 
   @Delete(':id')
   remove(@Param('id') id: string, @Request() req: any) {
+    assertPrivilege(req.user, 'clientes');
     const businessId = req.user.businessId;
     return this.clientsService.remove(id, businessId);
   }
@@ -280,6 +285,7 @@ export class ClientsController {
 
   @Post(':id/loans')
   createLoan(@Param('id') clientId: string, @Body() body: any, @Request() req: any) {
+    assertPrivilege(req.user, 'clientes', 'contabilidad');
     const businessId = req.user.businessId;
     return this.clientsService.createLoan(clientId, body, businessId);
   }
@@ -298,6 +304,7 @@ export class ClientsController {
 
   @Post('loans/:loanId/approve')
   approveLoan(@Param('loanId') loanId: string, @Request() req: any) {
+    assertPrivilege(req.user, 'clientes', 'contabilidad');
     const businessId = req.user.businessId;
     return this.clientsService.approveLoan(loanId, businessId);
   }
@@ -309,6 +316,7 @@ export class ClientsController {
     @Body('period') period: 'WEEKLY' | 'BIWEEKLY' | 'MONTHLY',
     @Request() req: any
   ) {
+    assertPrivilege(req.user, 'clientes', 'contabilidad');
     const businessId = req.user.businessId;
     return this.clientsService.disburseLoan(loanId, installmentsCount, period, businessId);
   }
@@ -317,6 +325,7 @@ export class ClientsController {
 
   @Post('rewards')
   createReward(@Body() body: any, @Request() req: any) {
+    assertManager(req.user, 'Solo el dueño o un administrador crea recompensas');
     const businessId = req.user.businessId;
     return this.clientsService.createReward(businessId, body);
   }

@@ -32,10 +32,15 @@ export class ShiftsService {
   private async branchContext(branchId: string) {
     const branch = await this.prisma.branch.findUnique({ where: { id: branchId }, select: { id: true, state: true, businessId: true } });
     const settings = branch?.businessId ? await this.prisma.setting.findFirst({ where: { businessId: branch.businessId } }) : null;
-    return { branch, rates: ratesFrom(settings), currencies: branchCurrencies(branch?.state) };
+    return {
+      branch,
+      blindShiftClose: settings?.blindShiftClose !== false,
+      rates: ratesFrom(settings),
+      currencies: branchCurrencies(branch?.state),
+    };
   }
 
-  async open(data: any) {
+  async open(data: any, opts?: { blindForCashier?: boolean }) {
     const { userId, branchId } = data;
 
     // Check if there is already an open shift for this user/branch
@@ -66,7 +71,7 @@ export class ShiftsService {
       }
     });
 
-    return this.getActive(userId);
+    return this.getActive(userId, opts);
   }
 
   /**
@@ -132,10 +137,18 @@ export class ShiftsService {
     return { shift, expectedCash: cash as CashByCurrency, expectedCashUsd: round2(cashUsd), expectedTotals, gymTotal: round2(gymTotal), gymPaymentsCount: gymPayments.length, movements };
   }
 
-  async close(id: string, closingBalance: number, cashBreakdown?: any, declaredDetails?: any, notes?: string, countedCashInput?: unknown) {
+  async close(
+    id: string,
+    closingBalance: number,
+    cashBreakdown?: any,
+    declaredDetails?: any,
+    notes?: string,
+    countedCashInput?: unknown,
+    opts?: { blindForCashier?: boolean },
+  ) {
     const { shift, expectedCash, expectedCashUsd } = await this.drawer(id);
     if (shift.status !== ('OPEN' as any)) throw new BadRequestException('Este turno ya está cerrado');
-    const { rates } = await this.branchContext(shift.branchId);
+    const { rates, blindShiftClose } = await this.branchContext(shift.branchId);
 
     // Counted per currency when the drawer was counted that way; otherwise the single total in dollars
     const countedCash = cleanCash(countedCashInput);
@@ -159,19 +172,33 @@ export class ShiftsService {
       }
     });
     await this.notifyClosed(id, counted, expectedCashUsd, difference);
+    if (opts?.blindForCashier && blindShiftClose) {
+      const { expectedBalance, difference: _diff, expectedCash: _ec, ...redacted } = closed;
+      return { ...redacted, blindClose: true };
+    }
     return closed;
   }
 
-  async getActive(userId: string) {
+  async getActive(userId: string, opts?: { blindForCashier?: boolean }) {
     const open = await this.prisma.shift.findFirst({ where: { userId, status: 'OPEN' as any }, select: { id: true } });
     if (!open) return null;
 
     const { shift, expectedCash, expectedCashUsd, expectedTotals, gymTotal, gymPaymentsCount, movements } = await this.drawer(open.id);
     const branch = await this.prisma.branch.findUnique({ where: { id: shift.branchId } });
-    const { rates, currencies } = await this.branchContext(shift.branchId);
+    const { rates, currencies, blindShiftClose } = await this.branchContext(shift.branchId);
 
     // Return the shift without the huge sales array to save bandwidth, but with the calculated totals
     const { sales, ...shiftData } = shift;
+    if (opts?.blindForCashier && blindShiftClose) {
+      return {
+        ...shiftData,
+        branch,
+        currencies,
+        rates: rates as Rates,
+        movements,
+        blindClose: true,
+      };
+    }
 
     return {
       ...shiftData,
@@ -187,11 +214,17 @@ export class ShiftsService {
     };
   }
 
-  async findAll(scope: object = {}) {
-    return this.prisma.shift.findMany({
+  async findAll(scope: object = {}, opts?: { blindForCashier?: boolean; businessId?: string }) {
+    const rows = await this.prisma.shift.findMany({
       where: scope,
       include: { user: { select: { id: true, name: true, email: true, role: true, avatar: true } }, branch: true },
       orderBy: { openedAt: 'desc' }
     });
+    if (!opts?.blindForCashier) return rows;
+    const setting = opts.businessId
+      ? await this.prisma.setting.findFirst({ where: { businessId: opts.businessId }, select: { blindShiftClose: true } })
+      : null;
+    if (setting?.blindShiftClose === false) return rows;
+    return rows.map(({ expectedBalance, difference, expectedCash, ...rest }) => ({ ...rest, blindClose: true }));
   }
 }

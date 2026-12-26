@@ -2,7 +2,13 @@ import { Injectable, ConflictException, NotFoundException, BadRequestException, 
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
-import { forgetUser } from '../auth/closed-accounts';
+import { forgetUser, invalidateUserCache } from '../auth/closed-accounts';
+
+const withoutPassword = <T extends { password?: string } | null>(u: T) => {
+  if (!u) return u;
+  const { password, ...rest } = u;
+  return rest;
+};
 
 @Injectable()
 export class UsersService {
@@ -22,12 +28,13 @@ export class UsersService {
       // If no branchIds are specified, we could default to the main branch or empty
       // but usually the owner will assign them.
       
-      return await this.prisma.user.create({
+      const created = await this.prisma.user.create({
         data: {
           ...userData,
           password: hashedPassword,
         },
       });
+      return withoutPassword(created);
     } catch (err: any) {
       if (err?.code === 'P2002') {
         throw new ConflictException('Esta cuenta ya existe. Por favor, intenta con un correo electrónico diferente.');
@@ -37,10 +44,10 @@ export class UsersService {
   }
 
   async findOneByEmail(email: string, businessId?: string) {
-    if (businessId) {
-      return this.prisma.user.findFirst({ where: { email, businessId } });
-    }
-    return this.prisma.user.findUnique({ where: { email } });
+    const user = businessId
+      ? await this.prisma.user.findFirst({ where: { email, businessId } })
+      : await this.prisma.user.findUnique({ where: { email } });
+    return withoutPassword(user);
   }
 
   async findOneByEmailWithPassword(email: string) {
@@ -78,25 +85,55 @@ export class UsersService {
     });
   }
 
-  async update(id: string, updateData: any, businessId: string) {
+  async update(
+    id: string,
+    updateData: any,
+    businessId: string,
+    actor?: { id: string; role?: string | null; isSelf?: boolean; canManageRoles?: boolean },
+  ) {
     // Security check
     const user = await this.findOneById(id, businessId);
     if (!user) throw new NotFoundException('Usuario no encontrado');
 
     const data = { ...updateData };
+    // Never let anyone elevate/change roles or privileges on their own profile or outside owner control
+    if (actor) {
+      const actorRole = String(actor.role || '').toLowerCase();
+      if (actor.isSelf && !actor.canManageRoles) {
+        delete data.role;
+        delete data.permissions;
+        delete data.branchIds;
+      }
+      if ('role' in data) {
+        const nextRole = String(data.role || '').trim().toLowerCase();
+        if (nextRole === 'syncropos' && actorRole !== 'syncropos') {
+          throw new ForbiddenException('Rol no permitido');
+        }
+        if ((nextRole === 'ownerpos' || user.role === 'ownerpos') && !actor.canManageRoles) {
+          throw new ForbiddenException('Solo el dueño puede modificar cuentas de dueño');
+        }
+      }
+      if (user.role === 'ownerpos' && !actor.isSelf && !actor.canManageRoles) {
+        throw new ForbiddenException('Solo el dueño puede editar esta cuenta');
+      }
+    }
+
     if (data.password) {
       data.password = await bcrypt.hash(data.password, 10);
       // A new password ends every fingerprint sign-in of this person (they turn it on again)
       await this.prisma.biometricCredential.deleteMany({ where: { userId: id } });
     }
     
-    // Ensure businessId is not changed
+    // Ensure businessId and id are not changed
     delete data.businessId;
+    delete data.id;
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id },
       data,
     });
+    invalidateUserCache(id);
+    return withoutPassword(updated);
   }
 
   /**

@@ -17,6 +17,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiAgentService } from './ai-agent.service';
 import { VoiceBiometricsService, type VoiceSensitivity } from './voice-biometrics.service';
 import { NubiDigitalWorkerService } from './nubi-digital-worker.service';
+import { assertManager, assertStaff } from '../../common/access';
 
 @Controller('ai-agent')
 @UseGuards(JwtAuthGuard)
@@ -334,6 +335,7 @@ export class AiAgentController {
     @Body('label') label: string,
     @Body('clips') clips: string[],
   ) {
+    assertManager(req.user, 'Solo el dueño o un administrador registra huellas vocales');
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
     if (!businessId) throw new ForbiddenException('Negocio requerido.');
@@ -346,6 +348,7 @@ export class AiAgentController {
     @Param('id') id: string,
     @Body('enabled') enabled: boolean,
   ) {
+    assertManager(req.user, 'Solo el dueño o un administrador gestiona huellas vocales');
     const businessId = req.user?.businessId;
     if (!businessId) throw new ForbiddenException('Negocio requerido.');
     return this.voiceBiometrics.toggleProfile(businessId, id, enabled);
@@ -353,6 +356,7 @@ export class AiAgentController {
 
   @Delete('voice-profiles/:id')
   async deleteVoiceProfile(@Req() req: any, @Param('id') id: string) {
+    assertManager(req.user, 'Solo el dueño o un administrador elimina huellas vocales');
     const businessId = req.user?.businessId;
     if (!businessId) throw new ForbiddenException('Negocio requerido.');
     return this.voiceBiometrics.deleteProfile(businessId, id);

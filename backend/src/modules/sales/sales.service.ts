@@ -732,17 +732,30 @@ export class SalesService {
     return { pinCode };
   }
 
-  async getPendingPurchaseStatus(pinCode: string) {
+  private assertPendingPurchaseAccess(purchase: PendingPurchase, actor?: { id?: string; role?: string; businessId?: string }) {
+    if (!actor || actor.role === 'syncropos') return;
+    if (actor.role === 'client') {
+      if (purchase.clientId !== actor.id) throw new BadRequestException('El PIN ingresado no corresponde a tu cuenta');
+      return;
+    }
+    if (purchase.businessId && actor.businessId && purchase.businessId !== actor.businessId) {
+      throw new BadRequestException('El PIN de autorización no pertenece a este negocio');
+    }
+  }
+
+  async getPendingPurchaseStatus(pinCode: string, actor?: { id?: string; role?: string; businessId?: string }) {
     const purchase = this.pendingPurchases.get(pinCode);
     if (!purchase) {
       throw new BadRequestException('El PIN de autorización ha expirado o es inválido');
     }
+    this.assertPendingPurchaseAccess(purchase, actor);
     return { status: purchase.status, saleId: purchase.saleId };
   }
 
-  async rejectPendingPurchase(pinCode: string) {
+  async rejectPendingPurchase(pinCode: string, actor?: { id?: string; role?: string; businessId?: string }) {
     const purchase = this.pendingPurchases.get(pinCode);
     if (purchase) {
+      this.assertPendingPurchaseAccess(purchase, actor);
       purchase.status = 'REJECTED';
       this.logger.log(`Compra de crédito pendiente con PIN: ${pinCode} rechazada/cancelada`);
     }

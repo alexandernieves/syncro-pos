@@ -3,6 +3,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { WhatsAppService } from './whatsapp.service';
 import { WhatsAppAlertsService } from './whatsapp-alerts.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { assertManager, assertStaff } from '../../common/access';
 
 @Controller('whatsapp')
 export class WhatsAppController {
@@ -38,6 +39,7 @@ export class WhatsAppController {
   @UseGuards(JwtAuthGuard)
   @Get('qr')
   async getQr(@Request() req: any) {
+    assertManager(req.user, 'Solo el dueño o un administrador vincula WhatsApp');
     const businessId = req.user.businessId;
     return this.whatsappService.getQrCode(businessId);
   }
@@ -209,6 +211,7 @@ export class WhatsAppController {
   @UseGuards(JwtAuthGuard)
   @Post('logout')
   async logoutInstance(@Request() req: any) {
+    assertManager(req.user, 'Solo el dueño o un administrador desconecta WhatsApp');
     const businessId = req.user.businessId;
     return this.whatsappService.logoutInstance(businessId);
   }
@@ -217,6 +220,7 @@ export class WhatsAppController {
   @UseGuards(JwtAuthGuard)
   @Post('chats/read-all')
   async readAllChats(@Request() req: any) {
+    assertStaff(req.user);
     const businessId = req.user.businessId;
     return this.whatsappService.readAllChats(businessId);
   }
@@ -229,6 +233,7 @@ export class WhatsAppController {
   @UseGuards(JwtAuthGuard)
   @Get('bot-qr')
   async getBotQr(@Request() req: any) {
+    assertManager(req.user, 'Solo el dueño o un administrador vincula el bot de WhatsApp');
     return this.whatsappService.getBotQrCode(req.user.businessId);
   }
 
@@ -236,6 +241,7 @@ export class WhatsAppController {
   @UseGuards(JwtAuthGuard)
   @Get('bot-status')
   async getBotStatus(@Request() req: any) {
+    assertStaff(req.user);
     return this.whatsappService.getBotStatus(req.user.businessId);
   }
 
@@ -244,7 +250,7 @@ export class WhatsAppController {
   @Post('alerts/test')
   async testAlerts(@Body() body: any, @Request() req: any) {
     if (!req.user?.businessId) throw new BadRequestException('Sin negocio');
-    if (req.user.role === 'pos') throw new BadRequestException('Solo el dueño o un administrador puede hacerlo');
+    assertManager(req.user, 'Solo el dueño o un administrador puede hacerlo');
     return this.alerts.sendTest(req.user.businessId, body);
   }
 
@@ -252,6 +258,7 @@ export class WhatsAppController {
   @UseGuards(JwtAuthGuard)
   @Post('bot-logout')
   async logoutBotInstance(@Request() req: any) {
+    assertManager(req.user, 'Solo el dueño o un administrador desconecta el bot de WhatsApp');
     return this.whatsappService.logoutBotInstance(req.user.businessId);
   }
 

@@ -55,12 +55,21 @@ export class SuppliersService {
   }
 
   async update(id: string, data: any, businessId?: string) {
-    await this.findOne(id, businessId);
-    return this.prisma.supplier.update({ where: { id }, data });
+    const supplier = await this.findOne(id, businessId);
+    if (businessId && supplier.businessId !== businessId) {
+      throw new NotFoundException('Proveedor no encontrado');
+    }
+    const clean = { ...data };
+    delete clean.businessId;
+    delete clean.id;
+    return this.prisma.supplier.update({ where: { id }, data: clean });
   }
 
   async remove(id: string, businessId?: string) {
-    await this.findOne(id, businessId);
+    const supplier = await this.findOne(id, businessId);
+    if (businessId && supplier.businessId !== businessId) {
+      throw new NotFoundException('Proveedor no encontrado');
+    }
     return this.prisma.supplier.delete({ where: { id } });
   }
 

@@ -14,6 +14,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { PaymentMethod } from '@prisma/client';
 import { assertOwned, ownedBy } from '../../common/ownership';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertPrivilege } from '../../common/access';
 
 @Controller('supplier-payments')
 @UseGuards(AuthGuard('jwt'))
@@ -25,6 +26,7 @@ export class SupplierPaymentsController {
 
   @Get()
   async findAll(@Req() req: any, @Query('supplierId') supplierId?: string) {
+    assertPrivilege(req.user, 'proveedores', 'contabilidad');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -34,6 +36,7 @@ export class SupplierPaymentsController {
 
   @Get(':id')
   async findOne(@Req() req: any, @Param('id') id: string) {
+    assertPrivilege(req.user, 'proveedores', 'contabilidad');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -50,6 +53,7 @@ export class SupplierPaymentsController {
     reference?: string;
     invoiceIds?: string[];
   }) {
+    assertPrivilege(req.user, 'proveedores', 'contabilidad');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -66,6 +70,7 @@ export class SupplierPaymentsController {
       throw new BadRequestException('Método de pago inválido');
     }
 
+    await assertOwned(this.prisma, 'supplier', createData.supplierId, req.user);
     return this.supplierPaymentsService.createPayment({ ...createData, userId: req.user.id });
   }
 }
@@ -80,6 +85,7 @@ export class SuppliersAccountController {
 
   @Get(':id/account')
   async getAccount(@Req() req: any, @Param('id') id: string) {
+    assertPrivilege(req.user, 'proveedores', 'contabilidad');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }

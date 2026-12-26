@@ -12,6 +12,7 @@ import { PushService } from '../chat/push.service';
 import { ChatGateway } from '../chat/chat.gateway';
 import { HistoryService } from '../history/history.service';
 import { resolveRuntimeAiKey } from '../syncro-admin/ai-runtime-keys';
+import { hasPrivilege, isPosOnlyUser } from '../../common/access';
 
 const TTS_CACHE_MAX = 150;
 const TTS_CACHE_TTL_MS = 24 * 3600_000;
@@ -695,6 +696,21 @@ export class AiAgentService {
     executionSource: 'AUTO_VOICE' | 'MANUAL_CONFIRM' | 'NUBI_INPUT' = 'MANUAL_CONFIRM',
   ): Promise<{ success: boolean; message: string }> {
     try {
+      const actor = userId
+        ? await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true, permissions: true, businessId: true } })
+        : null;
+      if (actor && isPosOnlyUser(actor)) {
+        if (action.type === 'delete_product' && !hasPrivilege(actor, 'productos')) {
+          return { success: false, message: 'Solo un administrador puede eliminar productos del catálogo.' };
+        }
+        if (action.type === 'create_purchase_order' && !hasPrivilege(actor, 'proveedores', 'inventario')) {
+          return { success: false, message: 'No tienes permisos para crear órdenes de compra.' };
+        }
+        if (action.type === 'reconcile_inventory' && !hasPrivilege(actor, 'inventario')) {
+          return { success: false, message: 'Solo gerencia o inventario puede reconciliar stock completo.' };
+        }
+      }
+
       switch (action.type) {
         case 'reconcile_inventory': {
           const { items } = action.data;
@@ -877,9 +893,17 @@ export class AiAgentService {
             }
           }
 
+          const setting = businessId
+            ? await this.prisma.setting.findFirst({ where: { businessId }, select: { blindShiftClose: true } })
+            : null;
+          const isBlind = !!actor && isPosOnlyUser(actor) && setting?.blindShiftClose !== false;
+
           const expectedCash = activeShift.openingBalance + cashPayments;
           const rawRep = action.data?.reportedCash;
           const parsedRep = rawRep !== undefined && rawRep !== null && rawRep !== '' ? Number(rawRep) : NaN;
+          if (isBlind && !Number.isFinite(parsedRep)) {
+            return { success: false, message: 'En arqueo ciego debes indicar el monto de efectivo contado para cerrar el turno.' };
+          }
           const reportedCash = Number.isFinite(parsedRep) ? parsedRep : expectedCash;
           const difference = reportedCash - expectedCash;
 
@@ -907,7 +931,12 @@ export class AiAgentService {
               this.logger.warn(`Failed to update actionConfirmed for message ${msgId}: ${e.message}`);
             }
           }
-          return { success: true, message: `✅ Turno cerrado exitosamente. Diferencia: $${difference.toFixed(2)}` };
+          return {
+            success: true,
+            message: isBlind
+              ? '✅ Turno cerrado exitosamente. El arqueo ciego fue enviado a gerencia.'
+              : `✅ Turno cerrado exitosamente. Diferencia: $${difference.toFixed(2)}`,
+          };
         }
         case 'create_category': {
           const { name, description } = action.data;

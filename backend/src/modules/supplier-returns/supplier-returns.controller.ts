@@ -13,6 +13,7 @@ import { SupplierReturnsService } from './supplier-returns.service';
 import { AuthGuard } from '@nestjs/passport';
 import { assertOwned, ownedBy } from '../../common/ownership';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertPrivilege } from '../../common/access';
 
 @Controller('supplier-returns')
 @UseGuards(AuthGuard('jwt'))
@@ -30,6 +31,7 @@ export class SupplierReturnsController {
     reason: string;
     branchId: string;
   }) {
+    assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -42,6 +44,7 @@ export class SupplierReturnsController {
       throw new BadRequestException('La cantidad debe ser mayor a cero');
     }
 
+    await assertOwned(this.prisma, 'supplier', createData.supplierId, req.user);
     return this.supplierReturnsService.create(createData);
   }
 
@@ -51,6 +54,7 @@ export class SupplierReturnsController {
     @Query('supplierId') supplierId?: string,
     @Query('branchId') branchId?: string
   ) {
+    assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -60,6 +64,7 @@ export class SupplierReturnsController {
 
   @Get(':id')
   async findOne(@Req() req: any, @Param('id') id: string) {
+    assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
@@ -84,6 +89,7 @@ export class SuppliersReturnsController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string
   ) {
+    assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }

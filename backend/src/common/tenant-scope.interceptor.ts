@@ -57,6 +57,18 @@ const FIELDS: Record<string, Resolver> = {
 /** Routes where these names mean something else (a device id for saved logins, public pages). */
 const SKIP_PATHS = [/^\/auth\//, /^\/storefront\//, /^\/gym\/bridge\//, /^\/gym\/agent\//, /^\/whatsapp\/webhook/, /^\/push\/vapid-key/];
 
+/** Only endpoints a Syncro Credit / Gym member (`role === 'client'`) is allowed to reach. */
+const CLIENT_ALLOWED_PATHS = [
+  /^\/auth\//,
+  /^\/clients\/portal\//,
+  /^\/portal-lending(?:\/|$)/,
+  /^\/portal-ads(?:\/|$)/,
+  /^\/gym\/portal\//,
+  /^\/storefront\/public\//,
+  /^\/upload$/,
+  /^\/sales\/pending-credit\/(?:[^/]+|status\/[^/]+|[^/]+\/approve)$/,
+];
+
 const MAX_IDS = 2000;
 
 @Injectable()
@@ -67,9 +79,15 @@ export class TenantScopeInterceptor implements NestInterceptor {
     if (context.getType() !== 'http') return next.handle();
     const req = context.switchToHttp().getRequest();
     const user = req.user;
+    const path = String(req.path || req.url || '').split('?')[0].replace(/^\/api(?=\/)/, '');
+    if (user?.role === 'client') {
+      const isGetBranches = req.method === 'GET' && path === '/branches';
+      if (!isGetBranches && !CLIENT_ALLOWED_PATHS.some((re) => re.test(path))) {
+        throw new ForbiddenException('Acceso no permitido para cuentas de cliente');
+      }
+    }
     // Public routes, the Syncro team (works across businesses on purpose) and device bridges
     if (!user?.businessId || user.role === 'syncropos') return next.handle();
-    const path = String(req.path || req.url || '').replace(/^\/api(?=\/)/, '');
     if (SKIP_PATHS.some((re) => re.test(path))) return next.handle();
     // The customer portal is a shop window of several stores on purpose (public catalog, delivery)
     if (user.role === 'client' && /^\/clients\/portal\//.test(path)) return next.handle();
