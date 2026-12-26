@@ -67,6 +67,7 @@ export function RegisterForm() {
   const [city, setCity] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const router = useRouter();
   const { resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
@@ -75,11 +76,12 @@ export function RegisterForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return toast.error("Ingresa el nombre o razón social de tu negocio");
-    if (!email.trim()) return toast.error("Ingresa tu correo electrónico");
-    if (!country) return toast.error("Seleccione su país");
-    if (!city.trim()) return toast.error("Seleccione su estado o ciudad");
-    if (password.length < 6) return toast.error("La contraseña debe tener al menos 6 caracteres");
+    setErrorMsg(null);
+    if (!name.trim()) { setErrorMsg("Ingresa el nombre o razón social de tu negocio"); return toast.error("Ingresa el nombre o razón social de tu negocio"); }
+    if (!email.trim()) { setErrorMsg("Ingresa tu correo electrónico"); return toast.error("Ingresa tu correo electrónico"); }
+    if (!country) { setErrorMsg("Seleccione su país"); return toast.error("Seleccione su país"); }
+    if (!city.trim()) { setErrorMsg("Seleccione su estado o ciudad"); return toast.error("Seleccione su estado o ciudad"); }
+    if (password.length < 6) { setErrorMsg("La contraseña debe tener al menos 6 caracteres"); return toast.error("La contraseña debe tener al menos 6 caracteres"); }
 
     setLoading(true);
 
@@ -158,7 +160,9 @@ export function RegisterForm() {
       },
       error: (err) => {
         setLoading(false);
-        return err.message || "Error al registrarse";
+        const msg = err?.message || "Error al registrarse";
+        setErrorMsg(msg);
+        return msg;
       },
     });
   };
@@ -326,6 +330,15 @@ export function RegisterForm() {
                       </button>
                     </div>
                   </div>
+
+                  {errorMsg && (
+                    <div
+                      role="alert"
+                      className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+                    >
+                      {errorMsg}
+                    </div>
+                  )}
 
                   <Button
                     type="submit"

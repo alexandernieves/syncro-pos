@@ -1515,7 +1515,11 @@ export default function POSPage() {
 
   const foreignCashPaid = addedPayments.filter(isForeignCash).reduce((acc, p) => acc + p.amount, 0);
   const otherPaid = addedPayments.filter((p) => !isForeignCash(p)).reduce((acc, p) => acc + p.amount, 0) + walletDeduction;
-  const igtfBase = Math.min(foreignCashPaid, Math.max(0, updatedTotal - otherPaid));
+  const maxCashBase = Math.min(foreignCashPaid, updatedTotal);
+  const maxCashIgtf = roundCents(maxCashBase * (igtfRateVal / 100));
+  const igtfBase = otherPaid <= roundCents(updatedTotal - maxCashBase + maxCashIgtf)
+    ? maxCashBase
+    : Math.min(foreignCashPaid, Math.max(0, updatedTotal - otherPaid));
   const igtfAmount = roundCents(igtfBase * (igtfRateVal / 100));
   const totalBeforeWallet = roundCents(updatedTotal + igtfAmount);
 
@@ -3142,26 +3146,26 @@ export default function POSPage() {
         <div className="flex-1 flex flex-col gap-4 overflow-hidden">
 
           {/* BARRA DE CONTROLES SUPERIOR */}
-          <div className="flex items-center justify-between gap-2.5 shrink-0 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center justify-between gap-1.5 shrink-0 flex-wrap xl:flex-nowrap">
             {/* Buscador (Solo en vista POS) */}
             <div className={cn(
-              "flex items-center gap-2 bg-[#FAF7F2] border border-[#E8E4DC] rounded-xl px-3 h-11 flex-1 shadow-xs transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20",
+              "flex items-center gap-1.5 bg-[#FAF7F2] border border-[#E8E4DC] rounded-xl px-2.5 h-11 flex-1 min-w-[220px] overflow-hidden shadow-xs transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20",
               view === 'history' && "opacity-50 pointer-events-none grayscale"
             )}>
               <IconSearch className="text-[#6B665B] size-4 shrink-0" />
               <Input
-                placeholder="Buscar productos por nombre o SKU..."
+                placeholder="Buscar producto o SKU..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="border-0 bg-transparent shadow-none focus-visible:ring-0 h-full p-0 text-sm font-semibold placeholder:text-[#9E988D] text-[#16140F]"
+                className="border-0 bg-transparent shadow-none focus-visible:ring-0 h-full min-w-0 flex-1 p-0 text-sm font-semibold placeholder:text-[#9E988D] text-[#16140F]"
                 disabled={view === 'history'}
               />
               {searchTerm && (
-                <Button variant="ghost" size="icon" className="h-6 w-6 rounded-md hover:bg-[#E8E4DC]" onClick={() => setSearchTerm("")}>
+                <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0 rounded-md hover:bg-[#E8E4DC]" onClick={() => setSearchTerm("")}>
                   <IconX size={14} className="text-[#6B665B]" />
                 </Button>
               )}
-              <div className="flex items-center gap-2 mr-1 ml-1">
+              <div className="flex items-center gap-1.5 shrink-0 mr-0.5 ml-0.5">
                 <Switch
                   id="stock-filter"
                   checked={showOnlyInStock}
@@ -3172,24 +3176,24 @@ export default function POSPage() {
                   Stock
                 </Label>
               </div>
-              <Separator orientation="vertical" className="h-5 mx-1 bg-[#DAD5CC]" />
+              <Separator orientation="vertical" className="h-5 mx-0.5 shrink-0 bg-[#DAD5CC]" />
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 rounded-lg text-primary hover:bg-primary/10 transition-colors"
+                className="h-7 w-7 shrink-0 rounded-lg text-primary hover:bg-primary/10 transition-colors"
                 onClick={() => setIsNumpadOpen(true)}
                 title="Teclado numérico"
               >
-                <IconKeyboard size={18} />
+                <IconKeyboard size={17} />
               </Button>
               <Button
                 variant="ghost"
                 size="icon"
-                className={cn("relative h-8 w-8 rounded-lg text-primary hover:bg-primary/10 transition-colors", scannerAlwaysOn && "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15")}
+                className={cn("relative h-7 w-7 shrink-0 rounded-lg text-primary hover:bg-primary/10 transition-colors", scannerAlwaysOn && "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15")}
                 onClick={() => setScannerOpen(true)}
                 title={scannerAlwaysOn ? "Escáner siempre activo (abrir para usar la cámara)" : "Escanear producto"}
               >
-                <IconScan size={18} />
+                <IconScan size={17} />
                 {scannerAlwaysOn && (
                   <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-background bg-emerald-500" />
                 )}
@@ -3199,7 +3203,7 @@ export default function POSPage() {
             {/* Toggle Historial */}
             <Button
               variant={view === "history" ? "secondary" : "outline"}
-              className="h-11 px-3.5 gap-2 rounded-xl border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] text-[#16140F] shadow-xs shrink-0 font-bold text-xs"
+              className="h-11 px-2.5 gap-1.5 rounded-xl border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] text-[#16140F] shadow-xs shrink-0 font-bold text-xs"
               onClick={async () => {
                 if (view === 'pos') {
                   setView('history');
@@ -3226,7 +3230,7 @@ export default function POSPage() {
 
             <Button
               variant="outline"
-              className="h-11 px-3.5 gap-2 rounded-xl border-blue-500/30 bg-blue-50/50 hover:bg-blue-100/50 text-blue-700 shadow-xs shrink-0 font-bold text-xs"
+              className="h-11 px-2.5 gap-1.5 rounded-xl border-blue-500/30 bg-blue-50/50 hover:bg-blue-100/50 text-blue-700 shadow-xs shrink-0 font-bold text-xs"
               onClick={() => setIsCalculatorOpen(true)}
             >
               <IconCalculator size={17} />
@@ -3235,7 +3239,7 @@ export default function POSPage() {
 
             <Button
               variant="outline"
-              className="h-11 px-3.5 gap-2 rounded-xl border-amber-500/30 bg-amber-50/50 hover:bg-amber-100/50 text-amber-700 shadow-xs shrink-0 font-bold text-xs"
+              className="h-11 px-2.5 gap-1.5 rounded-xl border-amber-500/30 bg-amber-50/50 hover:bg-amber-100/50 text-amber-700 shadow-xs shrink-0 font-bold text-xs"
               onClick={() => {
                 fetchWaitlist();
                 setIsWaitlistOpen(true);
@@ -3250,7 +3254,7 @@ export default function POSPage() {
 
             <Button
               variant="outline"
-              className="h-11 px-3.5 gap-2 rounded-xl border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] text-[#16140F] shadow-xs shrink-0 font-bold text-xs"
+              className="h-11 px-2.5 gap-1.5 rounded-xl border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] text-[#16140F] shadow-xs shrink-0 font-bold text-xs"
               onClick={() => setIsParkedModalOpen(true)}
             >
               <div className="size-5 rounded-full bg-primary/10 flex items-center justify-center text-primary transition-colors">
@@ -3266,7 +3270,7 @@ export default function POSPage() {
 
             <Button
               variant="outline"
-              className="h-11 px-3.5 gap-2 rounded-xl border-emerald-500/30 bg-emerald-50/50 hover:bg-emerald-100/50 text-emerald-700 shadow-xs shrink-0 font-bold text-xs"
+              className="h-11 px-2.5 gap-1.5 rounded-xl border-emerald-500/30 bg-emerald-50/50 hover:bg-emerald-100/50 text-emerald-700 shadow-xs shrink-0 font-bold text-xs"
               onClick={() => setIsReceiveModalOpen(true)}
               title="Ingresar mercancía con pistola o vincular código nuevo"
             >
@@ -3920,9 +3924,9 @@ export default function POSPage() {
                   {remainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm) && (
                     <>
                       <div className="grid grid-cols-12 gap-3 items-start animate-in fade-in slide-in-from-top-2 duration-300">
-                        <div className={cn(tempPaymentMethod === "CASH" ? "col-span-4" : tempPaymentMethod === "CREDIT" ? "col-span-6" : "col-span-3")}>
+                        <div className={cn(tempPaymentMethod === "CASH" ? "col-span-4" : tempPaymentMethod === "CREDIT" ? "col-span-6" : "col-span-4")}>
                           <Select value={tempPaymentMethod} onValueChange={(v: any) => setTempPaymentMethod(v)}>
-                            <SelectTrigger className="h-10 rounded-md font-medium text-[13px] border-border/60">
+                            <SelectTrigger className="w-full min-w-0 h-10 rounded-md font-medium text-[13px] border-border/60">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -4020,7 +4024,7 @@ export default function POSPage() {
                         )}
 
                         {tempPaymentMethod !== "CREDIT" && (
-                          <div className={cn(tempPaymentMethod === "CASH" ? "col-span-6" : "col-span-4", "relative group")}>
+                          <div className={cn(tempPaymentMethod === "CASH" ? "col-span-6" : "col-span-3", "relative group")}>
                             <button
                               type="button"
                               onClick={() => setTempCurrency(branchCurrencyList[(branchCurrencyList.indexOf(tempCurrency) + 1) % branchCurrencyList.length])}
@@ -4183,9 +4187,9 @@ export default function POSPage() {
                         return (
                           <div key={i} className="grid grid-cols-12 gap-3 items-center p-3 rounded-lg border border-border/50 bg-muted/20 relative group transition-all duration-300">
                             {/* Payment Method Select (Locked/Disabled) */}
-                            <div className={cn(isCash ? "col-span-4" : isCredit ? "col-span-6" : "col-span-3")}>
+                            <div className={cn(isCash ? "col-span-4" : isCredit ? "col-span-6" : "col-span-4")}>
                               <Select value={p.method} disabled>
-                                <SelectTrigger className="h-10 rounded-md font-semibold text-[13px] border-border/60 bg-muted/30 text-foreground/80 opacity-95 cursor-not-allowed">
+                                <SelectTrigger className="w-full min-w-0 h-10 rounded-md font-semibold text-[13px] border-border/60 bg-muted/30 text-foreground/80 opacity-95 cursor-not-allowed">
                                   <div className="flex items-center gap-1.5 truncate">
                                     <IconLock size={12} className="text-muted-foreground shrink-0" />
                                     <SelectValue />
@@ -4211,7 +4215,7 @@ export default function POSPage() {
 
                             {/* Amount Input (Locked/Disabled) */}
                             {!isCredit && (
-                              <div className={cn(isCash ? "col-span-6" : "col-span-4", "relative")}>
+                              <div className={cn(isCash ? "col-span-6" : "col-span-3", "relative")}>
                                 {(p as any).currency && (p as any).currency !== "USD" ? (
                                   <div className="flex h-10 items-center justify-between rounded-md border border-border/60 bg-muted/30 px-3 text-[13px] font-semibold tabular-nums text-foreground/80">
                                     <span>{formatMoney((p as any).amountCurrency ?? 0, (p as any).currency)}</span>
@@ -5284,7 +5288,7 @@ export default function POSPage() {
       <FinanceWidget placement="left" />
       <SupportNotifier />
       <SupportChatWidget placement="left" defaultTop={34} />
-      <MascotPet docked side="left" top={34} />
+      <MascotPet docked side="left" top={88} />
       <RemoteAssistHost />
 
       {/* DIALOG: ESCÁNER Y CÁMARA (ESTILO UNIFICADO) */}

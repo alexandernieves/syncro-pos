@@ -274,6 +274,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const [mounted, setMounted] = React.useState(false);
   const pathname = usePathname() || "";
   const gymMode = pathname.startsWith("/dashboard/gimnasio");
+  const prevGymModeRef = React.useRef(gymMode);
+  const gymModeChanged = prevGymModeRef.current !== gymMode;
+  React.useEffect(() => {
+    prevGymModeRef.current = gymMode;
+  }, [gymMode]);
   // Santa theme: snow, the sleigh and the Christmas corner live in the menu, never over the data
   const { theme: colourTheme } = useSyncroTheme();
   const santa = colourTheme.id === "santa";
@@ -514,8 +519,17 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           </SidebarHeader>
         )}
         <SidebarContent className="overflow-x-hidden">
-          {/* The menu slides when switching between Syncro and the gym workspace */}
-          <div key={gymMode ? "gym" : "main"} className={gymMode ? "animate-in slide-in-from-right-full fade-in duration-300" : "animate-in slide-in-from-left-full fade-in duration-300"}>
+          {/* Slide only when switching between Syncro and gym workspace, never on initial mount */}
+          <div
+            key={gymMode ? "gym" : "main"}
+            className={
+              gymModeChanged
+                ? gymMode
+                  ? "animate-in slide-in-from-right-full fade-in duration-300"
+                  : "animate-in slide-in-from-left-full fade-in duration-300"
+                : undefined
+            }
+          >
             {gymMode ? (
               <>
                 <NavMain items={gymNav} />

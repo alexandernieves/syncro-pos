@@ -350,15 +350,17 @@ export class AuthService {
     ];
     const blindShiftClose = true;
 
-    // 3. Create settings for this business
+    // 3. Create settings for this business (Pago Móvil ready by default in Venezuela)
+    const country = userFields.country || 'Venezuela';
     await this.prisma.setting.create({
       data: {
         businessId: business.id,
-        country:    userFields.country || 'Venezuela',
+        country,
         businessType,
         enabledModules,
         blindShiftClose,
         businessName,
+        pagoMovilEnabled: country === 'Venezuela',
       },
     });
 

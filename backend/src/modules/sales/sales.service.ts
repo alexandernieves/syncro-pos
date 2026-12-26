@@ -190,7 +190,11 @@ export class SalesService {
       const baseTotal = netSubtotal + taxAmount;
       const foreignPaid = payments.filter(isForeignCash).reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0);
       const otherPaid = payments.filter((p: any) => !isForeignCash(p)).reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0);
-      const igtfBase = Math.min(foreignPaid, Math.max(0, baseTotal - otherPaid));
+      const maxCashBase = Math.min(foreignPaid, baseTotal);
+      const maxCashIgtf = round2(maxCashBase * (igtfRate / 100));
+      const igtfBase = otherPaid <= round2(baseTotal - maxCashBase + maxCashIgtf)
+        ? maxCashBase
+        : Math.min(foreignPaid, Math.max(0, baseTotal - otherPaid));
       const igtfAmount = round2(igtfBase * (igtfRate / 100));
       const total = netSubtotal + taxAmount + igtfAmount;
 
