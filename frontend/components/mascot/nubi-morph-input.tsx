@@ -722,6 +722,11 @@ export function NubiMorphInput({
   const top = dragPos ? dragPos.top : defaultTop;
   const capsuleH = areaHeight + 20 + (imagePreview ? 52 : 0);
   const openBelow = top < vh * 0.56;
+  // Visual 3D porcelain head inside the 96x96 canvas box (~78x74 centered slightly low)
+  const sphereW = Math.round(anchor.size * 0.81);
+  const sphereH = Math.round(anchor.size * 0.77);
+  const sphereX = Math.round(anchor.x + (anchor.size - sphereW) / 2);
+  const sphereY = Math.round(anchor.y + (anchor.size - sphereH) / 2 + 2);
 
   const canSend = !busy && (!!input.trim() || !!imagePreview);
 
@@ -910,15 +915,15 @@ export function NubiMorphInput({
             </motion.div>
           )}
 
-          {/* Pure Physical Morph: Nubi's exact 96x96 sphere molds seamlessly into the glazed-ceramic capsule (0 fade, 0 ghosting) */}
+          {/* Pure Physical Morph: Nubi's exact head sphere molds seamlessly into the glazed-ceramic capsule (0 fade, 0 ghosting) */}
           <motion.div
             onPointerDown={(e) => startDrag(e, left, top)}
             initial={{
-              left: anchor.x,
-              top: anchor.y,
-              width: anchor.size,
-              height: anchor.size,
-              borderRadius: anchor.size / 2,
+              left: sphereX,
+              top: sphereY,
+              width: sphereW,
+              height: sphereH,
+              borderRadius: Math.round(sphereW / 2),
             }}
             animate={{
               left,
@@ -928,11 +933,11 @@ export function NubiMorphInput({
               borderRadius: 30,
             }}
             exit={{
-              left: anchor.x,
-              top: anchor.y,
-              width: anchor.size,
-              height: anchor.size,
-              borderRadius: anchor.size / 2,
+              left: sphereX,
+              top: sphereY,
+              width: sphereW,
+              height: sphereH,
+              borderRadius: Math.round(sphereW / 2),
             }}
             transition={
               isDragging

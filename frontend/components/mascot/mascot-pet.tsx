@@ -119,6 +119,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   const [outfit, setOutfit] = useState<MascotOutfit>("none");
   const [morphOpen, setMorphOpen] = useState(false);
   const [morphExiting, setMorphExiting] = useState(false);
+  const [revealClosingHead, setRevealClosingHead] = useState(false);
   const [morphAnchor, setMorphAnchor] = useState<MorphAnchor>({ x: 24, y: 200, size: SIZE });
   const [rolledBack, setRolledBack] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -138,6 +139,15 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   const armActive = (settings?.armEnabled ?? true) && !rolledBack;
   const tapEvent = armActive ? "nubi-input:toggle" : "support-chat:open";
 
+  useEffect(() => {
+    if (!morphExiting) {
+      setRevealClosingHead(false);
+      return;
+    }
+    const t = window.setTimeout(() => setRevealClosingHead(true), 115);
+    return () => window.clearTimeout(t);
+  }, [morphExiting]);
+
   const syncAnchorAndToggleMorph = useCallback(
     (force?: boolean) => {
       const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
@@ -151,8 +161,14 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       });
       setMorphOpen((prev) => {
         const next = typeof force === "boolean" ? force : !prev;
-        if (!next && prev) setMorphExiting(true);
-        if (next) setMorphExiting(false);
+        if (!next && prev) {
+          setRevealClosingHead(false);
+          setMorphExiting(true);
+        }
+        if (next) {
+          setRevealClosingHead(false);
+          setMorphExiting(false);
+        }
         return next;
       });
     },
@@ -198,7 +214,7 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // "Pasear" wins everywhere (POS included); `docked` is only where it rests when it doesn't roam
   const roam = !!settings?.roam && !reduced;
-  const frozen = !!cloud || morphOpen;
+  const frozen = !!cloud || morphOpen || morphExiting;
   const frozenRef = useRef(false);
   useEffect(() => { frozenRef.current = frozen; }, [frozen]);
 
@@ -695,11 +711,12 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
       <div
         ref={rootRef}
         data-mascot-ignore
-        className="pointer-events-none fixed left-0 top-0 z-[45] will-change-transform"
+        className="pointer-events-none fixed left-0 top-0 will-change-transform"
         style={{
           width: SIZE,
           height: SIZE,
-          visibility: morphOpen || morphExiting ? "hidden" : "visible",
+          zIndex: morphExiting && revealClosingHead ? 66 : 45,
+          visibility: morphOpen || (morphExiting && !revealClosingHead) ? "hidden" : "visible",
         }}
       >
         <span ref={shadowRef} className="absolute -bottom-2 left-1/2 h-3 w-16 rounded-full bg-black/40 blur-md" style={{ opacity: 0.22, transform: "translateX(-50%)" }} />
@@ -716,7 +733,16 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
           style={{ width: SIZE, height: SIZE }}
         >
           <span ref={bodyRef} className="block will-change-transform" style={{ transformOrigin: "50% 60%" }}>
-            <SyncroAvatar size={SIZE} title="" emotion={mood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined)} outfit={outfit} />
+            <span
+              className="block"
+              style={{
+                transformOrigin: "50% 52%",
+                transform: morphOpen || (morphExiting && !revealClosingHead) ? "scale(0.62)" : "scale(1)",
+                transition: "transform 190ms cubic-bezier(0.16, 1, 0.3, 1)",
+              }}
+            >
+              <SyncroAvatar size={SIZE} title="" emotion={mood ?? (asleep ? "sleepy" : unread ? "surprised" : undefined)} outfit={outfit} />
+            </span>
           </span>
           {unread > 0 && (
             <span className={cn("absolute bottom-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground ring-2 ring-background", onRight ? "left-0" : "right-0")}>
@@ -858,11 +884,20 @@ export function MascotPet({ docked: forceDocked = false, side = "right", top = 3
           open={morphOpen}
           anchor={morphAnchor}
           onOpenChange={(next) => {
-            if (!next && morphOpen) setMorphExiting(true);
-            if (next) setMorphExiting(false);
+            if (!next && morphOpen) {
+              setRevealClosingHead(false);
+              setMorphExiting(true);
+            }
+            if (next) {
+              setRevealClosingHead(false);
+              setMorphExiting(false);
+            }
             setMorphOpen(next);
           }}
-          onMorphComplete={() => setMorphExiting(false)}
+          onMorphComplete={() => {
+            setMorphExiting(false);
+            setRevealClosingHead(false);
+          }}
         />
       )}
     </>
