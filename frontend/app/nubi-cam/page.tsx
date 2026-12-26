@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { API_URL } from "@/lib/constants";
 import {
+  IconAlertTriangle,
   IconCamera,
   IconCheck,
   IconClipboardCheck,
@@ -10,47 +11,68 @@ import {
   IconPackageImport,
   IconPhoto,
   IconPlus,
-  IconRefresh,
   IconSend,
   IconSparkles,
+  IconX,
 } from "@tabler/icons-react";
 
 type CaptureMode = "inventory_load" | "restock" | "audit";
+
+interface LastResultInfo {
+  batchId: string;
+  state: "queued" | "processing" | "completed" | "error";
+  summary?: string;
+}
 
 interface PublicSessionInfo {
   valid: boolean;
   businessName: string;
   branchName: string;
   userName: string;
-  status: "waiting" | "uploaded" | "consumed";
   expiresAt: number;
+  lastResult: LastResultInfo | null;
 }
+
+interface ValidationResult {
+  valid: boolean;
+  severity: "ok" | "warning" | "block";
+  documentType: string;
+  recommendedMode: CaptureMode;
+  allowOverride: boolean;
+  title: string;
+  reason: string;
+  detectedItemsCount: number;
+  matchedCatalogCount: number;
+  detectedItemsPreview: string[];
+}
+
+const MAX_PHOTOS = 5;
 
 const MODES: Array<{
   id: CaptureMode;
   label: string;
-  subtitle: string;
+  shortHint: string;
   defaultPrompt: string;
   icon: React.ComponentType<{ size?: number; className?: string }>;
 }> = [
   {
     id: "inventory_load",
     label: "Cargar inventario",
-    subtitle: "Productos nuevos, estante o factura",
+    shortHint: "Crear productos nuevos",
     defaultPrompt: "Registra estos productos en el inventario",
     icon: IconPackageImport,
   },
   {
     id: "restock",
     label: "Sumar stock",
-    subtitle: "Mercancía / cajas que llegaron",
+    shortHint: "Mercancía nueva que llegó",
     defaultPrompt: "Suma estas cantidades al inventario existente (ingreso de mercancía)",
     icon: IconPlus,
   },
   {
     id: "audit",
     label: "Conteo físico",
-    subtitle: "Auditoría y ajuste de existencias",
+    shortHint: "Cuadrar lo que hay real",
     defaultPrompt: "Toma estas cantidades como conteo físico y finaliza la auditoría de inventario",
     icon: IconClipboardCheck,
   },
@@ -95,8 +117,12 @@ export default function NubiCamPage() {
   const [mode, setMode] = useState<CaptureMode>("inventory_load");
   const [customNote, setCustomNote] = useState("");
   const [autoSend, setAutoSend] = useState(true);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [validationIssue, setValidationIssue] = useState<ValidationResult | null>(null);
+
+  const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
+  const [liveResult, setLiveResult] = useState<LastResultInfo | null>(null);
   const [sentDone, setSentDone] = useState(false);
 
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -121,9 +147,6 @@ export default function NubiCamPage() {
           throw new Error(data?.message || "Este código QR venció. Genera uno nuevo en Nubi.");
         }
         setSession(data);
-        if (data.status === "consumed") {
-          setSentDone(true);
-        }
       })
       .catch((err) => {
         setErrorMsg(err?.message || "No se pudo conectar con Nubi.");
@@ -131,23 +154,54 @@ export default function NubiCamPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  // Poll desktop completion result while waiting after upload
+  useEffect(() => {
+    if (!sentDone || !token) return;
+    if (liveResult?.state === "completed" || liveResult?.state === "error") return;
+    let alive = true;
+    const id = window.setInterval(async () => {
+      try {
+        const res = await fetch(`${API_URL}/ai-agent/mobile-capture/public/${encodeURIComponent(token)}`, {
+          cache: "no-store",
+        });
+        if (!alive || !res.ok) return;
+        const data = (await res.json()) as PublicSessionInfo;
+        if (!alive) return;
+        if (data.lastResult && (!activeBatchId || data.lastResult.batchId === activeBatchId)) {
+          setLiveResult(data.lastResult);
+        }
+      } catch {
+        // ignore transient errors while polling status
+      }
+    }, 1200);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [sentDone, token, activeBatchId, liveResult?.state]);
+
+  const handleFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!file) return;
+    if (!fileList.length) return;
+    setErrorMsg(null);
+    setValidationIssue(null);
+    const remaining = Math.max(0, MAX_PHOTOS - photos.length);
+    const toProcess = fileList.slice(0, remaining);
     try {
-      const compressed = await compressPhoto(file);
-      setPreview(compressed);
+      const compressed = await Promise.all(toProcess.map((f) => compressPhoto(f)));
+      setPhotos((prev) => [...prev, ...compressed].slice(0, MAX_PHOTOS));
     } catch {
-      setErrorMsg("No se pudo procesar la foto. Intenta de nuevo.");
+      setErrorMsg("No se pudo procesar una de las fotos. Intenta de nuevo.");
     }
   };
 
-  const handleUsePhoto = async () => {
-    if (!preview || !token || uploading) return;
+  const submitPhotos = async (targetMode: CaptureMode = mode, forceOverride = false) => {
+    if (!photos.length || !token || uploading) return;
     setUploading(true);
     setErrorMsg(null);
-    const activeMode = MODES.find((m) => m.id === mode) || MODES[0];
+    setValidationIssue(null);
+    const activeMode = MODES.find((m) => m.id === targetMode) || MODES[0];
     const finalPrompt = customNote.trim()
       ? `${activeMode.defaultPrompt}. ${customNote.trim()}`
       : activeMode.defaultPrompt;
@@ -159,17 +213,31 @@ export default function NubiCamPage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            imageDataUrl: preview,
-            mode,
+            images: photos,
+            mode: targetMode,
             prompt: finalPrompt,
             autoSend,
+            forceOverride,
           }),
         },
       );
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
+      if (!res.ok) {
         throw new Error(data?.message || "No se pudo enviar la foto.");
       }
+
+      if (!data?.ok && data?.validation) {
+        setValidationIssue(data.validation);
+        return;
+      }
+
+      setMode(targetMode);
+      setActiveBatchId(data.batchId || null);
+      setLiveResult({
+        batchId: data.batchId || "",
+        state: "queued",
+        summary: data?.validation?.title || `${photos.length} foto(s) validada(s)`,
+      });
       setSentDone(true);
     } catch (err: any) {
       setErrorMsg(err?.message || "Error al enviar la foto.");
@@ -178,17 +246,31 @@ export default function NubiCamPage() {
     }
   };
 
+  const resetForNextRecord = () => {
+    setPhotos([]);
+    setCustomNote("");
+    setValidationIssue(null);
+    setErrorMsg(null);
+    setActiveBatchId(null);
+    setLiveResult(null);
+    setSentDone(false);
+  };
+
+  const recommendedMeta = validationIssue
+    ? MODES.find((m) => m.id === validationIssue.recommendedMode)
+    : null;
+
   return (
     <div
-      className="min-h-svh bg-[#F6F5F2] px-4 py-6 text-[#16140F] flex flex-col items-center justify-center"
+      className="min-h-svh bg-[#F6F5F2] px-4 py-5 text-[#16140F] flex flex-col items-center justify-center"
       style={{
         backgroundImage:
           "radial-gradient(ellipse 90% 60% at 20% 0%, #fdebe4 0%, #f7eae4 42%, #f6f5f2 100%)",
       }}
     >
       <div className="w-full max-w-md rounded-3xl border border-[#E8E5DE] bg-white/95 p-5 shadow-sm backdrop-blur-xl">
-        {/* Header with Nubi branding */}
-        <div className="flex items-center gap-3 pb-4 border-b border-[#E8E5DE]">
+        {/* Header */}
+        <div className="flex items-center gap-3 pb-3.5 border-b border-[#E8E5DE]">
           <img
             src="/finance-nubi-512.png"
             alt="Nubi"
@@ -201,7 +283,7 @@ export default function NubiCamPage() {
                 {session.businessName} · {session.branchName}
               </p>
             ) : (
-              <p className="text-xs text-[#6B665B]">Captura rápida de inventario</p>
+              <p className="text-xs text-[#6B665B]">Captura inteligente de inventario</p>
             )}
           </div>
         </div>
@@ -209,22 +291,46 @@ export default function NubiCamPage() {
         {loading ? (
           <div className="flex flex-col items-center justify-center gap-3 py-14 text-sm text-[#6B665B]">
             <IconLoader2 size={26} className="animate-spin text-[#F26B3A]" />
-            <span>Conectando con tu cuenta de Nubi...</span>
+            <span>Conectando con Nubi...</span>
           </div>
         ) : sentDone ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-            <div className="flex size-14 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600">
-              <IconCheck size={28} />
+          <div className="flex flex-col items-center justify-center gap-3.5 py-7 text-center">
+            {liveResult?.state === "completed" ? (
+              <div className="flex size-14 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600">
+                <IconCheck size={28} />
+              </div>
+            ) : liveResult?.state === "error" ? (
+              <div className="flex size-14 items-center justify-center rounded-full bg-rose-500/15 text-rose-600">
+                <IconAlertTriangle size={28} />
+              </div>
+            ) : (
+              <div className="flex size-14 items-center justify-center rounded-full bg-[#F26B3A]/15 text-[#F26B3A]">
+                <IconLoader2 size={26} className="animate-spin" />
+              </div>
+            )}
+
+            <h2 className="text-lg font-bold">
+              {liveResult?.state === "completed"
+                ? "¡Registro completado!"
+                : liveResult?.state === "error"
+                  ? "No se pudo completar"
+                  : liveResult?.state === "processing"
+                    ? "Nubi está procesando..."
+                    : "Fotos enviadas a tu PC"}
+            </h2>
+
+            <div className="w-full rounded-2xl border border-[#E8E5DE] bg-[#FAF7F2] px-4 py-3 text-xs leading-relaxed text-[#16140F]">
+              {liveResult?.summary || "Analizando imagen en Nubi Desktop..."}
             </div>
-            <h2 className="text-lg font-bold">¡Foto enviada a Nubi!</h2>
-            <p className="text-sm text-[#6B665B]">
-              {autoSend
-                ? `Ya la estamos procesando en ${session?.businessName || "tu computadora"}.`
-                : `Ya aparece lista en el input de ${session?.businessName || "tu computadora"}.`}
-            </p>
-            <p className="mt-2 rounded-xl bg-[#F6F5F2] px-3 py-2 text-xs text-[#6B665B]">
-              Si deseas capturar otra foto, genera un nuevo QR desde el clip en Nubi Desktop.
-            </p>
+
+            <button
+              type="button"
+              onClick={resetForNextRecord}
+              className="mt-1 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#F26B3A] px-4 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#e25d2d]"
+            >
+              <IconCamera size={18} />
+              <span>Realizar otro registro</span>
+            </button>
           </div>
         ) : errorMsg && !session ? (
           <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
@@ -234,10 +340,10 @@ export default function NubiCamPage() {
           </div>
         ) : (
           <div className="mt-4 space-y-4">
-            {/* Mode selector */}
+            {/* Short 3-mode selector */}
             <div className="space-y-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-[#6B665B]">
-                ¿Qué va a hacer Nubi con esta foto?
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#6B665B]">
+                Elige qué vas a hacer
               </span>
               <div className="grid grid-cols-1 gap-2">
                 {MODES.map((item) => {
@@ -247,25 +353,30 @@ export default function NubiCamPage() {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setMode(item.id)}
-                      className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                      onClick={() => {
+                        setMode(item.id);
+                        setValidationIssue(null);
+                      }}
+                      className={`flex items-center gap-3 rounded-2xl border p-2.5 text-left transition ${
                         active
                           ? "border-[#F26B3A] bg-[#F26B3A]/8 shadow-xs"
                           : "border-[#E8E5DE] bg-[#FAF7F2]/60 hover:bg-[#F3F1EC]"
                       }`}
                     >
                       <span
-                        className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${
+                        className={`flex size-8 shrink-0 items-center justify-center rounded-xl ${
                           active
                             ? "bg-[#F26B3A] text-white"
                             : "bg-white text-[#6B665B] border border-[#E8E5DE]"
                         }`}
                       >
-                        <Icon size={18} />
+                        <Icon size={17} />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold text-[#16140F]">{item.label}</div>
-                        <div className="text-xs text-[#6B665B]">{item.subtitle}</div>
+                        <div className="text-sm font-bold leading-tight text-[#16140F]">
+                          {item.label}
+                        </div>
+                        <div className="text-[11.5px] text-[#6B665B]">{item.shortHint}</div>
                       </div>
                       {active && <IconCheck size={16} className="shrink-0 text-[#F26B3A]" />}
                     </button>
@@ -275,35 +386,30 @@ export default function NubiCamPage() {
             </div>
 
             {/* Optional note */}
-            <div className="space-y-1.5">
-              <label htmlFor="nubi-cam-note" className="block text-xs font-semibold text-[#6B665B]">
-                Nota adicional (opcional)
-              </label>
-              <input
-                id="nubi-cam-note"
-                type="text"
-                value={customNote}
-                onChange={(e) => setCustomNote(e.target.value)}
-                placeholder="Ej: se pagó en efectivo de caja $35, o son six packs"
-                className="w-full rounded-xl border border-[#E8E5DE] bg-[#FAF7F2] px-3 py-2.5 text-sm outline-none focus:border-[#F26B3A]"
-              />
-            </div>
+            <input
+              type="text"
+              value={customNote}
+              onChange={(e) => setCustomNote(e.target.value)}
+              placeholder="Nota opcional (ej. se pagó por Pago Móvil $35)"
+              className="w-full rounded-xl border border-[#E8E5DE] bg-[#FAF7F2] px-3 py-2 text-sm outline-none focus:border-[#F26B3A]"
+            />
 
-            {/* Hidden camera & gallery inputs */}
+            {/* Hidden inputs */}
             <input
               ref={cameraRef}
               type="file"
               accept="image/*"
               capture="environment"
               className="hidden"
-              onChange={(e) => void handleFile(e)}
+              onChange={(e) => void handleFiles(e)}
             />
             <input
               ref={galleryRef}
               type="file"
               accept="image/*"
+              multiple
               className="hidden"
-              onChange={(e) => void handleFile(e)}
+              onChange={(e) => void handleFiles(e)}
             />
 
             {errorMsg && (
@@ -312,15 +418,62 @@ export default function NubiCamPage() {
               </p>
             )}
 
-            {!preview ? (
-              <div className="space-y-2.5 pt-1">
+            {/* Gemini AI Validation Alert */}
+            {validationIssue && (
+              <div
+                className={`rounded-2xl border p-3.5 text-left space-y-2.5 ${
+                  validationIssue.severity === "block"
+                    ? "border-rose-300 bg-rose-50 text-rose-900"
+                    : "border-amber-300 bg-amber-50 text-amber-950"
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  <IconAlertTriangle size={18} className="mt-0.5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold">{validationIssue.title}</p>
+                    <p className="mt-0.5 text-xs leading-relaxed opacity-90">
+                      {validationIssue.reason}
+                    </p>
+                  </div>
+                </div>
+
+                {validationIssue.allowOverride &&
+                  recommendedMeta &&
+                  recommendedMeta.id !== mode && (
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => void submitPhotos(recommendedMeta.id, true)}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#F26B3A] px-3 py-2 text-xs font-bold text-white hover:bg-[#e25d2d] disabled:opacity-50"
+                    >
+                      <IconCheck size={14} />
+                      <span>Cambiar a &quot;{recommendedMeta.label}&quot; y enviar</span>
+                    </button>
+                  )}
+
+                {validationIssue.allowOverride && (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => void submitPhotos(mode, true)}
+                    className="w-full text-center text-[11px] font-semibold underline opacity-80 hover:opacity-100"
+                  >
+                    Mantener &quot;{MODES.find((m) => m.id === mode)?.label}&quot; y enviar igual
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Multi-photo staging tray */}
+            {photos.length === 0 ? (
+              <div className="space-y-2 pt-1">
                 <button
                   type="button"
                   onClick={() => cameraRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-[#F26B3A] px-4 py-3.5 text-sm font-bold text-white shadow-sm active:scale-[0.99] transition hover:bg-[#e25d2d]"
+                  className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-[#F26B3A] px-4 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#e25d2d] active:scale-[0.99]"
                 >
                   <IconCamera size={20} />
-                  <span>Abrir cámara y tomar foto</span>
+                  <span>Tomar foto(s)</span>
                 </button>
                 <button
                   type="button"
@@ -328,57 +481,95 @@ export default function NubiCamPage() {
                   className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#E8E5DE] bg-white px-4 py-2.5 text-xs font-semibold text-[#6B665B] hover:bg-[#F3F1EC]"
                 >
                   <IconPhoto size={16} />
-                  <span>Elegir foto de la galería</span>
+                  <span>Elegir de galería (hasta {MAX_PHOTOS})</span>
                 </button>
               </div>
             ) : (
               <div className="space-y-3 pt-1">
-                <div className="relative overflow-hidden rounded-2xl border border-[#E8E5DE] bg-black/5">
-                  <img
-                    src={preview}
-                    alt="Vista previa"
-                    className="max-h-72 w-full object-contain"
-                  />
+                <div className="flex items-center justify-between text-xs font-semibold text-[#6B665B]">
+                  <span>
+                    {photos.length} de {MAX_PHOTOS} {photos.length === 1 ? "foto" : "fotos"}
+                  </span>
+                  {photos.length < MAX_PHOTOS && (
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => cameraRef.current?.click()}
+                        className="inline-flex items-center gap-1 text-[#F26B3A] hover:underline"
+                      >
+                        <IconCamera size={14} /> + Cámara
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => galleryRef.current?.click()}
+                        className="inline-flex items-center gap-1 text-[#6B665B] hover:underline"
+                      >
+                        <IconPhoto size={14} /> + Galería
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl bg-[#FAF7F2] px-3 py-2 text-xs text-[#6B665B]">
+                <div className="grid grid-cols-3 gap-2">
+                  {photos.map((src, idx) => (
+                    <div
+                      key={idx}
+                      className="relative aspect-square overflow-hidden rounded-2xl border border-[#E8E5DE] bg-black/5"
+                    >
+                      <img
+                        src={src}
+                        alt={`Foto ${idx + 1}`}
+                        className="size-full object-cover"
+                      />
+                      <span className="absolute bottom-1 left-1 rounded-full bg-black/65 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => {
+                          setPhotos((prev) => prev.filter((_, i) => i !== idx));
+                          setValidationIssue(null);
+                        }}
+                        className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-black/70 text-white hover:bg-rose-600"
+                      >
+                        <IconX size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-[#FAF7F2] px-3 py-2 text-xs text-[#6B665B]">
                   <input
                     type="checkbox"
                     checked={autoSend}
                     onChange={(e) => setAutoSend(e.target.checked)}
                     className="size-4 accent-[#F26B3A]"
                   />
-                  <IconSparkles size={14} className="text-[#F26B3A] shrink-0" />
-                  <span>Ejecutar automáticamente en Nubi al enviar</span>
+                  <IconSparkles size={14} className="shrink-0 text-[#F26B3A]" />
+                  <span>Procesar automáticamente en Nubi Desktop</span>
                 </label>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => {
-                      setPreview(null);
-                      cameraRef.current?.click();
-                    }}
-                    className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#E8E5DE] bg-white px-3 py-3 text-xs font-semibold text-[#16140F] hover:bg-[#F3F1EC] disabled:opacity-50"
-                  >
-                    <IconRefresh size={15} />
-                    <span>Tomar otra</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => void handleUsePhoto()}
-                    className="flex items-center justify-center gap-1.5 rounded-2xl bg-[#F26B3A] px-3 py-3 text-xs font-bold text-white shadow-sm hover:bg-[#e25d2d] disabled:opacity-50"
-                  >
-                    {uploading ? (
-                      <IconLoader2 size={15} className="animate-spin" />
-                    ) : (
-                      <IconSend size={15} />
-                    )}
-                    <span>{uploading ? "Enviando..." : "Usar foto"}</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => void submitPhotos(mode, false)}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#F26B3A] px-4 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#e25d2d] disabled:opacity-60"
+                >
+                  {uploading ? (
+                    <>
+                      <IconLoader2 size={16} className="animate-spin" />
+                      <span>Validando con IA y enviando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <IconSend size={16} />
+                      <span>
+                        Usar {photos.length === 1 ? "foto" : `${photos.length} fotos`}
+                      </span>
+                    </>
+                  )}
+                </button>
               </div>
             )}
           </div>

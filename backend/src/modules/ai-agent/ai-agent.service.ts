@@ -286,7 +286,7 @@ export class AiAgentService {
     route?: string,
     onPhase?: (phase: 'searching' | 'reasoning' | 'working', detail: string) => void,
     voiceMode: boolean = false,
-    imageDataUrl?: string | null,
+    imageDataUrl?: string | string[] | null,
     armMode: boolean = false,
   ): Promise<void> {
     try {
@@ -2501,7 +2501,215 @@ ${lowStockInfo}
 ${otherInfo}`;
   }
 
-  private buildGeminiContents(history: ChatMessage[], userMessage: string, imageDataUrl?: string | null) {
+  /**
+   * AI Pre-Validator for mobile/desktop inventory photos (Gemini Vision):
+   * checks authenticity (rejects customer sale receipts, blurry/unrelated photos,
+   * or tampered/inconsistent invoices) and verifies chosen mode matches the photo & store catalog.
+   */
+  async validateInventoryImages(input: {
+    businessId: string;
+    businessName: string;
+    mode: 'inventory_load' | 'restock' | 'audit' | 'custom';
+    images: string[];
+  }): Promise<{
+    valid: boolean;
+    severity: 'ok' | 'warning' | 'block';
+    documentType:
+      | 'supplier_invoice'
+      | 'shelf_products'
+      | 'physical_count'
+      | 'customer_sale_receipt'
+      | 'suspicious_edited'
+      | 'blurry'
+      | 'unrelated';
+    recommendedMode: 'inventory_load' | 'restock' | 'audit';
+    allowOverride: boolean;
+    title: string;
+    reason: string;
+    detectedItemsCount: number;
+    matchedCatalogCount: number;
+    detectedItemsPreview: string[];
+  }> {
+    const fallbackMode: 'inventory_load' | 'restock' | 'audit' =
+      input.mode === 'restock' || input.mode === 'audit' ? input.mode : 'inventory_load';
+
+    const cleanImages = (input.images || []).slice(0, 5).filter((u) => typeof u === 'string' && u.startsWith('data:image/'));
+    if (!cleanImages.length) {
+      return {
+        valid: false,
+        severity: 'block',
+        documentType: 'unrelated',
+        recommendedMode: fallbackMode,
+        allowOverride: false,
+        title: 'Sin imagen válida',
+        reason: 'Adjunta al menos una foto nítida.',
+        detectedItemsCount: 0,
+        matchedCatalogCount: 0,
+        detectedItemsPreview: [],
+      };
+    }
+
+    const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
+    if (!geminiKey) {
+      return {
+        valid: true,
+        severity: 'ok',
+        documentType: 'supplier_invoice',
+        recommendedMode: fallbackMode,
+        allowOverride: true,
+        title: 'Validación omitida',
+        reason: 'Clave Gemini no configurada en el servidor.',
+        detectedItemsCount: 0,
+        matchedCatalogCount: 0,
+        detectedItemsPreview: [],
+      };
+    }
+
+    const catalog = await this.prisma.product
+      .findMany({
+        where: { businessId: input.businessId },
+        select: { name: true },
+        orderBy: { updatedAt: 'desc' },
+        take: 250,
+      })
+      .catch(() => [] as Array<{ name: string }>);
+
+    const catalogList = catalog.map((p) => p.name).filter(Boolean);
+    const catalogSample = catalogList.length
+      ? catalogList.slice(0, 120).join(', ')
+      : '(El negocio aún NO tiene productos registrados en su catálogo)';
+
+    const modeLabels: Record<string, string> = {
+      inventory_load: 'Cargar inventario (crear productos nuevos por primera vez o desde factura/estante)',
+      restock: 'Sumar stock (mercancía/cajas nuevas que llegaron para productos ya existentes)',
+      audit: 'Conteo físico (auditoría para reemplazar stock con las cantidades contadas en estante)',
+      custom: 'Personalizado',
+    };
+
+    const validatorPrompt = `Eres un auditor estricto de inventario y control antifraude para el comercio "${input.businessName}" en el sistema POS Syncro/Nubi.
+El usuario subió ${cleanImages.length} foto(s) y seleccionó el modo: "${modeLabels[input.mode] || input.mode}".
+Productos actuales en el catálogo del comercio (${catalogList.length} total): ${catalogSample}
+
+Analiza cuidadosamente TODAS las imágenes y responde ÚNICAMENTE un JSON válido con esta estructura exacta:
+{
+  "valid": boolean,
+  "severity": "ok" | "warning" | "block",
+  "documentType": "supplier_invoice" | "shelf_products" | "physical_count" | "customer_sale_receipt" | "suspicious_edited" | "blurry" | "unrelated",
+  "recommendedMode": "inventory_load" | "restock" | "audit",
+  "allowOverride": boolean,
+  "title": "título breve y claro en español (máx 6 palabras)",
+  "reason": "explicación clara en español de 1 a 2 líneas",
+  "detectedItemsCount": number,
+  "matchedCatalogCount": number,
+  "detectedItemsPreview": ["hasta 4 nombres cortos detectados"]
+}
+
+Reglas CRÍTICAS de validación y seguridad:
+1. COMPROBANTE DE VENTA PROPIO / VOUCHER AL CLIENTE ("customer_sale_receipt"):
+   Si la imagen es un comprobante, ticket, recibo o nota de entrega EMITIDA POR una tienda hacia un cliente (por ejemplo dice "Comprobante", "Nota de entrega", "Atendido por", "Facturar a", "Consumidor final", "Gracias por su compra", "Documento no fiscal", o muestra el nombre "${input.businessName}" como vendedor, o es una captura/foto de pantalla de WhatsApp enviando una factura de venta):
+   - Marca valid: false, severity: "block", documentType: "customer_sale_receipt", allowOverride: false.
+   - Explica claramente que parece un comprobante de VENTA emitido a un cliente (no una compra de proveedor) y no debe sumarse al inventario.
+2. FACTURA FALSA, EDITADA O INCOHERENTE ("suspicious_edited"):
+   Si ves alteraciones digitales obvias (números superpuestos con distinta fuente/fondo, tachaduras graves, totales matemáticos imposibles donde cantidad × precio no cuadra con el total, o pantalla de edición de texto):
+   - Marca valid: false, severity: "block", documentType: "suspicious_edited", allowOverride: false.
+   - Explica la inconsistencia exacta detectada.
+3. FOTO BORROSA O NO RELACIONADA ("blurry" / "unrelated"):
+   Si la imagen está ilegible, muy borrosa, oscura, en blanco o no muestra ni factura, ni lista de conteo, ni productos:
+   - Marca valid: false, severity: "block", documentType: "blurry" o "unrelated", allowOverride: false.
+4. MODO INCORRECTO CONTRA FOTO Y CATÁLOGO:
+   - Si eligió "restock" (Sumar stock), pero el catálogo tiene 0 coincidencias claras (o catálogo vacío) y son productos nuevos -> recommendedMode: "inventory_load", valid: false, severity: "warning", allowOverride: true, explica que esos productos aún no existen y debe usar "Cargar inventario".
+   - Si eligió "inventory_load" (Cargar inventario), pero TODOS los productos detectados ya existen en el catálogo y es una reposición/factura de proveedor -> recommendedMode: "restock", valid: false, severity: "warning", allowOverride: true.
+   - Si eligió "audit" (Conteo físico), pero es claramente una factura de compra a proveedor con precios/totales -> recommendedMode: "restock", valid: false, severity: "warning", allowOverride: true, advierte que Conteo físico reemplazaría existencias en vez de sumarlas.
+   - Si eligió "restock" o "inventory_load", pero es claramente una hoja manuscrita de conteo físico / auditoría de estante -> recommendedMode: "audit", valid: false, severity: "warning", allowOverride: true.
+5. Si es válido y coherente con el modo:
+   - valid: true, severity: "ok", allowOverride: true.`;
+
+    const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
+      { text: validatorPrompt },
+    ];
+    for (const imgUrl of cleanImages) {
+      const m = imgUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (m) parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+    }
+
+    const candidates = (await this.getGeminiCandidateModels(geminiKey, true)).slice(0, 3);
+    for (const model of candidates) {
+      if (this.deprecatedGeminiModels.has(model)) continue;
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts }],
+              generationConfig: {
+                temperature: 0.1,
+                maxOutputTokens: 700,
+                responseMimeType: 'application/json',
+              },
+            }),
+            signal: AbortSignal.timeout(18_000),
+          },
+        );
+        if (!res.ok) {
+          this.markGeminiModelStatus(model, res.status);
+          continue;
+        }
+        const json = await res.json();
+        const rawText = json?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') || '';
+        const cleaned = rawText.replace(/```json|```/gi, '').trim();
+        const parsed = JSON.parse(cleaned);
+        if (typeof parsed?.valid === 'boolean') {
+          const recMode = ['inventory_load', 'restock', 'audit'].includes(parsed.recommendedMode)
+            ? parsed.recommendedMode
+            : fallbackMode;
+          const docType = [
+            'supplier_invoice',
+            'shelf_products',
+            'physical_count',
+            'customer_sale_receipt',
+            'suspicious_edited',
+            'blurry',
+            'unrelated',
+          ].includes(parsed.documentType)
+            ? parsed.documentType
+            : 'supplier_invoice';
+          return {
+            valid: parsed.valid,
+            severity: parsed.valid ? 'ok' : parsed.severity === 'warning' ? 'warning' : 'block',
+            documentType: docType,
+            recommendedMode: recMode,
+            allowOverride: parsed.allowOverride !== false && parsed.severity === 'warning',
+            title: String(parsed.title || (parsed.valid ? 'Imagen validada' : 'Revisa la imagen')).slice(0, 80),
+            reason: String(parsed.reason || '').slice(0, 300),
+            detectedItemsCount: Math.max(0, Number(parsed.detectedItemsCount) || 0),
+            matchedCatalogCount: Math.max(0, Number(parsed.matchedCatalogCount) || 0),
+            detectedItemsPreview: Array.isArray(parsed.detectedItemsPreview)
+              ? parsed.detectedItemsPreview.slice(0, 5).map((x: any) => String(x))
+              : [],
+          };
+        }
+      } catch (err: any) {
+        this.logger.warn(`validateInventoryImages ${model} failed: ${err?.message || err}`);
+      }
+    }
+
+    return {
+      valid: true,
+      severity: 'ok',
+      documentType: 'supplier_invoice',
+      recommendedMode: fallbackMode,
+      allowOverride: true,
+      title: 'Validación rápida completada',
+      reason: 'Gemini no respondió a tiempo para pre-validar; Nubi analizará la foto directamente.',
+      detectedItemsCount: 0,
+      matchedCatalogCount: 0,
+      detectedItemsPreview: [],
+    };
+  }
+
+  private buildGeminiContents(history: ChatMessage[], userMessage: string, imageDataUrl?: string | string[] | null) {
     const cleaned = history
       .slice(-8)
       .map((m) => ({
@@ -2529,8 +2737,14 @@ ${otherInfo}`;
     } else {
       contents.push({ role: 'user', parts: [{ text: cleanUserMsg }] });
     }
-    if (imageDataUrl && typeof imageDataUrl === 'string') {
-      const m = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+    const imageList = Array.isArray(imageDataUrl)
+      ? imageDataUrl
+      : imageDataUrl && typeof imageDataUrl === 'string'
+        ? [imageDataUrl]
+        : [];
+    for (const img of imageList.slice(0, 5)) {
+      if (typeof img !== 'string') continue;
+      const m = img.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
       if (m) {
         contents[contents.length - 1].parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
       }
@@ -2653,13 +2867,14 @@ ${otherInfo}`;
     businessId?: string,
     allowWebSearch: boolean = true,
     voiceMode: boolean = false,
-    imageDataUrl?: string | null,
+    imageDataUrl?: string | string[] | null,
   ): Promise<{ text: string | null; error?: string }> {
     if (!geminiKey) return { text: null };
     const contents = this.buildGeminiContents(history, userMessage, imageDataUrl);
+    const hasImages = Array.isArray(imageDataUrl) ? imageDataUrl.length > 0 : Boolean(imageDataUrl);
     const errors: string[] = [];
-    const useSearchFirst = allowWebSearch && this.queryNeedsWebSearch(userMessage) && !imageDataUrl;
-    const preferLite = voiceMode && !useSearchFirst && !imageDataUrl;
+    const useSearchFirst = allowWebSearch && this.queryNeedsWebSearch(userMessage) && !hasImages;
+    const preferLite = voiceMode && !useSearchFirst && !hasImages;
     const candidates = await this.getGeminiCandidateModels(geminiKey, preferLite);
     const primaryModel = candidates[0] || 'gemini-3.5-flash-lite';
     const secondaryModel = candidates[1] || candidates[0] || 'gemini-3.5-flash';
@@ -2679,7 +2894,7 @@ ${otherInfo}`;
       let attemptErr = '';
       try {
         const generationConfig: Record<string, any> = {
-          maxOutputTokens: imageDataUrl ? 4096 : voiceMode ? (useSearch ? 700 : 420) : useSearch ? 1600 : 1000,
+          maxOutputTokens: hasImages ? 4096 : voiceMode ? (useSearch ? 700 : 420) : useSearch ? 1600 : 1000,
           temperature: 0.3,
         };
         const tc = this.buildThinkingConfig(model, !useSearch);
@@ -2820,7 +3035,7 @@ ${otherInfo}`;
       if (this.deprecatedGeminiModels.has(model)) continue;
       try {
         const generationConfig: Record<string, any> = {
-          maxOutputTokens: voiceMode ? 420 : 1000,
+          maxOutputTokens: hasImages ? 4096 : voiceMode ? 420 : 1000,
           temperature: 0.3,
         };
         const tc = this.buildThinkingConfig(model, true);
@@ -2866,7 +3081,7 @@ ${otherInfo}`;
     businessId?: string,
     allowWebSearch: boolean = true,
     voiceMode: boolean = false,
-    imageDataUrl?: string | null,
+    imageDataUrl?: string | string[] | null,
   ): Promise<string> {
     const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || this.geminiApiKey;
     const geminiResult = await this.callGeminiStream(systemPrompt, history, userMessage, onChunk, geminiKey, businessId, allowWebSearch, voiceMode, imageDataUrl);

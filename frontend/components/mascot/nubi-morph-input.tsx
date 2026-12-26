@@ -39,6 +39,7 @@ type MorphMessage = {
   role: "user" | "assistant";
   content: string;
   image?: string | null;
+  images?: string[];
   action?: MorphAction | null;
   actionStatus?: "auto" | "confirmed" | "dismissed" | null;
   streaming?: boolean;
@@ -133,7 +134,7 @@ export function NubiMorphInput({
   const name = settings?.name || "Nubi";
 
   const [input, setInput] = useState("");
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [phaseLabel, setPhaseLabel] = useState<string>("Pensando...");
   const [messages, setMessages] = useState<MorphMessage[]>([]);
@@ -339,7 +340,7 @@ export function NubiMorphInput({
     stopPlayback();
     setBusy(false);
     setMessages([]);
-    setImagePreview(null);
+    setImagePreviews([]);
     const { token } = getAuth();
     if (token) {
       await fetch(`${API_URL}/ai-agent/history?sessionId=${encodeURIComponent(sessionId)}`, {
@@ -360,7 +361,7 @@ export function NubiMorphInput({
     e.preventDefault();
     try {
       const compressed = await compressImageFile(blob);
-      setImagePreview(compressed);
+      setImagePreviews((prev) => [...prev, compressed].slice(0, 5));
       playUiSound("options");
       toast.success("Imagen adjuntada — escribe qué quieres que Nubi haga con ella");
     } catch {
@@ -369,12 +370,12 @@ export function NubiMorphInput({
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []).slice(0, 5);
     e.target.value = "";
-    if (!file) return;
+    if (!files.length) return;
     try {
-      const compressed = await compressImageFile(file);
-      setImagePreview(compressed);
+      const compressedList = await Promise.all(files.map((f) => compressImageFile(f)));
+      setImagePreviews((prev) => [...prev, ...compressedList].slice(0, 5));
       playUiSound("options");
     } catch {
       toast.error("No se pudo leer el archivo");
@@ -526,12 +527,23 @@ export function NubiMorphInput({
   };
 
   const sendCommand = useCallback(
-    async (rawText?: string, overrideImage?: string | null) => {
-      const attachedImg = overrideImage !== undefined ? overrideImage : imagePreview;
+    async (
+      rawText?: string,
+      overrideImages?: string[] | string | null,
+      qrReport?: { sessionToken: string; batchId?: string },
+    ) => {
+      const attachedImgs =
+        overrideImages === undefined
+          ? imagePreviews
+          : Array.isArray(overrideImages)
+            ? overrideImages.filter(Boolean).slice(0, 5)
+            : overrideImages
+              ? [overrideImages]
+              : [];
       const text =
         (rawText ?? input).trim() ||
-        (attachedImg
-          ? "Analiza esta imagen. Si ves productos, una factura, nota de entrega o lista de precios, regístralos automáticamente en el sistema con sus fotos de internet; si es otro documento, dime o ejecuta lo que corresponda en Syncro."
+        (attachedImgs.length
+          ? "Analiza estas imágenes. Si ves productos, una factura, nota de entrega o lista de precios, regístralos automáticamente en el sistema con sus fotos de internet; si es otro documento, dime o ejecuta lo que corresponda en Syncro."
           : "");
       if (!text || busy) return;
 
@@ -545,7 +557,7 @@ export function NubiMorphInput({
         setInput("");
         setAreaHeight(MIN_TEXTAREA_H);
       }
-      setImagePreview(null);
+      setImagePreviews([]);
       setBusy(true);
       setPhaseLabel("Pensando...");
       playUiSound("nubi-send");
@@ -554,7 +566,13 @@ export function NubiMorphInput({
       const botMsgId = `a_${Date.now() + 1}`;
       setMessages((prev) => [
         ...prev,
-        { id: userMsgId, role: "user", content: text, image: attachedImg },
+        {
+          id: userMsgId,
+          role: "user",
+          content: text,
+          image: attachedImgs[0] || null,
+          images: attachedImgs,
+        },
         { id: botMsgId, role: "assistant", content: "", streaming: true },
       ]);
 
@@ -566,6 +584,7 @@ export function NubiMorphInput({
       let finalAction: MorphAction | null = null;
       let autoExecuted = false;
       let savedId = botMsgId;
+      let runOk = true;
 
       try {
         const res = await fetch(`${API_URL}/ai-agent/chat-stream`, {
@@ -580,7 +599,8 @@ export function NubiMorphInput({
             sessionId,
             branchId: branchId || undefined,
             route: pathname || undefined,
-            screenshot: attachedImg || undefined,
+            screenshot: attachedImgs[0] || undefined,
+            screenshots: attachedImgs.length ? attachedImgs : undefined,
             armMode: true,
           }),
         });
@@ -659,22 +679,41 @@ export function NubiMorphInput({
           playUiSound("nubi-reply");
         }
       } catch (err: any) {
+        runOk = false;
         if (err?.name !== "AbortError") {
+          finalText = "⚠️ No se pudo conectar con Nubi en este momento.";
           setMessages((prev) =>
             prev.map((m) =>
               m.id === botMsgId
-                ? { ...m, content: "⚠️ No se pudo conectar con Nubi en este momento.", streaming: false }
+                ? { ...m, content: finalText, streaming: false }
                 : m,
             ),
           );
         }
       } finally {
+        if (qrReport?.sessionToken) {
+          void fetch(
+            `${API_URL}/ai-agent/mobile-capture/session/${encodeURIComponent(qrReport.sessionToken)}/result`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                batchId: qrReport.batchId,
+                ok: runOk && !finalText.startsWith("⚠️"),
+                summary: finalText.slice(0, 500) || "Procesamiento completado en Nubi.",
+              }),
+            },
+          ).catch(() => undefined);
+        }
         setBusy(false);
         setPhaseLabel("Pensando...");
         window.setTimeout(() => textareaRef.current?.focus(), 40);
       }
     },
-    [busy, imagePreview, input, pathname, router, sessionId],
+    [busy, imagePreviews, input, pathname, router, sessionId],
   );
 
   const startQrCapture = useCallback(async () => {
@@ -713,9 +752,9 @@ export function NubiMorphInput({
     }
   }, []);
 
-  // Poll for phone camera photo while QR dropdown is visible
+  // Poll for phone camera batches continuously while session stays active (supports "Realizar otro registro")
   useEffect(() => {
-    if (!open || !attachMenuOpen || attachView !== "qr" || !qrSession?.token) return;
+    if (!open || !qrSession?.token) return;
     let alive = true;
     const poll = async () => {
       const { token } = getAuth();
@@ -737,20 +776,29 @@ export function NubiMorphInput({
         if (!res.ok) return;
         const data = await res.json();
         if (!alive) return;
-        if (data?.status === "uploaded" && data?.imageDataUrl) {
+        const batchImages: string[] = Array.isArray(data?.images) && data.images.length
+          ? data.images
+          : data?.imageDataUrl
+            ? [data.imageDataUrl]
+            : [];
+        if (data?.status === "uploaded" && batchImages.length) {
           setAttachMenuOpen(false);
           setAttachView("menu");
-          setQrSession(null);
           playUiSound("options");
-          toast.success("Foto recibida desde tu teléfono");
+          toast.success(
+            batchImages.length > 1
+              ? `${batchImages.length} fotos recibidas desde tu teléfono`
+              : "Foto recibida desde tu teléfono",
+          );
           const promptText = String(data.prompt || "").trim();
           if (data.autoSend !== false) {
             void sendCommand(
               promptText || "Registra estos productos en el inventario",
-              data.imageDataUrl,
+              batchImages,
+              { sessionToken: qrSession.token, batchId: data.batchId },
             );
           } else {
-            setImagePreview(data.imageDataUrl);
+            setImagePreviews((prev) => [...prev, ...batchImages].slice(0, 5));
             if (promptText) {
               setInput(promptText);
               window.setTimeout(syncTextareaHeight, 0);
@@ -761,7 +809,7 @@ export function NubiMorphInput({
         // transient network error; retry on next tick
       }
     };
-    const id = window.setInterval(() => void poll(), 1200);
+    const id = window.setInterval(() => void poll(), attachMenuOpen && attachView === "qr" ? 1100 : 1900);
     return () => {
       alive = false;
       window.clearInterval(id);
@@ -835,7 +883,7 @@ export function NubiMorphInput({
   const defaultTop = Math.max(20, Math.min(vh - 110, anchor.y + 18));
   const left = dragPos ? dragPos.left : defaultLeft;
   const top = dragPos ? dragPos.top : defaultTop;
-  const capsuleH = areaHeight + 20 + (imagePreview ? 52 : 0);
+  const capsuleH = areaHeight + 20 + (imagePreviews.length > 0 ? 52 : 0);
   const openBelow = top < vh * 0.56;
   // Visual 3D porcelain head inside the 96x96 canvas box (~78x74 centered slightly low)
   const sphereW = Math.round(anchor.size * 0.81);
@@ -843,7 +891,7 @@ export function NubiMorphInput({
   const sphereX = Math.round(anchor.x + (anchor.size - sphereW) / 2);
   const sphereY = Math.round(anchor.y + (anchor.size - sphereH) / 2 + 2);
 
-  const canSend = !busy && (!!input.trim() || !!imagePreview);
+  const canSend = !busy && (!!input.trim() || imagePreviews.length > 0);
 
   const floatingStack = messages.length > 0 && (
     <div
@@ -881,8 +929,17 @@ export function NubiMorphInput({
               }}
             >
               <span className="pointer-events-none absolute inset-x-4 top-0.5 h-[1.5px] rounded-full bg-gradient-to-r from-white/95 via-white/50 to-transparent" />
-              {msg.image && (
-                <img src={msg.image} alt="Imagen enviada" className="mb-2 max-h-32 rounded-xl border border-white/80 object-cover" />
+              {((msg.images && msg.images.length > 0) || msg.image) && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {(msg.images && msg.images.length > 0 ? msg.images : [msg.image!]).map((src, idx) => (
+                    <img
+                      key={idx}
+                      src={src}
+                      alt={`Imagen ${idx + 1}`}
+                      className="max-h-28 max-w-[110px] rounded-xl border border-white/80 object-cover"
+                    />
+                  ))}
+                </div>
               )}
               <p className="whitespace-pre-wrap font-medium">{msg.content}</p>
             </motion.div>
@@ -1126,7 +1183,7 @@ export function NubiMorphInput({
                         ? "Escuchando voz..."
                         : transcribing
                           ? "Convirtiendo voz a texto..."
-                          : imagePreview
+                          : imagePreviews.length > 0
                             ? `Ej: Registra estos productos`
                             : `Dile a ${name} qué hacer`
                     }
@@ -1143,6 +1200,7 @@ export function NubiMorphInput({
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 className="hidden"
                 onChange={(e) => void handleFileChange(e)}
               />
@@ -1232,13 +1290,30 @@ export function NubiMorphInput({
               </div>
             </motion.div>
 
-            {imagePreview && (
+            {imagePreviews.length > 0 && (
               <div className="mt-2 flex items-center gap-2 rounded-2xl bg-white/80 px-2.5 py-1.5 text-xs text-stone-700 ring-1 ring-stone-200/80">
-                <img src={imagePreview} alt="Adjunto" className="h-8 w-8 rounded-lg object-cover" />
-                <span className="flex-1 truncate font-medium">Imagen adjunta lista para analizar</span>
+                <div className="flex items-center gap-1.5 overflow-x-auto">
+                  {imagePreviews.map((src, idx) => (
+                    <div key={idx} className="relative shrink-0">
+                      <img src={src} alt={`Adjunto ${idx + 1}`} className="h-8 w-8 rounded-lg object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setImagePreviews((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-stone-800 text-white hover:bg-rose-600"
+                      >
+                        <IconX size={10} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <span className="flex-1 truncate font-medium">
+                  {imagePreviews.length === 1
+                    ? "1 imagen lista para analizar"
+                    : `${imagePreviews.length} imágenes listas`}
+                </span>
                 <button
                   type="button"
-                  onClick={() => setImagePreview(null)}
+                  onClick={() => setImagePreviews([])}
                   className="rounded-full p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
                 >
                   <IconX size={12} />

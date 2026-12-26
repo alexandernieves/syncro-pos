@@ -118,6 +118,7 @@ export class AiAgentController {
     @Body('branchId') branchId?: string,
     @Body('isAdsMode') isAdsMode?: boolean,
     @Body('screenshot') screenshot?: string | null,
+    @Body('screenshots') screenshots?: string[] | null,
     @Body('webSearch') webSearch?: boolean,
     @Body('route') route?: string,
     @Body('voiceMode') voiceMode?: boolean,
@@ -186,7 +187,7 @@ export class AiAgentController {
           res.write(`data: ${JSON.stringify({ phase, detail })}\n\n`);
         },
         !!voiceMode,
-        screenshot || null,
+        Array.isArray(screenshots) && screenshots.length ? screenshots : screenshot || null,
         !!armMode,
       );
     }

@@ -1,13 +1,31 @@
 import {
   BadRequestException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { AiAgentService } from './ai-agent.service';
 
 export type MobileCaptureMode = 'inventory_load' | 'restock' | 'audit' | 'custom';
+
+export interface MobileCaptureBatch {
+  batchId: string;
+  images: string[];
+  mode: MobileCaptureMode;
+  prompt: string;
+  autoSend: boolean;
+  validationSummary?: string;
+}
+
+export interface MobileCaptureResult {
+  batchId: string;
+  state: 'queued' | 'processing' | 'completed' | 'error';
+  summary?: string;
+}
 
 export interface MobileCaptureSession {
   token: string;
@@ -19,14 +37,12 @@ export interface MobileCaptureSession {
   userName: string;
   createdAt: number;
   expiresAt: number;
-  status: 'waiting' | 'uploaded' | 'consumed';
-  imageDataUrl?: string;
-  mode?: MobileCaptureMode;
-  prompt?: string;
-  autoSend?: boolean;
+  pendingBatches: MobileCaptureBatch[];
+  lastResult: MobileCaptureResult | null;
 }
 
-const SESSION_TTL_MS = 10 * 60_000;
+const SESSION_TTL_MS = 15 * 60_000;
+const MAX_IMAGES_PER_BATCH = 5;
 const MAX_IMAGE_DATA_URL_LEN = 8_000_000;
 
 const MODE_DEFAULT_PROMPTS: Record<Exclude<MobileCaptureMode, 'custom'>, string> = {
@@ -39,12 +55,16 @@ const MODE_DEFAULT_PROMPTS: Record<Exclude<MobileCaptureMode, 'custom'>, string>
 export class MobileCaptureService {
   private readonly sessions = new Map<string, MobileCaptureSession>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(forwardRef(() => AiAgentService))
+    private readonly aiAgent: AiAgentService,
+  ) {}
 
   private prune() {
     const now = Date.now();
     for (const [k, s] of this.sessions) {
-      if (s.expiresAt < now || (s.status === 'consumed' && now - s.createdAt > 60_000)) {
+      if (s.expiresAt < now) {
         this.sessions.delete(k);
       }
     }
@@ -91,7 +111,8 @@ export class MobileCaptureService {
       userName: String(input.userName || 'Usuario').trim() || 'Usuario',
       createdAt: now,
       expiresAt: now + SESSION_TTL_MS,
-      status: 'waiting',
+      pendingBatches: [],
+      lastResult: null,
     };
 
     this.sessions.set(token, session);
@@ -115,31 +136,55 @@ export class MobileCaptureService {
       throw new ForbiddenException('No autorizado para consultar esta captura.');
     }
 
-    if (session.status === 'uploaded' && session.imageDataUrl) {
-      const payload = {
-        status: 'uploaded' as const,
-        imageDataUrl: session.imageDataUrl,
-        mode: session.mode || 'inventory_load',
-        prompt: session.prompt || MODE_DEFAULT_PROMPTS.inventory_load,
-        autoSend: Boolean(session.autoSend),
+    const batch = session.pendingBatches.shift();
+    if (batch) {
+      session.lastResult = {
+        batchId: batch.batchId,
+        state: 'processing',
+        summary: batch.validationSummary || 'Procesando foto(s) en Nubi...',
       };
-      // Free memory immediately once desktop picks up the image
-      session.status = 'consumed';
-      delete session.imageDataUrl;
-      return payload;
+      return {
+        status: 'uploaded' as const,
+        batchId: batch.batchId,
+        images: batch.images,
+        imageDataUrl: batch.images[0],
+        mode: batch.mode,
+        prompt: batch.prompt,
+        autoSend: batch.autoSend,
+      };
     }
 
     return {
-      status: session.status,
+      status: 'waiting' as const,
       expiresAt: session.expiresAt,
     };
+  }
+
+  reportResult(
+    token: string,
+    actor: { userId: string; businessId: string },
+    body: { batchId?: string; ok?: boolean; summary?: string },
+  ) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session) return { ok: false };
+    if (session.userId !== actor.userId || session.businessId !== actor.businessId) {
+      throw new ForbiddenException('No autorizado.');
+    }
+
+    session.lastResult = {
+      batchId: String(body?.batchId || session.lastResult?.batchId || ''),
+      state: body?.ok === false ? 'error' : 'completed',
+      summary: String(body?.summary || '').trim().slice(0, 600),
+    };
+    return { ok: true };
   }
 
   getPublicInfo(token: string) {
     this.prune();
     const session = this.sessions.get(String(token || '').trim());
     if (!session || session.expiresAt < Date.now()) {
-      throw new NotFoundException('Este código QR venció o ya no es válido. Genera uno nuevo en tu computadora.');
+      throw new NotFoundException('Este código QR venció. Genera uno nuevo en tu computadora.');
     }
 
     return {
@@ -147,18 +192,20 @@ export class MobileCaptureService {
       businessName: session.businessName,
       branchName: session.branchName,
       userName: session.userName,
-      status: session.status,
       expiresAt: session.expiresAt,
+      lastResult: session.lastResult,
     };
   }
 
-  uploadFromPhone(
+  async uploadFromPhone(
     token: string,
     body: {
       imageDataUrl?: string;
+      images?: string[];
       mode?: MobileCaptureMode;
       prompt?: string;
       autoSend?: boolean;
+      forceOverride?: boolean;
     },
   ) {
     this.prune();
@@ -166,35 +213,72 @@ export class MobileCaptureService {
     if (!session || session.expiresAt < Date.now()) {
       throw new NotFoundException('Este código QR venció. Genera uno nuevo en tu computadora.');
     }
-    if (session.status === 'consumed') {
-      throw new BadRequestException('Esta foto ya fue enviada a tu computadora. Escanea un nuevo QR para otra captura.');
-    }
 
-    const imageDataUrl = String(body?.imageDataUrl || '').trim();
-    if (!imageDataUrl.startsWith('data:image/')) {
-      throw new BadRequestException('Debes adjuntar una imagen válida.');
+    const rawImages = Array.isArray(body?.images) && body.images.length
+      ? body.images
+      : body?.imageDataUrl
+        ? [body.imageDataUrl]
+        : [];
+
+    const images = rawImages
+      .slice(0, MAX_IMAGES_PER_BATCH)
+      .map((u) => String(u || '').trim())
+      .filter((u) => u.startsWith('data:image/'));
+
+    if (!images.length) {
+      throw new BadRequestException('Debes adjuntar al menos una foto válida.');
     }
-    if (imageDataUrl.length > MAX_IMAGE_DATA_URL_LEN) {
-      throw new BadRequestException('La imagen es demasiado pesada. Intenta nuevamente.');
+    if (images.some((u) => u.length > MAX_IMAGE_DATA_URL_LEN)) {
+      throw new BadRequestException('Una de las fotos es demasiado pesada. Intenta nuevamente.');
     }
 
     const mode: MobileCaptureMode =
       body?.mode && ['inventory_load', 'restock', 'audit', 'custom'].includes(body.mode)
         ? body.mode
         : 'inventory_load';
+
+    const validation = await this.aiAgent.validateInventoryImages({
+      businessId: session.businessId,
+      businessName: session.businessName,
+      mode,
+      images,
+    });
+
+    const canPass = validation.valid || (Boolean(body?.forceOverride) && validation.allowOverride);
+    if (!canPass) {
+      return {
+        ok: false,
+        validation,
+        businessName: session.businessName,
+        branchName: session.branchName,
+      };
+    }
+
     const rawPrompt = String(body?.prompt || '').trim().slice(0, 500);
     const resolvedPrompt =
       rawPrompt ||
       (mode !== 'custom' ? MODE_DEFAULT_PROMPTS[mode] : MODE_DEFAULT_PROMPTS.inventory_load);
 
-    session.imageDataUrl = imageDataUrl;
-    session.mode = mode;
-    session.prompt = resolvedPrompt;
-    session.autoSend = body?.autoSend !== false;
-    session.status = 'uploaded';
+    const batchId = randomBytes(12).toString('base64url');
+    session.expiresAt = Date.now() + SESSION_TTL_MS; // refresh session TTL on active multi-use
+    session.pendingBatches.push({
+      batchId,
+      images,
+      mode,
+      prompt: resolvedPrompt,
+      autoSend: body?.autoSend !== false,
+      validationSummary: validation.title,
+    });
+    session.lastResult = {
+      batchId,
+      state: 'queued',
+      summary: `${images.length} ${images.length === 1 ? 'foto enviada' : 'fotos enviadas'} a Nubi Desktop`,
+    };
 
     return {
       ok: true,
+      batchId,
+      validation,
       businessName: session.businessName,
       branchName: session.branchName,
     };
