@@ -1444,9 +1444,6 @@ export function NubiMorphInput({
                       <p className="mt-2 max-w-full truncate text-[11px] font-semibold text-stone-800">
                         {qrSession.businessName} · {qrSession.branchName}
                       </p>
-                      <p className="mt-0.5 text-[10.5px] leading-snug text-stone-500">
-                        Escanea con tu teléfono para cargar inventario, sumar stock o conteo físico
-                      </p>
                       <div className="mt-2 flex w-full items-center justify-between gap-2 border-t border-stone-200/70 pt-2 text-[10px] text-stone-500">
                         <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
                           <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
