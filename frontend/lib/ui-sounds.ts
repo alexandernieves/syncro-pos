@@ -208,3 +208,30 @@ export function playButtonFallbackSound(name: UiSoundName = "tap-soft"): void {
     playUiSound(name);
   }, 22);
 }
+
+/** Tono corto de error para lecturas incompletas o inválidas de pistola lectora. */
+export function playScanErrorSound(): void {
+  if (typeof window === "undefined" || isSoundDisabled()) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const playTone = (start: number, freq: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.22, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.01);
+    };
+    playTone(now, 330, 0.09);
+    playTone(now + 0.11, 220, 0.14);
+  } catch {
+    /* ignore audio errors */
+  }
+}

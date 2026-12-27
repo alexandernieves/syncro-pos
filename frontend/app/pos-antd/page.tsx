@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { verifySupervisorPin } from "@/lib/supervisor-pin";
+import { validateLinearBarcode, variantMatchesQuery } from "@/lib/barcodes";
+import { playScanErrorSound } from "@/lib/ui-sounds";
 import { API_URL } from "@/lib/constants"
 import { useRouter } from "next/navigation";
 import {
@@ -1352,7 +1354,9 @@ export default function POSPage() {
     };
   }, [useCamera, scannerOpen]);
 
-  const processBarcode = (code: string) => {
+  const processBarcode = (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
     console.log("Processing Barcode:", code);
     const found = products.find(p =>
       p.variants?.some(v =>
@@ -1365,8 +1369,14 @@ export default function POSPage() {
       addToCart(found);
       toast.success(`Leído: ${found.name}`, { icon: '🔍' });
     } else {
-      toast.error(`Producto no encontrado (${code})`);
-      setWaitlistData(prev => ({ ...prev, barcode: code }));
+      const check = validateLinearBarcode(code);
+      if (!check.ok) {
+        playScanErrorSound();
+        toast.error(check.reason);
+        return;
+      }
+      toast.error(`Producto no encontrado (${check.code})`);
+      setWaitlistData(prev => ({ ...prev, barcode: check.code }));
       setWaitlistOpen(true);
     }
   };
@@ -2184,10 +2194,7 @@ export default function POSPage() {
 
   const filteredProducts = products.filter(p => {
     const matchesSearch = p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.variants?.some(v =>
-        v.sku?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        v.barcode?.toLowerCase().includes(searchTerm.toLowerCase())
-      );
+      p.variants?.some(v => variantMatchesQuery(v, searchTerm));
 
     if (showOnlyInStock) {
       return matchesSearch && p.totalStock > 0;

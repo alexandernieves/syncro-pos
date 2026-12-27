@@ -63,7 +63,7 @@ export function LinkBarcodeDialog({
             priority,
             lowStock: v.stock <= threshold,
             label: p.name + (v.name && !["Principal", "Única", "Unica", "Default"].includes(v.name) ? ` · ${v.name}` : ""),
-            hay: plain(`${p.name} ${v.name} ${v.sku} ${p.category?.name ?? ""}`),
+            hay: plain(`${p.name} ${v.name} ${v.sku} ${v.barcode ?? ""} ${(v.secondaryBarcodes ?? []).join(" ")} ${p.category?.name ?? ""}`),
           };
         }),
       )

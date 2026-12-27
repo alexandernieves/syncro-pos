@@ -7,6 +7,8 @@ import { ClientDataPrompt, clientIsMissingData } from "@/components/pos/client-d
 import { CreditLimitOverride } from "@/components/pos/credit-limit-override";
 import { LinkBarcodeDialog } from "@/components/pos/link-barcode-dialog";
 import { PosReceiveDialog } from "@/components/pos/pos-receive-dialog";
+import { validateLinearBarcode, variantMatchesQuery } from "@/lib/barcodes";
+import { playScanErrorSound } from "@/lib/ui-sounds";
 import { ReceiptPrinter, type ReceiptData } from "@/components/pos/receipt-printer";
 import { normalizeInvoiceDesign } from "@/lib/invoice/design";
 import { resolveInvoiceBusiness } from "@/lib/invoice/render";
@@ -335,7 +337,7 @@ function PosNumpad({ onClose, onEnter }: { onClose: () => void, onEnter: (val: s
 
   return (
     <div
-      className="fixed z-[100] w-[280px] bg-background border border-border/60 rounded-3xl shadow-xl flex flex-col overflow-hidden"
+      className="fixed z-40 w-[280px] bg-background border border-border/60 rounded-3xl shadow-xl flex flex-col overflow-hidden"
       style={{ left: position.x, top: position.y, touchAction: 'none' }}
     >
       <div
@@ -492,7 +494,7 @@ function PosCalculator({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed z-[100] w-[384px] bg-background border border-border/60 rounded-3xl shadow-xl flex flex-col overflow-hidden"
+      className="fixed z-40 w-[384px] bg-background border border-border/60 rounded-3xl shadow-xl flex flex-col overflow-hidden"
       style={{ left: position.x, top: position.y, touchAction: 'none' }}
     >
       <div
@@ -1018,14 +1020,24 @@ export default function POSPage() {
     return null;
   };
 
-  const handleNumpadEnter = (code: string) => {
+  const handleNumpadEnter = (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
     const found = findByCode(code);
     if (found) {
       addToCart(found.product, undefined, found.variantId);
       toast.success(`Agregado al carrito: ${found.product.name}`);
-    } else {
-      setLinkCode(code);
+      return;
     }
+    const check = validateLinearBarcode(code);
+    if (!check.ok) {
+      playScanErrorSound();
+      toast.error(check.reason);
+      return;
+    }
+    setIsNumpadOpen(false);
+    setWaitlistData(prev => ({ ...prev, barcode: check.code }));
+    setWaitlistOpen(true);
   };
 
   const [mounted, setMounted] = useState(false);
@@ -1449,7 +1461,7 @@ export default function POSPage() {
         return;
       }
       if (e.key === "Enter") {
-        const fast = buf.chars.length >= 4 && (buf.last - buf.first) / Math.max(1, buf.chars.length - 1) < MAX_AVG_MS && now - buf.last < 100;
+        const fast = buf.chars.length >= 2 && (buf.last - buf.first) / Math.max(1, buf.chars.length - 1) < MAX_AVG_MS && now - buf.last < 100;
         if (fast) {
           e.preventDefault();
           e.stopPropagation();
@@ -1619,17 +1631,26 @@ export default function POSPage() {
     };
   }, [useCamera, scannerOpen]);
 
-  const processBarcode = (code: string) => {
+  const processBarcode = (rawCode: string) => {
+    const code = rawCode.trim();
     console.log("Processing Barcode:", code);
-    if (linkCode) return; // already asking which product the last unknown code is
+    if (!code || waitlistOpen || isReceiveModalOpen || linkCode) return;
     const found = findByCode(code);
     if (found) {
       addToCart(found.product, undefined, found.variantId);
       toast.success(`Leído: ${found.product.name}`, { icon: '🔍' });
-    } else {
-      // Usually the same product in a new box with another code: ask which one it is
-      setLinkCode(code);
+      return;
     }
+    const check = validateLinearBarcode(code);
+    if (!check.ok) {
+      playScanErrorSound();
+      toast.error(check.reason);
+      return;
+    }
+    setIsNumpadOpen(false);
+    // En Caja normal (sin abrir Mercancía), un código 1D válido desconocido va directo a Lista de espera
+    setWaitlistData(prev => ({ ...prev, barcode: check.code }));
+    setWaitlistOpen(true);
   };
 
   processBarcodeRef.current = processBarcode;
@@ -2690,10 +2711,7 @@ export default function POSPage() {
       if (showOnlyInStock && p.totalStock <= 0) return false;
       if (!q) return true;
       if (p.name.toLowerCase().includes(q)) return true;
-      return !!p.variants?.some(v =>
-        v.sku?.toLowerCase().includes(q) ||
-        v.barcode?.toLowerCase().includes(q),
-      );
+      return !!p.variants?.some(v => variantMatchesQuery(v, q));
     });
   }, [products, deferredSearchTerm, showOnlyInStock]);
 
@@ -6269,8 +6287,12 @@ export default function POSPage() {
         </DialogContent>
       </Dialog>
 
-      {isCalculatorOpen && <PosCalculator onClose={() => setIsCalculatorOpen(false)} />}
-      {isNumpadOpen && <PosNumpad onClose={() => setIsNumpadOpen(false)} onEnter={handleNumpadEnter} />}
+      {isCalculatorOpen && !linkCode && !waitlistOpen && !isReceiveModalOpen && !scannerOpen && (
+        <PosCalculator onClose={() => setIsCalculatorOpen(false)} />
+      )}
+      {isNumpadOpen && !linkCode && !waitlistOpen && !isReceiveModalOpen && !scannerOpen && (
+        <PosNumpad onClose={() => setIsNumpadOpen(false)} onEnter={handleNumpadEnter} />
+      )}
     </div>
   );
 }

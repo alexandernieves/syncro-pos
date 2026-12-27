@@ -4,7 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { IconArrowRight, IconBarcode, IconLoader2, IconMinus, IconPackageImport, IconPlus, IconTrash } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
-import { playUiSound } from "@/lib/ui-sounds";
+import { isBarcodeAttempt, validateLinearBarcode } from "@/lib/barcodes";
+import { playScanErrorSound, playUiSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -96,7 +97,7 @@ export function PosReceiveDialog({
           p,
           v,
           label: labelOf(p, v),
-          hay: plain(`${p.name} ${v.name} ${v.sku} ${p.category?.name ?? ""}`),
+          hay: plain(`${p.name} ${v.name} ${v.sku} ${v.barcode ?? ""} ${(v.secondaryBarcodes ?? []).join(" ")} ${p.category?.name ?? ""}`),
         })),
       ),
     [products],
@@ -141,8 +142,15 @@ export function PosReceiveDialog({
     const hit = byCode(text);
     if (hit) return addLine(hit.p, hit.v, 1);
     if (results[active]) return addLine(results[active].p, results[active].v, 1);
-    if (looksLikeCode(text)) {
-      setLinkCode(text);
+    if (isBarcodeAttempt(text)) {
+      const check = validateLinearBarcode(text);
+      if (!check.ok) {
+        playScanErrorSound();
+        toast.error(check.reason);
+        setEntry("");
+        return;
+      }
+      setLinkCode(check.code);
       setEntry("");
       return;
     }

@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LinkBarcodeDialog } from "@/components/pos/link-barcode-dialog";
+import { isBarcodeAttempt, validateLinearBarcode } from "@/lib/barcodes";
+import { playScanErrorSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
 
 type Variant = { id: string; name: string; price: number; stock: number; sku: string; barcode?: string; secondaryBarcodes?: string[] };
@@ -123,7 +125,7 @@ export default function IngresoPage() {
     if (!branchId && branches.length) setBranchId(branches[0].id);
   }, [branches, branchId]);
 
-  const variants = useMemo(() => products.flatMap((p) => (p.variants ?? []).map((v) => ({ p, v, label: labelOf(p, v), hay: plain(`${p.name} ${v.name} ${v.sku} ${p.category?.name ?? ""}`) }))), [products]);
+  const variants = useMemo(() => products.flatMap((p) => (p.variants ?? []).map((v) => ({ p, v, label: labelOf(p, v), hay: plain(`${p.name} ${v.name} ${v.sku} ${v.barcode ?? ""} ${(v.secondaryBarcodes ?? []).join(" ")} ${p.category?.name ?? ""}`) }))), [products]);
 
   const byCode = (code: string) => variants.find(({ v }) => sameCode(v.barcode, code) || v.sku === code || v.secondaryBarcodes?.some((c) => sameCode(c, code)));
 
@@ -167,8 +169,15 @@ export default function IngresoPage() {
     const hit = byCode(text);
     if (hit) return add(hit.p, hit.v);
     if (results[active]) return add(results[active].p, results[active].v);
-    if (looksLikeCode(text)) {
-      setLinkCode(text);
+    if (isBarcodeAttempt(text)) {
+      const check = validateLinearBarcode(text);
+      if (!check.ok) {
+        playScanErrorSound();
+        toast.error(check.reason);
+        setEntry("");
+        return;
+      }
+      setLinkCode(check.code);
       setEntry("");
       return;
     }

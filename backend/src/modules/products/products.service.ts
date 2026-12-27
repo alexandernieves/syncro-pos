@@ -151,6 +151,8 @@ export class ProductsService {
       };
     });
 
+    await this.assertUniqueBarcodes(productData.businessId, mappedVariants);
+
     const product = await this.prisma.product.create({
       data: {
         ...productData,
@@ -277,6 +279,15 @@ export class ProductsService {
         }
       });
 
+      const nextPrimary = primary || existingVariant.barcode;
+      const nextSecondary = secondary.length > 0 ? secondary : existingVariant.secondaryBarcodes;
+      await this.assertUniqueBarcodes(
+        data.businessId,
+        [{ id: existingVariant.id, barcode: nextPrimary, secondaryBarcodes: nextSecondary }],
+        existingVariant.productId,
+        existingVariant.id,
+      );
+
       const updatedVariant = await this.prisma.productVariant.update({
         where: { id: existingVariant.id },
         data: {
@@ -284,8 +295,8 @@ export class ProductsService {
           cost: data.cost !== undefined ? data.cost : existingVariant.cost,
           stock: data.stock,
           sku: sku || existingVariant.sku,
-          barcode: primary || existingVariant.barcode,
-          secondaryBarcodes: secondary.length > 0 ? secondary : existingVariant.secondaryBarcodes
+          barcode: nextPrimary,
+          secondaryBarcodes: nextSecondary
         }
       });
 
@@ -323,6 +334,8 @@ export class ProductsService {
 
     // Original Flow: Create new product
     const finalSku = sku || `QC-${Date.now()}`;
+    await this.assertUniqueBarcodes(data.businessId, [{ barcode: primary, secondaryBarcodes: secondary }]);
+
     const product = await this.prisma.product.create({
       data: {
         name: data.name,
@@ -549,6 +562,10 @@ export class ProductsService {
       productData.image = cleanImages[0];
     }
 
+    if (variants && Array.isArray(variants)) {
+      await this.assertUniqueBarcodes(businessId || existing.businessId, variants, id);
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const updatedProduct = await tx.product.update({
         where: { id },
@@ -726,6 +743,97 @@ export class ProductsService {
     };
   }
 
+  private normalizeBarcodeKey(raw: unknown): string {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) return '';
+    if (/^\d{6,}$/.test(trimmed)) return trimmed.replace(/^0+/, '') || '0';
+    return trimmed.toLowerCase();
+  }
+
+  private collectVariantCodes(v: { barcode?: unknown; secondaryBarcodes?: unknown }): string[] {
+    const out: string[] = [];
+    const pushCode = (raw: unknown) => {
+      const code = String(raw ?? '').trim();
+      if (!code) return;
+      if (code.length > 64 || /\s/.test(code)) {
+        throw new BadRequestException(`Código de barras no válido: "${code}"`);
+      }
+      out.push(code);
+    };
+    pushCode(v.barcode);
+    if (Array.isArray(v.secondaryBarcodes)) {
+      for (const sb of v.secondaryBarcodes) pushCode(sb);
+    }
+    return out;
+  }
+
+  /**
+   * Ensures every primary/secondary barcode in `variants` is unique inside the product
+   * and across every other variant belonging to `businessId`.
+   */
+  private async assertUniqueBarcodes(
+    businessId: string | null | undefined,
+    variants: Array<{ id?: string; barcode?: unknown; secondaryBarcodes?: unknown }>,
+    excludeProductId?: string,
+    excludeVariantId?: string,
+  ) {
+    const seenInPayload = new Set<string>();
+    const candidates: Array<{ key: string; raw: string }> = [];
+    const submittedVariantIds = new Set<string>();
+
+    for (const v of variants) {
+      if (v.id) submittedVariantIds.add(v.id);
+      const codes = this.collectVariantCodes(v);
+      for (const raw of codes) {
+        const key = this.normalizeBarcodeKey(raw);
+        if (!key) continue;
+        if (seenInPayload.has(key)) {
+          throw new BadRequestException(`El código de barras "${raw}" está repetido en el producto`);
+        }
+        seenInPayload.add(key);
+        candidates.push({ key, raw });
+      }
+    }
+
+    if (!businessId || candidates.length === 0) return;
+
+    const existingVariants = await this.prisma.productVariant.findMany({
+      where: {
+        product: { businessId },
+        ...(excludeVariantId ? { id: { not: excludeVariantId } } : {}),
+      },
+      select: {
+        id: true,
+        productId: true,
+        barcode: true,
+        secondaryBarcodes: true,
+        product: { select: { name: true } },
+      },
+    });
+
+    const ownerByKey = new Map<string, string>();
+    for (const ev of existingVariants) {
+      // Skip variants being overwritten in this exact update payload
+      if (excludeProductId && ev.productId === excludeProductId && (submittedVariantIds.has(ev.id) || submittedVariantIds.size === 0)) {
+        continue;
+      }
+      const evCodes = [ev.barcode, ...(Array.isArray(ev.secondaryBarcodes) ? ev.secondaryBarcodes : [])];
+      for (const raw of evCodes) {
+        const key = this.normalizeBarcodeKey(raw);
+        if (key && !ownerByKey.has(key)) {
+          ownerByKey.set(key, ev.product.name);
+        }
+      }
+    }
+
+    for (const { key, raw } of candidates) {
+      const owner = ownerByKey.get(key);
+      if (owner) {
+        throw new BadRequestException(`El código de barras "${raw}" ya está asignado a "${owner}"`);
+      }
+    }
+  }
+
   /**
    * A new barcode for a product the shop already has (the same toothpaste, a new box with
    * another code). The code is added to the variant's codes, so the stock stays one: any of its
@@ -740,13 +848,13 @@ export class ProductsService {
       include: { product: { select: { id: true, name: true } } },
     });
     if (!variant) throw new NotFoundException('Producto no encontrado');
-    if (variant.barcode === code || variant.secondaryBarcodes.includes(code)) return variant;
-    // Only inside this business: another shop may sell the same item with the same code
-    const taken = await this.prisma.productVariant.findFirst({
-      where: { id: { not: variantId }, product: { businessId: user.businessId }, OR: [{ barcode: code }, { secondaryBarcodes: { has: code } }] },
-      include: { product: { select: { name: true } } },
-    });
-    if (taken) throw new BadRequestException(`Ese código ya es de "${taken.product.name}"`);
+    const targetKey = this.normalizeBarcodeKey(code);
+    const ownCodes = [variant.barcode, ...(Array.isArray(variant.secondaryBarcodes) ? variant.secondaryBarcodes : [])];
+    if (ownCodes.some((c) => this.normalizeBarcodeKey(c) === targetKey)) return variant;
+
+    // Enforce global non-duplicability (exact + leading-zero equivalent) across the business
+    await this.assertUniqueBarcodes(user.businessId, [{ barcode: code }], undefined, variantId);
+
     const updated = await this.prisma.productVariant.update({
       where: { id: variantId },
       data: { secondaryBarcodes: { push: code } },
@@ -768,19 +876,23 @@ export class ProductsService {
   }
 
   async validateBarcode(barcode: string, businessId?: string) {
-    const where: any = {
-      OR: [
-        { barcode: barcode },
-        { secondaryBarcodes: { has: barcode } }
-      ]
-    };
-    if (businessId) {
-      where.product = { businessId };
+    const targetKey = this.normalizeBarcodeKey(barcode);
+    if (!targetKey) return false;
+    if (!businessId) {
+      const variant = await (this.prisma.productVariant as any).findFirst({
+        where: { OR: [{ barcode }, { secondaryBarcodes: { has: barcode } }] },
+      });
+      return !variant;
     }
-    const variant = await (this.prisma.productVariant as any).findFirst({
-      where
+    const variants = await this.prisma.productVariant.findMany({
+      where: { product: { businessId } },
+      select: { barcode: true, secondaryBarcodes: true },
     });
-    return !variant;
+    return !variants.some(
+      (v) =>
+        this.normalizeBarcodeKey(v.barcode) === targetKey ||
+        (Array.isArray(v.secondaryBarcodes) && v.secondaryBarcodes.some((sb) => this.normalizeBarcodeKey(sb) === targetKey)),
+    );
   }
 
   async getWaitlist(businessId?: string) {

@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect, useCallback } from "react";
 import { API_URL } from "@/lib/constants"
+import { findBarcodeOwner, sameBarcode, variantMatchesQuery } from "@/lib/barcodes"
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
@@ -246,6 +247,28 @@ export default function ProductosPage() {
   const [activeVariantIndexForPrimaryBarcode, setActiveVariantIndexForPrimaryBarcode] = useState<number | null>(null);
   const [activeVariantIndexForSecondaryBarcode, setActiveVariantIndexForSecondaryBarcode] = useState<number | null>(null);
 
+  const validateEditBarcodeUnused = (code: string, currentVariantIdx: number): boolean => {
+    const n = editVariants;
+    for (let i = 0; i < n.length; i++) {
+      const v = n[i];
+      if (i === currentVariantIdx) {
+        if (sameBarcode(v.barcode, code) || v.secondaryBarcodes?.some((sb: string) => sameBarcode(sb, code))) {
+          toast.error("Este código ya está asignado a esta variante");
+          return false;
+        }
+      } else if (sameBarcode(v.barcode, code) || v.secondaryBarcodes?.some((sb: string) => sameBarcode(sb, code))) {
+        toast.error(`El código "${code}" ya está usado en otra variante de este producto`);
+        return false;
+      }
+    }
+    const owner = findBarcodeOwner(products, code, { excludeProductId: selectedProduct?.id });
+    if (owner) {
+      toast.error(`El código "${code}" ya pertenece a "${owner.product.name}"`);
+      return false;
+    }
+    return true;
+  };
+
   const handleAddBarcodeConfirm = () => {
     if (activeVariantIndexForBarcode === null) return;
     const code = barcodePromptValue.trim();
@@ -253,14 +276,10 @@ export default function ProductosPage() {
       toast.error("El código de barras no puede estar vacío");
       return;
     }
+    if (!validateEditBarcodeUnused(code, activeVariantIndexForBarcode)) return;
     const n = [...editVariants];
     if (!n[activeVariantIndexForBarcode].secondaryBarcodes) {
       n[activeVariantIndexForBarcode].secondaryBarcodes = [];
-    }
-    // Prevent duplicate secondary barcodes
-    if (n[activeVariantIndexForBarcode].secondaryBarcodes.includes(code)) {
-      toast.error("Este código ya existe como secundario");
-      return;
     }
     n[activeVariantIndexForBarcode].secondaryBarcodes.push(code);
     setEditVariants(n);
@@ -628,6 +647,12 @@ export default function ProductosPage() {
 
       // 1. Si estamos editando el código de barras PRINCIPAL de una variante en el Drawer
       if (activeVariantIndexForPrimaryBarcode !== null) {
+        const owner = findBarcodeOwner(products, barcode, { excludeProductId: selectedProduct?.id });
+        if (owner) {
+          toast.error(`El código "${barcode}" ya pertenece a "${owner.product.name}"`);
+          setIsDetected(false);
+          return;
+        }
         setEditVariants(prev => {
           const n = [...prev];
           if (n[activeVariantIndexForPrimaryBarcode]) {
@@ -647,17 +672,17 @@ export default function ProductosPage() {
 
       // 2. Si estamos editando un código de barras SECUNDARIO de una variante en el Drawer
       if (activeVariantIndexForSecondaryBarcode !== null) {
+        if (!validateEditBarcodeUnused(barcode, activeVariantIndexForSecondaryBarcode)) {
+          setIsDetected(false);
+          return;
+        }
         setEditVariants(prev => {
           const n = [...prev];
           const variant = n[activeVariantIndexForSecondaryBarcode];
           if (variant) {
             if (!variant.secondaryBarcodes) variant.secondaryBarcodes = [];
-            if (variant.barcode === barcode || variant.secondaryBarcodes.includes(barcode)) {
-              toast.error("El código ya está asociado a esta variante");
-            } else {
-              variant.secondaryBarcodes.push(barcode);
-              toast.success("Código secundario agregado");
-            }
+            variant.secondaryBarcodes.push(barcode);
+            toast.success("Código secundario agregado");
           }
           return n;
         });
@@ -1336,7 +1361,8 @@ export default function ProductosPage() {
   };
   const filteredProducts = shopFilteredProducts.filter(p =>
     p.name.toLowerCase().includes(gridSearch.toLowerCase()) ||
-    p.category?.name?.toLowerCase().includes(gridSearch.toLowerCase())
+    p.category?.name?.toLowerCase().includes(gridSearch.toLowerCase()) ||
+    p.variants?.some((v: any) => variantMatchesQuery(v, gridSearch))
   );
   const totalGridPages = Math.max(1, Math.ceil(filteredProducts.length / gridPageSize));
   const paginatedGridProducts = filteredProducts.slice(
