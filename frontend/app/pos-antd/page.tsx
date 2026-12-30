@@ -2220,6 +2220,26 @@ export default function POSPage() {
     return matchesSearch;
   });
 
+  const posEnterCheckoutRef = useRef<() => boolean>(() => false);
+  posEnterCheckoutRef.current = () => {
+    if (cart.length > 0 && !processing && !isPaymentModalOpen && !isConfirmPaymentOpen && !scannerOpen) {
+      openPaymentModal("CASH");
+      return true;
+    }
+    return false;
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.key !== "Enter") return;
+      if (document.querySelector('[role=dialog][data-state=open], [role=alertdialog][data-state=open], [role=menu][data-state=open]')) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el?.matches("input, textarea, select, button, a[href], [role=button], [contenteditable=true]")) return;
+      if (posEnterCheckoutRef.current()) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   if (!mounted || initialLoading) {
     return (
       <div className="h-screen w-full flex flex-col bg-background">
@@ -2282,7 +2302,7 @@ export default function POSPage() {
         <header className="h-14 bg-background border-b px-6 flex items-center justify-between shrink-0">
           <div className="flex items-center">
             {canAccessDashboard && (
-              <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 mr-4">
+              <Button data-kbd-ignore variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 mr-4">
                 <IconArrowLeft className="size-4" />
               </Button>
             )}
@@ -2407,6 +2427,7 @@ export default function POSPage() {
                 <div className="flex flex-col gap-1">
                   {canAccessDashboard ? (
                     <Button
+                      data-kbd-ignore
                       variant="ghost"
                       size="sm"
                       className="w-full h-9 text-muted-foreground gap-2"
@@ -2471,7 +2492,7 @@ export default function POSPage() {
       <header className="h-12 bg-background border-b px-3 flex items-center justify-between sticky top-0 z-10 shrink-0 print:hidden text-xs">
         <div className="flex items-center gap-2">
           {canAccessDashboard && (
-            <AntButton type="text" size="small" className="!h-7 !w-7 !p-0" onClick={() => router.push("/dashboard")} icon={<IconArrowLeft className="size-4" />} />
+            <AntButton data-kbd-ignore type="text" size="small" className="!h-7 !w-7 !p-0" onClick={() => router.push("/dashboard")} icon={<IconArrowLeft className="size-4" />} />
           )}
           <div className="flex items-center gap-1.5">
             <h1 className="font-bold text-sm tracking-tight whitespace-nowrap">Syncro POS</h1>

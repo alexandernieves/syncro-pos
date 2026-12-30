@@ -172,6 +172,25 @@ ipcMain.on('remote-input', (e, ev) => {
   target.webContents.sendInputEvent(clean);
 });
 
+function allowServerPermissions() {
+  const ALLOWED = new Set(['media', 'audioCapture', 'mediaKeySystem', 'notifications', 'clipboard-read', 'clipboard-sanitized-write']);
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
+    return ALLOWED.has(permission) && isServer(requestingOrigin || '');
+  });
+  session.defaultSession.setPermissionRequestHandler(async (webContents, permission, callback, details) => {
+    const origin = details?.requestingUrl || webContents.getURL() || '';
+    if (!ALLOWED.has(permission) || !isServer(origin)) return callback(false);
+    if (permission === 'media' && process.platform === 'darwin' && systemPreferences.askForMediaAccess) {
+      try {
+        const mediaTypes = details?.mediaTypes || ['audio'];
+        if (mediaTypes.includes('audio')) await systemPreferences.askForMediaAccess('microphone');
+        if (mediaTypes.includes('video')) await systemPreferences.askForMediaAccess('camera');
+      } catch { /* ignore */ }
+    }
+    callback(true);
+  });
+}
+
 function allowOwnWindowCapture() {
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     try {
@@ -740,6 +759,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    allowServerPermissions();
     allowOwnWindowCapture();
     createWindow();
     gymBridge.onChange(updateTray);

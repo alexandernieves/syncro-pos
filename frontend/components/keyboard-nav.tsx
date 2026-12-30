@@ -42,7 +42,7 @@ function sidebarItems(): HTMLElement[] {
 function pageActions(): HTMLElement[] {
   const main = document.querySelector<HTMLElement>("main, [data-slot=sidebar-inset]") ?? document.body;
   const marked = [...main.querySelectorAll<HTMLElement>("[data-kbd-actions] button, [data-kbd-actions] a, [data-kbd-action]")];
-  const pick = (els: HTMLElement[]) => els.filter((el) => visible(el) && !(el as HTMLButtonElement).disabled && !el.closest('[data-sidebar="sidebar"]'));
+  const pick = (els: HTMLElement[]) => els.filter((el) => visible(el) && !(el as HTMLButtonElement).disabled && !el.closest('[data-sidebar="sidebar"], [data-kbd-ignore]'));
   if (marked.length) return pick(marked);
   // Fallback: the buttons that sit in the same header row as the first title
   const h1 = main.querySelector("h1");

@@ -457,8 +457,15 @@ export function NubiMorphInput({
 
       rec.start();
       setRecording(true);
-    } catch {
-      toast.error("Permite acceso al micrófono para dictar texto");
+    } catch (err: any) {
+      const name = err?.name || "";
+      if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        toast.error("No se detectó ningún micrófono conectado en este equipo");
+      } else if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        toast.error("Activa el acceso al micrófono en Windows (Configuración > Privacidad > Micrófono) o en tu navegador");
+      } else {
+        toast.error("No se pudo acceder al micrófono para dictar texto");
+      }
     }
   };
 

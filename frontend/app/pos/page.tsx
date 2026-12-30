@@ -2756,19 +2756,40 @@ export default function POSPage() {
   // From the search box, arrow down enters the grid.
   const [gridIndex, setGridIndex] = useState(-1);
   const gridRef = useRef<HTMLDivElement>(null);
-  const gridState = useRef({ products: visibleProducts, index: gridIndex, add: (_p: any) => {} });
-  gridState.current = { products: visibleProducts, index: gridIndex, add: (p: any) => addToCart(p) };
+  const gridState = useRef({
+    products: visibleProducts,
+    index: gridIndex,
+    add: (_p: any) => {},
+    checkout: (() => false) as () => boolean,
+  });
+  gridState.current = {
+    products: visibleProducts,
+    index: gridIndex,
+    add: (p: any) => addToCart(p),
+    checkout: () => {
+      if (cart.length > 0 && !processing && !isPaymentModalOpen && !isConfirmPaymentOpen && !scannerOpen && !isReceiveModalOpen) {
+        openPaymentModal("CASH");
+        return true;
+      }
+      return false;
+    },
+  };
   useEffect(() => { setGridIndex(-1); }, [searchTerm]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('[role=dialog][data-state=open], [role=alertdialog][data-state=open], [role=menu][data-state=open]')) return;
-      const grid = gridRef.current;
-      const { products: list, index, add } = gridState.current;
-      if (!grid || !list.length) return;
+      const { products: list, index, add, checkout } = gridState.current;
       const el = document.activeElement as HTMLElement | null;
       const inSearch = !!el?.matches('input[placeholder^="Buscar producto"]');
       if (el && !inSearch && el.matches("input, textarea, select, [contenteditable=true]")) return;
+      if (e.key === "Enter" && !inSearch && index < 0) {
+        if (el?.matches("button, a[href], [role=button]")) return;
+        if (checkout()) e.preventDefault();
+        return;
+      }
+      const grid = gridRef.current;
+      if (!grid || !list.length) return;
       const cols = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length);
       const move = (to: number) => {
         e.preventDefault();
@@ -2856,7 +2877,7 @@ export default function POSPage() {
         <header className="min-h-14 h-auto bg-[#E9E6E0] border-b border-[#DAD5CC] px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center min-w-0">
             {canAccessDashboard && (
-              <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 mr-2 sm:mr-4 text-[#16140F] shrink-0">
+              <Button data-kbd-ignore variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 mr-2 sm:mr-4 text-[#16140F] shrink-0">
                 <IconArrowLeft className="size-4" />
               </Button>
             )}
@@ -3050,6 +3071,7 @@ export default function POSPage() {
                 <div className="flex flex-col gap-1">
                   {canAccessDashboard ? (
                     <Button
+                      data-kbd-ignore
                       variant="ghost"
                       size="sm"
                       className="w-full h-9 text-[#6B665B] hover:text-[#16140F] gap-2 rounded-xl"
@@ -3096,7 +3118,7 @@ export default function POSPage() {
       <header className="min-h-13 h-auto bg-[#FAF7F2] border-b border-[#E8E4DC] px-2.5 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-1.5 sticky top-0 z-10 shrink-0 print:hidden text-xs shadow-xs">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           {canAccessDashboard && (
-            <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 rounded-lg hover:bg-[#F5F1E8] shrink-0">
+            <Button data-kbd-ignore variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 rounded-lg hover:bg-[#F5F1E8] shrink-0">
               <IconArrowLeft className="size-4 text-[#16140F]" />
             </Button>
           )}
