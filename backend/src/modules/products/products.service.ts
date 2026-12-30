@@ -929,7 +929,22 @@ export class ProductsService {
   }
 
   async removeFromWaitlist(id: string) {
-    return (this.prisma.productWaitlist as any).delete({ where: { id } });
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await (tx.productWaitlist as any).findUnique({ where: { id } });
+      if (!existing) return { deleted: true };
+
+      // Preserve the item name on past sale receipts before clearing the FK reference.
+      await tx.saleItem.updateMany({
+        where: { waitlistId: id, description: null },
+        data: { description: existing.name },
+      });
+      await tx.saleItem.updateMany({
+        where: { waitlistId: id },
+        data: { waitlistId: null },
+      });
+
+      return (tx.productWaitlist as any).delete({ where: { id } });
+    });
   }
 
   // ── Syncro Shop ────────────────────────────────────────────────────────────

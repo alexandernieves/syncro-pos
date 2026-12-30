@@ -2159,6 +2159,24 @@ export default function POSPage() {
     }
   };
 
+  const rejectWaitlistItem = async (item: ProductWaitlist, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const res = await fetch(`${API}/products/waitlist/${item.id}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.message || "No se pudo eliminar de la lista de espera");
+      }
+      setWaitlist(prev => prev.filter(w => w.id !== item.id));
+      toast.success(`"${item.name}" rechazado y eliminado`);
+    } catch (err: any) {
+      toast.error(err?.message || "Error al eliminar de lista de espera");
+    }
+  };
+
   const addWaitlistItemToCart = (item: ProductWaitlist) => {
     setCart(prev => {
       const existing = prev.find(ci => ci.product.waitlistId === item.id);
@@ -5092,11 +5110,21 @@ export default function POSPage() {
                         <span>Stock sugerido: {item.stock}</span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-4 shrink-0">
+                    <div className="flex items-center gap-3 shrink-0">
                       <div className="text-right">
                         <p className="text-lg font-black tabular-nums text-foreground">${item.price.toFixed(2)}</p>
                         <p className="text-[8px] font-bold text-muted-foreground">Precio sugerido</p>
                       </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) => void rejectWaitlistItem(item, e)}
+                        title="Rechazar y eliminar de la lista de espera"
+                        className="h-8 px-2 text-destructive hover:text-destructive hover:bg-destructive/10 text-xs font-semibold gap-1"
+                      >
+                        <IconTrash size={14} /> Rechazar
+                      </Button>
                     </div>
                   </div>
                 ))}

@@ -121,6 +121,7 @@ export default function ProductosPage() {
   const [waitlistOpen, setWaitlistOpen] = useState(false);
   const [waitlistItems, setWaitlistItems] = useState<WaitlistItem[]>([]);
   const [loadingWaitlist, setLoadingWaitlist] = useState(false);
+  const [rejectingWaitlistId, setRejectingWaitlistId] = useState<string | null>(null);
 
   const { isOnline, pullRemoteData } = useSync();
   const { currency, exchangeRate, formatPrice } = useCurrency();
@@ -639,6 +640,28 @@ export default function ProductosPage() {
     (window as any)._pendingWaitlistId = item.id;
   };
 
+  const handleRejectWaitlist = async (item: WaitlistItem) => {
+    if (rejectingWaitlistId) return;
+    setRejectingWaitlistId(item.id);
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API}/products/waitlist/${item.id}`, {
+        method: "DELETE",
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.message || "Error al rechazar producto");
+      }
+      setWaitlistItems(prev => prev.filter(w => w.id !== item.id));
+      toast.success(`"${item.name}" rechazado y eliminado de la lista de espera`);
+    } catch (e: any) {
+      toast.error(e?.message || "Error al rechazar producto");
+    } finally {
+      setRejectingWaitlistId(null);
+    }
+  };
+
   const onScanComplete = async (barcode: string) => {
     try {
       setIsDetected(true);
@@ -888,10 +911,13 @@ export default function ProductosPage() {
         const pendingId = (window as any)._pendingWaitlistId;
         if (pendingId) {
           const token = localStorage.getItem("token");
-          await fetch(`${API}/products/waitlist/${pendingId}`, {
+          const delRes = await fetch(`${API}/products/waitlist/${pendingId}`, {
             method: "DELETE",
             headers: { "Authorization": `Bearer ${token}` }
           });
+          if (delRes.ok) {
+            setWaitlistItems(prev => prev.filter(w => w.id !== pendingId));
+          }
           (window as any)._pendingWaitlistId = null;
         }
 
@@ -2899,14 +2925,26 @@ export default function ProductosPage() {
                         <td className="p-2 font-mono text-[10px]">{item.barcode}</td>
                         <td className="p-2 text-right">${item.price.toFixed(2)}</td>
                         <td className="p-2 text-right">
-                          <Button 
-                            variant="ghost" 
-                            size="sm" 
-                            className="text-primary h-7 px-2"
-                            onClick={() => handleApproveWaitlist(item)}
-                          >
-                            Aprobar
-                          </Button>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-primary h-7 px-2 font-semibold"
+                              disabled={rejectingWaitlistId === item.id}
+                              onClick={() => handleApproveWaitlist(item)}
+                            >
+                              Aprobar
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-destructive hover:text-destructive hover:bg-destructive/10 h-7 px-2 font-semibold"
+                              disabled={rejectingWaitlistId === item.id}
+                              onClick={() => void handleRejectWaitlist(item)}
+                            >
+                              {rejectingWaitlistId === item.id ? "Eliminando..." : "Rechazar"}
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))}
