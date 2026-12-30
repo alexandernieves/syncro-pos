@@ -24,11 +24,17 @@ let dragStartCursor = { x: 0, y: 0 };
 let dragMoved = false;
 let dragTrail = [];
 let tickTimer = null;
+let tickIntervalMs = 0;
+let unloadTimer = null;
 let lastCursor = { x: -1, y: -1 };
 let lastCursorSentAt = 0;
 let lastIdleSec = 0;
 let lastOnRight = true;
 let lastUiState = { outfit: 'none', orbState: 'idle', emotion: undefined, bubble: '' };
+
+const HIDE_UNLOAD_MS = 10_000;
+const REST_CURSOR_MS = 160;
+const PHYSICS_TICK_MS = 16;
 
 const PET_W = 280;
 const PET_H = 260;
@@ -162,8 +168,41 @@ function flyTo(targetX, targetY, durationMs = 700) {
   });
 }
 
-function startPhysicsAndCursorLoop() {
-  if (tickTimer) clearInterval(tickTimer);
+function stopLoop() {
+  if (tickTimer) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+  tickIntervalMs = 0;
+}
+
+function clearUnloadTimer() {
+  if (unloadTimer) {
+    clearTimeout(unloadTimer);
+    unloadTimer = null;
+  }
+}
+
+function schedulePetUnload() {
+  clearUnloadTimer();
+  unloadTimer = setTimeout(() => {
+    unloadTimer = null;
+    if (petWin && !petWin.isDestroyed() && !petWin.isVisible() && mode !== 'busy') {
+      stopLoop();
+      petWin.destroy();
+      petWin = null;
+    }
+  }, HIDE_UNLOAD_MS);
+}
+
+function ensureLoopRate(desiredMs) {
+  if (!desiredMs) {
+    stopLoop();
+    return;
+  }
+  if (tickTimer && tickIntervalMs === desiredMs) return;
+  stopLoop();
+  tickIntervalMs = desiredMs;
   let lastTick = Date.now();
 
   tickTimer = setInterval(() => {
@@ -171,7 +210,10 @@ function startPhysicsAndCursorLoop() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
     lastTick = now;
 
-    if (!enabled || !sessionActive || !petWin || petWin.isDestroyed() || !petWin.isVisible()) return;
+    if (!enabled || !sessionActive || !petWin || petWin.isDestroyed() || (!petWin.isVisible() && mode !== 'drag' && mode !== 'fly')) {
+      stopLoop();
+      return;
+    }
 
     const c = screen.getCursorScreenPoint();
     const bounds = workAreaBounds();
@@ -228,6 +270,7 @@ function startPhysicsAndCursorLoop() {
       if (Math.hypot(vel.x, vel.y) < 45) {
         mode = 'rest';
         vel = { x: 0, y: 0 };
+        ensureLoopRate(REST_CURSOR_MS);
       }
     }
 
@@ -237,13 +280,13 @@ function startPhysicsAndCursorLoop() {
       sendEphemeralUi({ onRight: onRightNow });
     }
 
-    // Wake immediately on OS keyboard activity or ANY cursor movement on screen (~35Hz max)
+    // Wake immediately on OS keyboard activity or cursor movement while visible
     const idleSec = typeof powerMonitor?.getSystemIdleTime === 'function' ? powerMonitor.getSystemIdleTime() : 1;
     const keyboardWoke = lastIdleSec >= 2 && idleSec < 2;
     lastIdleSec = idleSec;
 
     const cursorMoved = c.x !== lastCursor.x || c.y !== lastCursor.y;
-    if ((cursorMoved || keyboardWoke) && now - lastCursorSentAt >= 28) {
+    if ((cursorMoved || keyboardWoke) && now - lastCursorSentAt >= 120) {
       lastCursor = { x: c.x, y: c.y };
       lastCursorSentAt = now;
       if (lastUiState.emotion === 'sleepy') lastUiState.emotion = undefined;
@@ -256,20 +299,29 @@ function startPhysicsAndCursorLoop() {
         },
       });
     }
-  }, 16);
+  }, desiredMs);
 }
 
 function syncVisibility() {
   if (!enabled || !sessionActive) {
-    if (petWin && !petWin.isDestroyed()) petWin.hide();
+    stopLoop();
+    if (petWin && !petWin.isDestroyed()) {
+      petWin.hide();
+      schedulePetUnload();
+    }
     return;
   }
   const mw = getMainWin();
   const mainFocused = Boolean(mw && !mw.isDestroyed() && mw.isVisible() && mw.isFocused());
   if (mainFocused && mode !== 'busy') {
-    if (petWin && !petWin.isDestroyed()) petWin.hide();
+    stopLoop();
+    if (petWin && !petWin.isDestroyed()) {
+      petWin.hide();
+      schedulePetUnload();
+    }
     return;
   }
+  clearUnloadTimer();
   const w = ensurePetWindow();
   if (w && !w.isVisible()) {
     w.showInactive();
@@ -287,6 +339,9 @@ function syncVisibility() {
         moved: true,
       },
     });
+  }
+  if (w && w.isVisible()) {
+    ensureLoopRate(mode === 'drag' || mode === 'fly' ? PHYSICS_TICK_MS : REST_CURSOR_MS);
   }
 }
 
@@ -423,7 +478,6 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
     mw.on('show', syncVisibility);
   };
   setTimeout(attachMainEvents, 600);
-  startPhysicsAndCursorLoop();
 
   ipcMain.handle('nubi-desktop:status', (e) => {
     if (!isServer(e.senderFrame.url)) return null;
@@ -471,6 +525,7 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
     dragMoved = false;
     dragTrail = [{ x: c.x, y: c.y, t: now }];
     petWin.setIgnoreMouseEvents(false);
+    ensureLoopRate(PHYSICS_TICK_MS);
   });
 
   ipcMain.on('nubi-desktop:grab-end', (e, opts) => {
@@ -507,9 +562,11 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
     if (sp > 120) {
       vel = { x: vx, y: vy };
       mode = 'fly';
+      ensureLoopRate(PHYSICS_TICK_MS);
     } else {
       vel = { x: 0, y: 0 };
       mode = 'rest';
+      ensureLoopRate(REST_CURSOR_MS);
     }
     dragTrail = [];
   });
@@ -534,8 +591,8 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
 }
 
 function stop() {
-  if (tickTimer) clearInterval(tickTimer);
-  tickTimer = null;
+  stopLoop();
+  clearUnloadTimer();
   sessionActive = false;
   if (petWin && !petWin.isDestroyed()) petWin.destroy();
   petWin = null;

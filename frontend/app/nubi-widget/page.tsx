@@ -78,11 +78,12 @@ export default function NubiDesktopWidgetPage() {
   const lastActivityRef = useRef<number>(typeof performance !== "undefined" ? performance.now() : 0);
   const lastCursorRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Jelly squash-and-stretch spring loop matching MascotPet 1-to-1
+  const kickSpringRef = useRef<() => void>(() => {});
+
+  // Event-driven jelly squash-and-stretch spring loop (0% CPU when resting) + 1Hz sleep timer
   useEffect(() => {
     let raf = 0;
     let last = performance.now();
-    let sleepCheck = 0;
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
@@ -94,20 +95,43 @@ export default function NubiDesktopWidgetPage() {
       sq.x += sq.vx * dt;
       sq.y += sq.vy * dt;
 
+      const settled =
+        Math.abs(1 - sq.x) < 0.001 &&
+        Math.abs(1 - sq.y) < 0.001 &&
+        Math.abs(sq.vx) < 0.002 &&
+        Math.abs(sq.vy) < 0.002;
+
+      if (settled) {
+        sq.x = 1;
+        sq.y = 1;
+        sq.vx = 0;
+        sq.vy = 0;
+        if (bodyRef.current) bodyRef.current.style.transform = "scale(1, 1)";
+        raf = 0;
+        return;
+      }
+
       if (bodyRef.current) {
         bodyRef.current.style.transform = `scale(${sq.x.toFixed(4)}, ${sq.y.toFixed(4)})`;
       }
-
-      if (now - sleepCheck > 300) {
-        sleepCheck = now;
-        const idle = now - lastActivityRef.current > SLEEP_AFTER_MS;
-        setLocalAsleep((prev) => (prev === idle ? prev : idle));
-      }
-
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+
+    kickSpringRef.current = () => {
+      if (raf) return;
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    };
+
+    const sleepTimer = window.setInterval(() => {
+      const idle = performance.now() - lastActivityRef.current > SLEEP_AFTER_MS;
+      setLocalAsleep((prev) => (prev === idle ? prev : idle));
+    }, 1000);
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.clearInterval(sleepTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -172,6 +196,7 @@ export default function NubiDesktopWidgetPage() {
         }
         sq.vx = 0;
         sq.vy = 0;
+        kickSpringRef.current();
       }
     });
 

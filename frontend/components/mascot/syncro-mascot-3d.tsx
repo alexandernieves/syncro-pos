@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Lightformer } from "@react-three/drei";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -349,15 +349,19 @@ const ORB_PALETTES: Record<string, { base: string; glow: string; shell: string }
   retrying: { base: "#fda4af", glow: "#f43f5e", shell: "#fff1f2" },
 };
 
-function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, onCue, follow, lookAt, orbState, gazeOverride }: { emotion?: MascotEmotion; pose: MascotPose; still: boolean; noSleep?: boolean; onCue?: (c: PodiumCue) => void; follow?: React.RefObject<HTMLDivElement | null>; lookAt?: React.RefObject<HTMLElement | null>; anchor: React.RefObject<HTMLDivElement | null>; poke: React.RefObject<number>; outfit: MascotOutfit; timeline?: number; orbState?: OrbState | null; gazeOverride?: { x: number; y: number } | null }) {
-  // "Polished skin": white glazed ceramic with a clear coat; when `orbState` is active it opens into
-  // a translucent milky porcelain shell showing the live 3D Thinking Orbs dot-sphere inside.
+function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, onCue, follow, lookAt, orbState, gazeOverride, lowPower = false }: { emotion?: MascotEmotion; pose: MascotPose; still: boolean; noSleep?: boolean; onCue?: (c: PodiumCue) => void; follow?: React.RefObject<HTMLDivElement | null>; lookAt?: React.RefObject<HTMLElement | null>; anchor: React.RefObject<HTMLDivElement | null>; poke: React.RefObject<number>; outfit: MascotOutfit; timeline?: number; orbState?: OrbState | null; gazeOverride?: { x: number; y: number } | null; lowPower?: boolean }) {
+  // "Polished skin": white glazed ceramic with a clear coat; on low-power Core i3 / Windows GPUs
+  // drop clearcoat double-pass so WebGL runs crisp without saturating integrated graphics.
   const mat = useMemo(
     () => ({
-      skin: new THREE.MeshPhysicalMaterial({ color: "#fbfcfd", roughness: 0.1, metalness: 0.02, clearcoat: 1, clearcoatRoughness: 0.02, reflectivity: 0.85, ior: 1.48, emissive: "#000000" }),
-      orbBack: new THREE.MeshPhysicalMaterial({ color: "#ffffff", emissive: "#eef6ff", emissiveIntensity: 0.42, roughness: 0.2, transparent: true, opacity: 0.36, side: THREE.BackSide, depthWrite: false }),
+      skin: lowPower
+        ? new THREE.MeshStandardMaterial({ color: "#fbfcfd", roughness: 0.14, metalness: 0.04, emissive: "#000000" })
+        : new THREE.MeshPhysicalMaterial({ color: "#fbfcfd", roughness: 0.1, metalness: 0.02, clearcoat: 1, clearcoatRoughness: 0.02, reflectivity: 0.85, ior: 1.48, emissive: "#000000" }),
+      orbBack: new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: "#eef6ff", emissiveIntensity: 0.42, roughness: 0.2, transparent: true, opacity: 0.36, side: THREE.BackSide, depthWrite: false }),
       orbDots: new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }),
-      eye: new THREE.MeshPhysicalMaterial({ color: "#050506", roughness: 0.04, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.01 }),
+      eye: lowPower
+        ? new THREE.MeshStandardMaterial({ color: "#050506", roughness: 0.08, metalness: 0.15 })
+        : new THREE.MeshPhysicalMaterial({ color: "#050506", roughness: 0.04, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.01 }),
       // Christmas: glazed red hat, white trim and a soft white beard
       hat: new THREE.MeshPhysicalMaterial({ color: "#c81e24", roughness: 0.32, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06, sheen: 0.6, sheenRoughness: 0.4, sheenColor: new THREE.Color("#ff6b6b"), side: THREE.DoubleSide }),
       fluff: new THREE.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.55, clearcoat: 0.5, clearcoatRoughness: 0.25, sheen: 1, sheenRoughness: 0.6, sheenColor: new THREE.Color("#ffffff") }),
@@ -388,7 +392,7 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
       podiumDigit: new THREE.MeshPhysicalMaterial({ color: "#e8541f", roughness: 0.1, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.02, reflectivity: 0.55 }),
       puff: new THREE.MeshPhysicalMaterial({ color: "#fbfcfd", roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.1, transparent: true, opacity: 1, depthWrite: false }),
     }),
-    [],
+    [lowPower],
   );
   useEffect(() => () => { Object.values(mat).forEach((m) => m.dispose()); }, [mat]);
   const hatGeometry = useMemo(() => santaHatGeometry(), []);
@@ -1273,7 +1277,7 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
           ))}
         </group>
         <mesh ref={orbBackRef} material={mat.orbBack} scale={[HEAD.scale[0] * 0.98, HEAD.scale[1] * 0.98, HEAD.scale[2] * 0.98]} visible={false}>
-          <sphereGeometry args={[HEAD.r, 48, 36]} />
+          <sphereGeometry args={[HEAD.r, lowPower ? 24 : 48, lowPower ? 18 : 36]} />
         </mesh>
         <group ref={orbCore} visible={false}>
           <instancedMesh ref={orbDotsRef} args={[undefined, undefined, orbPts.length]} material={mat.orbDots}>
@@ -1281,7 +1285,7 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
           </instancedMesh>
         </group>
         <mesh ref={sphere} material={mat.skin} scale={HEAD.scale}>
-          <sphereGeometry args={[HEAD.r, 64, 48]} />
+          <sphereGeometry args={[HEAD.r, lowPower ? 32 : 64, lowPower ? 24 : 48]} />
         </mesh>
         {/* Snowman: carrot nose and a black top hat */}
         {/* Carrot: points forward and to the side so its length shows */}
@@ -1344,15 +1348,28 @@ function Studio({ lowPower = false }: { lowPower?: boolean }) {
       <hemisphereLight args={["#ffffff", "#aeb6bf", 0.55]} />
       <directionalLight position={[3, 5, 4]} intensity={2} />
       <directionalLight position={[-4, 2.5, -3]} intensity={0.9} color="#e3ebff" />
-      <Environment resolution={lowPower ? 64 : 128} frames={1}>
+      <Environment resolution={lowPower ? 32 : 128} frames={1}>
         <color attach="background" args={["#a3a9b0"]} />
         <Lightformer form="rect" intensity={3.2} position={[0, 6, 2]} scale={[8, 3, 1]} />
-        <Lightformer form="rect" intensity={2.6} position={[-5, 1.5, 3]} scale={[1.4, 6, 1]} />
-        <Lightformer form="rect" intensity={1.8} position={[5, 1, 2]} scale={[1, 6, 1]} />
+        {!lowPower && <Lightformer form="rect" intensity={2.6} position={[-5, 1.5, 3]} scale={[1.4, 6, 1]} />}
+        {!lowPower && <Lightformer form="rect" intensity={1.8} position={[5, 1, 2]} scale={[1, 6, 1]} />}
         <Lightformer form="circle" intensity={2.2} position={[2.5, 3, 6]} scale={1.4} />
       </Environment>
     </>
   );
+}
+
+/** Caps WebGL frame pacing on low-power CPUs/iGPUs (Core i3 / Windows) instead of spinning 60+ FPS continuously. */
+function LowPowerTicker({ active, sleepy, enabled }: { active: boolean; sleepy: boolean; enabled: boolean }) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    if (!enabled || !active) return;
+    invalidate();
+    const intervalMs = sleepy ? 220 : 45;
+    const id = window.setInterval(() => invalidate(), intervalMs);
+    return () => window.clearInterval(id);
+  }, [enabled, active, sleepy, invalidate]);
+  return null;
 }
 
 /** Room around the box for outfits (35% on every side), and the camera distance that keeps the
@@ -1371,6 +1388,7 @@ export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit
   const anchor = useRef<HTMLDivElement>(null);
   const poke = useRef(0);
   const [visible, setVisible] = useState(true);
+  const [docVisible, setDocVisible] = useState(() => (typeof document === "undefined" ? true : !document.hidden));
   const [still] = useState(() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [lowPower] = useState(
     () =>
@@ -1380,12 +1398,21 @@ export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit
 
   useEffect(() => {
     trackPointer();
+    const onVis = () => setDocVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis);
     const el = anchor.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      return () => document.removeEventListener("visibilitychange", onVis);
+    }
     const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting));
     io.observe(el);
-    return () => io.disconnect();
+    return () => {
+      io.disconnect();
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
+
+  const active = visible && docVisible;
 
   return (
     <div ref={anchor} className="absolute inset-0" onPointerDown={() => { poke.current = performance.now(); }}>
@@ -1393,14 +1420,15 @@ export function SyncroMascot3D({ pose = "idle", emotion, festive = false, outfit
           or the snowman show whole while the head keeps its size inside the box */}
       <div className="pointer-events-none absolute" style={{ inset: `-${ROOM * 100}%` }}>
       <Canvas
-        frameloop={visible ? "always" : "never"}
+        frameloop={!active ? "never" : lowPower ? "demand" : "always"}
         dpr={lowPower ? 1 : [1, 1.5]}
         gl={{ alpha: true, antialias: !lowPower, powerPreference: "low-power" }}
         camera={{ fov: 30, position: [0, 0.15, CAMERA_Z], near: 0.1, far: 50 }}
         onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
       >
+        <LowPowerTicker enabled={lowPower} active={active} sleepy={emotion === "sleepy"} />
         <Studio lowPower={lowPower} />
-        <Head emotion={emotion} pose={pose} still={still} anchor={anchor} poke={poke} outfit={wearing} timeline={timeline} noSleep={noSleep} onCue={onCue} follow={follow} lookAt={lookAt} orbState={orbState} gazeOverride={gazeOverride} />
+        <Head emotion={emotion} pose={pose} still={still} anchor={anchor} poke={poke} outfit={wearing} timeline={timeline} noSleep={noSleep} onCue={onCue} follow={follow} lookAt={lookAt} orbState={orbState} gazeOverride={gazeOverride} lowPower={lowPower} />
       </Canvas>
       </div>
     </div>

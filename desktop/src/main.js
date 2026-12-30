@@ -93,8 +93,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      // Hidden or behind other windows it keeps listening (support messages, notices)
-      backgroundThrottling: false,
+      // Throttling background keeps Core i3 / low-RAM machines responsive (SSE/network keeps running)
+      backgroundThrottling: true,
     },
   });
   win.maximize();
@@ -231,6 +231,26 @@ const WA_USER_AGENT = process.platform === 'win32'
 
 let waWin = null;
 let waSendSeq = 0;
+let waIdleTimer = null;
+const WA_IDLE_DESTROY_MS = 120_000;
+
+function clearWaIdleTimer() {
+  if (waIdleTimer) {
+    clearTimeout(waIdleTimer);
+    waIdleTimer = null;
+  }
+}
+
+function scheduleWaDestroy() {
+  clearWaIdleTimer();
+  waIdleTimer = setTimeout(() => {
+    waIdleTimer = null;
+    if (waWin && !waWin.isDestroyed() && !waWin.isVisible()) {
+      waWin.destroy();
+      waWin = null;
+    }
+  }, WA_IDLE_DESTROY_MS);
+}
 
 function toDirectWebWhatsAppUrl(rawUrl) {
   try {
@@ -279,9 +299,12 @@ function ensureWaWindow() {
     if (!quitting) {
       e.preventDefault();
       waWin.hide();
+      scheduleWaDestroy();
     }
   });
+  waWin.on('show', () => clearWaIdleTimer());
   waWin.on('closed', () => {
+    clearWaIdleTimer();
     waWin = null;
   });
   return waWin;
@@ -688,6 +711,14 @@ function updateTray() {
 
 // Allow Fish Audio / Nubi ARM autonomous voice playback without requiring a fresh click per response
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Keep Windows Core i3 integrated GPUs on hardware acceleration instead of slow CPU SwiftShader,
+// and cap V8 heap so 4-8 GB machines stay snappy without paging to disk.
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-zero-copy');
+}
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -702,6 +733,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', () => {
     quitting = true;
+    clearWaIdleTimer();
     remoteDesktop.stop();
     nubiDesktop.stop();
     if (waWin && !waWin.isDestroyed()) waWin.destroy();
