@@ -2521,11 +2521,12 @@ export default function POSPage() {
     }
   };
 
-  const handleClientDocSearch = async (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== "Enter" || !clientDocSearch.trim()) return;
+  const submitClientDocSearch = async () => {
+    const query = clientDocSearch.trim();
+    if (!query || searchingClient) return;
     setSearchingClient(true);
     try {
-      const res = await fetch(`${API}/clients/search?q=${encodeURIComponent(clientDocSearch.trim())}`, { headers });
+      const res = await fetch(`${API}/clients/search?q=${encodeURIComponent(query)}`, { headers });
       const results = await res.json();
       if (results && results.length > 0) {
         const found = results[0];
@@ -2536,8 +2537,7 @@ export default function POSPage() {
         setClientDocSearch("");
       } else {
         toast.warning("Cliente no encontrado. Complete el registro.");
-        const rawDoc = clientDocSearch.trim();
-        const normalizedDoc = /^\d{6,9}$/.test(rawDoc) ? `V-${rawDoc}` : rawDoc;
+        const normalizedDoc = /^\d{6,9}$/.test(query) ? `V-${query}` : query;
         setNewClient(prev => ({ ...prev, documentId: normalizedDoc }));
         setNewClientDocValid(true);
         setNewClientPhoneValid(true);
@@ -2548,6 +2548,23 @@ export default function POSPage() {
     } finally {
       setSearchingClient(false);
     }
+  };
+
+  const handleClientDocSearch = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!clientDocSearch.trim()) {
+      if (cart.length > 0 && !processing) {
+        openPaymentModal("CASH");
+      }
+      return;
+    }
+    void submitClientDocSearch();
+  };
+
+  const clearSelectedClient = () => {
+    setSelectedClientId("consumidor-final");
+    setClientDocSearch("");
   };
 
   const openReturnModal = async (sale: any) => {
@@ -2750,7 +2767,7 @@ export default function POSPage() {
       const { products: list, index, add } = gridState.current;
       if (!grid || !list.length) return;
       const el = document.activeElement as HTMLElement | null;
-      const inSearch = !!el?.matches('input[placeholder^="Buscar productos"]');
+      const inSearch = !!el?.matches('input[placeholder^="Buscar producto"]');
       if (el && !inSearch && el.matches("input, textarea, select, [contenteditable=true]")) return;
       const cols = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length);
       const move = (to: number) => {
@@ -2768,7 +2785,7 @@ export default function POSPage() {
       else if (e.key === "ArrowDown") move(index < 0 ? 0 : index + cols);
       else if (e.key === "ArrowUp") {
         // From the first row, back to the search box
-        if (index >= 0 && index < cols) { e.preventDefault(); setGridIndex(-1); document.querySelector<HTMLInputElement>('input[placeholder^="Buscar productos"]')?.focus(); }
+        if (index >= 0 && index < cols) { e.preventDefault(); setGridIndex(-1); document.querySelector<HTMLInputElement>('input[placeholder^="Buscar producto"]')?.focus(); }
         else move(index < 0 ? 0 : index - cols);
       } else if (e.key === "Enter" && index >= 0 && list[index]) { e.preventDefault(); add(list[index]); }
       else if (e.key === "Escape" && index >= 0) setGridIndex(-1);
@@ -3361,7 +3378,7 @@ export default function POSPage() {
                 </div>
               ) : (
                 <>
-                  <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 pb-4">
+                  <div ref={gridRef} data-kbd-grid-active={gridIndex >= 0 ? "true" : undefined} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 pb-4">
                     {visibleProducts.map((p, i) => (
                       <PosProductCard
                         key={p.id}
@@ -3592,37 +3609,60 @@ export default function POSPage() {
                   + Nuevo
                 </button>
               </div>
-              <div className="relative">
+              <div className="relative flex items-center">
                 <Input
-                  placeholder="Buscar por cédula / RIF... (Enter)"
+                  placeholder="Buscar cédula / RIF..."
                   value={clientDocSearch}
                   onChange={e => setClientDocSearch(e.target.value)}
                   onKeyDown={handleClientDocSearch}
-                  className="h-9 text-xs font-semibold pr-8 bg-white border-[#DAD5CC] rounded-xl focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="h-9 text-xs font-semibold pr-[72px] bg-white border-[#DAD5CC] rounded-xl focus:border-primary focus:ring-2 focus:ring-primary/20"
                   disabled={searchingClient}
                 />
-                {searchingClient && (
-                  <div className="absolute right-2.5 top-1/2 -translate-y-1/2">
-                    <IconRefresh size={12} className="animate-spin text-muted-foreground" />
-                  </div>
+                <button
+                  type="button"
+                  onClick={() => void submitClientDocSearch()}
+                  disabled={searchingClient || !clientDocSearch.trim()}
+                  title="Buscar o añadir cliente (Enter)"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-7 items-center justify-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-bold text-primary-foreground shadow-xs transition-all hover:bg-primary/90 active:scale-[0.97] disabled:pointer-events-none disabled:bg-[#EFECE6] disabled:text-[#9A9488]"
+                >
+                  {searchingClient ? (
+                    <IconRefresh size={12} className="animate-spin" />
+                  ) : (
+                    <span>Añadir</span>
+                  )}
+                </button>
+              </div>
+              <div className="flex h-9.5 w-full items-center gap-1.5 rounded-xl border border-[#DAD5CC] bg-white pl-3 pr-2 text-xs font-semibold text-[#16140F] transition-colors hover:border-primary/40">
+                <button
+                  type="button"
+                  onClick={() => setClientPickerOpen(true)}
+                  className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <IconUser size={14} className="shrink-0 text-[#9A9488]" />
+                    <span className="truncate">
+                      {selectedClientId === "consumidor-final" ? "Consumidor final" : selectedClient?.name ?? "Cliente seleccionado"}
+                    </span>
+                    {selectedClientId !== "consumidor-final" && selectedClient?.documentId && (
+                      <span className="shrink-0 font-mono text-[10px] font-normal text-[#9A9488]">{selectedClient.documentId}</span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-[10px] font-medium text-primary">
+                    {selectedClientId === "consumidor-final" ? "Buscar" : "Cambiar"}
+                  </span>
+                </button>
+                {selectedClientId !== "consumidor-final" && (
+                  <button
+                    type="button"
+                    onClick={clearSelectedClient}
+                    title="Quitar cliente y volver a Consumidor final"
+                    aria-label="Quitar cliente y volver a Consumidor final"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[#9A9488] transition-colors hover:bg-rose-50 hover:text-rose-600 active:scale-95"
+                  >
+                    <IconX size={13} />
+                  </button>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setClientPickerOpen(true)}
-                className="flex h-9.5 w-full items-center justify-between gap-2 rounded-xl border border-[#DAD5CC] bg-white px-3 text-left text-xs font-semibold text-[#16140F] transition-colors hover:border-primary/40"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <IconUser size={14} className="shrink-0 text-[#9A9488]" />
-                  <span className="truncate">
-                    {selectedClientId === "consumidor-final" ? "Consumidor final" : selectedClient?.name ?? "Cliente seleccionado"}
-                  </span>
-                  {selectedClientId !== "consumidor-final" && selectedClient?.documentId && (
-                    <span className="shrink-0 font-mono text-[10px] font-normal text-[#9A9488]">{selectedClient.documentId}</span>
-                  )}
-                </span>
-                <span className="shrink-0 text-[10px] font-medium text-primary">Buscar</span>
-              </button>
               <ClientPicker
                 open={clientPickerOpen}
                 onOpenChange={setClientPickerOpen}
@@ -3857,6 +3897,7 @@ export default function POSPage() {
               <TooltipTrigger asChild>
                 <span className="block w-full" tabIndex={payBlockedReason ? 0 : -1}>
                   <Button
+                    data-kbd-primary
                     size="lg"
                     className={cn("w-full h-12 font-bold text-sm bg-emerald-600 hover:bg-emerald-700 text-white shadow-md relative group overflow-hidden transition-all duration-200 rounded-xl", payBlockedReason && "pointer-events-none")}
                     onClick={() => openPaymentModal("CASH")}

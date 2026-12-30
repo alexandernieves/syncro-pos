@@ -20,7 +20,12 @@ import { useTickSound } from "@/components/use-tick-sound";
 
 const FIELD = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled])';
 const isTyping = (el: Element | null) => !!el && (el.matches("input, textarea, select") || (el as HTMLElement).isContentEditable);
-const visible = (el: Element) => (el as HTMLElement).offsetParent !== null || (el as HTMLElement).getClientRects().length > 0;
+const visible = (el: Element) => {
+  const html = el as HTMLElement;
+  if (html.offsetParent === null && html.getClientRects().length === 0) return false;
+  if (el.closest('[data-state="closed"], [aria-hidden="true"], [inert]')) return false;
+  return getComputedStyle(html).visibility !== "hidden";
+};
 
 /** The window in front, if any (dialogs and sheets are role=dialog). */
 function openWindow(): HTMLElement | null {
@@ -48,7 +53,9 @@ function pageActions(): HTMLElement[] {
 
 function primaryAction(): HTMLElement | null {
   const main = document.querySelector<HTMLElement>("main, [data-slot=sidebar-inset]") ?? document.body;
-  const explicit = [...main.querySelectorAll<HTMLElement>("[data-kbd-primary]")].find((el) => visible(el) && !(el as HTMLButtonElement).disabled);
+  const explicit = [...main.querySelectorAll<HTMLElement>("[data-kbd-primary]")].find(
+    (el) => visible(el) && !(el as HTMLButtonElement).disabled && !el.closest("[role=dialog], [role=alertdialog]"),
+  );
   if (explicit) return explicit;
   const actions = pageActions();
   return actions[actions.length - 1] ?? null;
@@ -204,6 +211,7 @@ export function KeyboardNav() {
 
       if (isTyping(document.activeElement) || popoverOpen()) return;
       if (document.activeElement?.closest("[data-kbd-zone]")) return;
+      if (document.querySelector('[data-kbd-grid-active="true"]')) return;
 
       // Inside a table (reached with Tab): its rows and pages
       const body = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-kbd-table]");

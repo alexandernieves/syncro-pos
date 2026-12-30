@@ -259,13 +259,14 @@ export function FinanceWidget({ placement = "right" }: { placement?: "right" | "
         ref={panelRef}
         role="dialog"
         aria-label="Registrar ingreso o egreso"
+        aria-hidden={!open}
         data-state={open ? "open" : "closed"}
         data-finance-widget=""
         style={{ top: `clamp(12px, calc(${dock.top}vh - 280px), calc(100vh - min(88vh, 820px) - 12px))`, [side]: 16 }}
         className={cn(
           "fixed z-50 flex max-h-[min(88vh,820px)] w-[calc(100vw-2rem)] max-w-[440px] flex-col overflow-hidden rounded-2xl border bg-background shadow-2xl transition-all duration-300 ease-out motion-reduce:transition-none",
           side === "left" ? "origin-left" : "origin-right",
-          open ? "translate-x-0 scale-100 opacity-100" : cn("pointer-events-none scale-95 opacity-0", side === "left" ? "-translate-x-6" : "translate-x-6"),
+          open ? "visible translate-x-0 scale-100 opacity-100" : cn("invisible pointer-events-none scale-95 opacity-0", side === "left" ? "-translate-x-6" : "translate-x-6"),
         )}
       >
         <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
@@ -390,7 +391,7 @@ export function FinanceWidget({ placement = "right" }: { placement?: "right" | "
             </div>
           )}
 
-          <Button data-kbd-primary className={cn("w-full gap-2 text-white", type === "OUT" ? "bg-primary hover:bg-primary/90" : "bg-emerald-600 hover:bg-emerald-700")} disabled={saving} onClick={save}>
+          <Button data-kbd-primary={open ? "" : undefined} className={cn("w-full gap-2 text-white", type === "OUT" ? "bg-primary hover:bg-primary/90" : "bg-emerald-600 hover:bg-emerald-700")} disabled={saving || !open} onClick={save}>
             {saving ? <IconLoader2 size={16} className="animate-spin" /> : <IconCheck size={16} />} Registrar {type === "OUT" ? "egreso" : "ingreso"}
           </Button>
 

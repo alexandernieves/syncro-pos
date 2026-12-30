@@ -2029,11 +2029,12 @@ export default function POSPage() {
     }
   };
 
-  const handleClientDocSearch = async (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== "Enter" || !clientDocSearch.trim()) return;
+  const submitClientDocSearch = async () => {
+    const query = clientDocSearch.trim();
+    if (!query || searchingClient) return;
     setSearchingClient(true);
     try {
-      const res = await fetch(`${API}/clients/search?q=${encodeURIComponent(clientDocSearch.trim())}`, { headers });
+      const res = await fetch(`${API}/clients/search?q=${encodeURIComponent(query)}`, { headers });
       const results = await res.json();
       if (results && results.length > 0) {
         const found = results[0];
@@ -2044,7 +2045,7 @@ export default function POSPage() {
         setClientDocSearch("");
       } else {
         toast.warning("Cliente no encontrado. Complete el registro.");
-        setNewClient(prev => ({ ...prev, documentId: clientDocSearch.trim() }));
+        setNewClient(prev => ({ ...prev, documentId: query }));
         setIsQuickClientOpen(true);
       }
     } catch {
@@ -2052,6 +2053,23 @@ export default function POSPage() {
     } finally {
       setSearchingClient(false);
     }
+  };
+
+  const handleClientDocSearch = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!clientDocSearch.trim()) {
+      if (cart.length > 0 && !processing) {
+        openPaymentModal("CASH");
+      }
+      return;
+    }
+    void submitClientDocSearch();
+  };
+
+  const clearSelectedClient = () => {
+    setSelectedClientId("consumidor-final");
+    setClientDocSearch("");
   };
 
   const openReturnModal = async (sale: any) => {
@@ -2868,32 +2886,55 @@ export default function POSPage() {
                   + Nuevo
                 </button>
               </div>
-              <div className="relative">
+              <div className="relative flex items-center">
                 <AntInput
-                  placeholder="Buscar por cédula / RIF... (Enter)"
+                  placeholder="Buscar cédula / RIF..."
                   value={clientDocSearch}
                   onChange={e => setClientDocSearch(e.target.value)}
                   onKeyDown={handleClientDocSearch}
-                  className="!h-7 !text-xs"
+                  className="!h-8 !text-xs !pr-1"
                   disabled={searchingClient}
-                  suffix={searchingClient ? <IconRefresh size={10} className="animate-spin text-muted-foreground" /> : null}
+                  suffix={
+                    <button
+                      type="button"
+                      onClick={() => void submitClientDocSearch()}
+                      disabled={searchingClient || !clientDocSearch.trim()}
+                      title="Buscar o añadir cliente (Enter)"
+                      className="inline-flex h-6 items-center justify-center rounded-md bg-primary px-2 text-[10px] font-bold text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:bg-muted disabled:text-muted-foreground"
+                    >
+                      {searchingClient ? <IconRefresh size={10} className="animate-spin" /> : "Añadir"}
+                    </button>
+                  }
                 />
               </div>
-              <AntSelect
-                value={selectedClientId}
-                onChange={setSelectedClientId}
-                className="w-full"
-                placeholder="Seleccionar cliente"
-                showSearch
-                optionFilterProp="label"
-                options={[
-                  { value: "consumidor-final", label: "Consumidor final" },
-                  ...clients.map(c => ({
-                    value: c.id || (c as any)._id,
-                    label: `${c.name} (${c.documentId || 'S/D'})`,
-                  })),
-                ]}
-              />
+              <div className="flex items-center gap-1.5">
+                <AntSelect
+                  value={selectedClientId}
+                  onChange={setSelectedClientId}
+                  className="flex-1 min-w-0"
+                  placeholder="Seleccionar cliente"
+                  showSearch
+                  optionFilterProp="label"
+                  options={[
+                    { value: "consumidor-final", label: "Consumidor final" },
+                    ...clients.map(c => ({
+                      value: c.id || (c as any)._id,
+                      label: `${c.name} (${c.documentId || 'S/D'})`,
+                    })),
+                  ]}
+                />
+                {selectedClientId !== "consumidor-final" && (
+                  <button
+                    type="button"
+                    onClick={clearSelectedClient}
+                    title="Quitar cliente y volver a Consumidor final"
+                    aria-label="Quitar cliente y volver a Consumidor final"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-500"
+                  >
+                    <IconX size={13} />
+                  </button>
+                )}
+              </div>
               {selectedClientId !== "consumidor-final" && (() => {
                 const c = clients.find(cl => (cl.id || (cl as any)._id) === selectedClientId) as any;
                 if (c) {
@@ -3091,6 +3132,7 @@ export default function POSPage() {
               <span className="text-xl font-black tracking-tight tabular-nums">${updatedTotal.toFixed(2)}</span>
             </div>
             <AntButton
+              data-kbd-primary
               type="primary"
               size="large"
               className="w-full !h-10 font-semibold !text-xs"
