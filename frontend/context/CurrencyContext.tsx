@@ -48,6 +48,35 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [copDate, setCopDate] = useState<string | null>(null);
   const currencies = branchCurrencies(branchState);
   const lastFetchedAtRef = useRef<number>(0);
+  const settingsCacheRef = useRef<any>(null);
+  const isPosRef = useRef<boolean>(Boolean(pathname?.includes("/pos")));
+  isPosRef.current = Boolean(pathname?.includes("/pos"));
+
+  const applyRates = useCallback((data: any) => {
+    if (!data) return;
+    const isPos = isPosRef.current;
+    const pRate = Number(data.exchangeRate || 40);
+    const dRate = Number(data.exchangeRateDashboard || pRate);
+    const pEurRate = Number(data.exchangeRateEur || 42);
+    const dEurRate = Number(data.exchangeRateDashboardEur || pEurRate);
+
+    setPosRate(pRate);
+    setDashboardRate(dRate);
+    setCashRates(ratesFrom(data));
+    setCopTrm(Number(data.exchangeRateCop) || 0);
+    setCopManual(Number(data.copRateManual) > 0 ? Number(data.copRateManual) : null);
+    setCopDate(data.copUpdateDate || null);
+
+    if (isPos) {
+      setExchangeRate(pRate);
+      setEurExchangeRate(pEurRate);
+      setBcvDate(data.bcvUpdateDate || "No disponible");
+    } else {
+      setExchangeRate(dRate);
+      setEurExchangeRate(dEurRate);
+      setBcvDate(data.bcvUpdateDateDashboard || data.bcvUpdateDate || "No disponible");
+    }
+  }, []);
 
   const fetchRates = useCallback(async (silent = false) => {
     if (!silent) setIsLoading(true);
@@ -63,7 +92,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return;
       }
 
-      const res = await fetch(`${API_URL}/settings?t=${Date.now()}`, {
+      const res = await fetch(`${API_URL}/settings`, {
         headers: { 
           "Authorization": `Bearer ${token}`
         }
@@ -83,29 +112,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         const data = JSON.parse(text);
         lastFetchedAtRef.current = Date.now();
-        const isPos = pathname?.includes("/pos");
-
-        const pRate = Number(data.exchangeRate || 40);
-        const dRate = Number(data.exchangeRateDashboard || pRate);
-        const pEurRate = Number(data.exchangeRateEur || 42);
-        const dEurRate = Number(data.exchangeRateDashboardEur || pEurRate);
-
-        setPosRate(pRate);
-        setDashboardRate(dRate);
-        setCashRates(ratesFrom(data));
-        setCopTrm(Number(data.exchangeRateCop) || 0);
-        setCopManual(Number(data.copRateManual) > 0 ? Number(data.copRateManual) : null);
-        setCopDate(data.copUpdateDate || null);
-
-        if (isPos) {
-          setExchangeRate(pRate);
-          setEurExchangeRate(pEurRate);
-          setBcvDate(data.bcvUpdateDate || "No disponible");
-        } else {
-          setExchangeRate(dRate);
-          setEurExchangeRate(dEurRate);
-          setBcvDate(data.bcvUpdateDateDashboard || data.bcvUpdateDate || "No disponible");
-        }
+        settingsCacheRef.current = data;
+        applyRates(data);
       } else if (!silent) {
         // Clear or set fallback if response is not ok (e.g. 401)
         setPosRate(40.0);
@@ -119,7 +127,14 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } finally {
       if (!silent) setIsLoading(false);
     }
-  }, [pathname]);
+  }, [applyRates]);
+
+  // Switch between POS and Dashboard rates locally on route change without extra network fetches
+  useEffect(() => {
+    if (settingsCacheRef.current) {
+      applyRates(settingsCacheRef.current);
+    }
+  }, [pathname, applyRates]);
 
   // State of the branch picked, which decides whether COP is used
   const fetchBranch = async () => {

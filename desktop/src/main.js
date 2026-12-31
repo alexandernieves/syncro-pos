@@ -288,6 +288,20 @@ function toDirectWebWhatsAppUrl(rawUrl) {
   }
 }
 
+function parseWaTarget(rawUrl) {
+  try {
+    const direct = toDirectWebWhatsAppUrl(rawUrl);
+    const u = new URL(direct);
+    return {
+      directUrl: direct,
+      phone: (u.searchParams.get('phone') || '').replace(/\D/g, ''),
+      text: u.searchParams.get('text') || '',
+    };
+  } catch {
+    return { directUrl: rawUrl, phone: '', text: '' };
+  }
+}
+
 function ensureWaWindow() {
   if (waWin && !waWin.isDestroyed()) return waWin;
   const waSession = session.fromPartition('persist:whatsapp-web');
@@ -306,6 +320,7 @@ function ensureWaWindow() {
       nodeIntegration: false,
       sandbox: true,
       partition: 'persist:whatsapp-web',
+      backgroundThrottling: true,
     },
   });
   waWin.setMenuBarVisibility(false);
@@ -314,11 +329,11 @@ function ensureWaWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // Keep WhatsApp Web warm in memory while Nubi is open so the 2nd+ customer never reloads WhatsApp from scratch
   waWin.on('close', (e) => {
     if (!quitting) {
       e.preventDefault();
       waWin.hide();
-      scheduleWaDestroy();
     }
   });
   waWin.on('show', () => clearWaIdleTimer());
@@ -327,6 +342,117 @@ function ensureWaWindow() {
     waWin = null;
   });
   return waWin;
+}
+
+/**
+ * Switches to another phone number inside an already-authenticated WhatsApp Web SPA
+ * without reloading the page (returns true if chat composer opened cleanly).
+ */
+async function switchChatWithoutReload(targetWin, phone, text, seq) {
+  if (!phone || targetWin.isDestroyed()) return false;
+  const isWarmWa = await targetWin.webContents.executeJavaScript(`(() => {
+    if (location.hostname !== 'web.whatsapp.com') return false;
+    if (document.querySelector('canvas[aria-label]')) return false;
+    return !!document.querySelector('#pane-side, #side');
+  })()`, true).catch(() => false);
+  if (!isWarmWa) return false;
+
+  // 1. Open New Chat drawer without reloading page
+  const openedDrawer = await targetWin.webContents.executeJavaScript(`(() => {
+    const newChatBtn = document.querySelector(
+      '[data-icon="new-chat-outline"], [data-icon="new-chat"], [data-icon="chat-filled"], ' +
+      'button[aria-label*="nuevo chat" i], button[aria-label*="new chat" i], ' +
+      'button[title*="nuevo chat" i], button[title*="new chat" i], [role="button"][aria-label*="nuevo chat" i]'
+    );
+    if (!newChatBtn) return false;
+    const clickable = newChatBtn.closest('button, [role="button"]') || newChatBtn;
+    clickable.click();
+    return true;
+  })()`, true).catch(() => false);
+
+  if (!openedDrawer) {
+    targetWin.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'n', modifiers: ['control', 'alt'] });
+    targetWin.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'n', modifiers: ['control', 'alt'] });
+  }
+
+  // 2. Focus the New Chat search box (not the main sidebar search) and type the phone
+  const searchDeadline = Date.now() + 2000;
+  let searchReady = false;
+  while (Date.now() < searchDeadline) {
+    if (seq !== waSendSeq || targetWin.isDestroyed()) return false;
+    searchReady = await targetWin.webContents.executeJavaScript(`(() => {
+      const inputs = [...document.querySelectorAll('div[contenteditable="true"]')].filter((el) => {
+        if (el.closest('footer, #main')) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 80 && r.height > 12;
+      });
+      // When the New Chat drawer is open above #side, its search box is usually the newest / highest z-order editable
+      const box = inputs[inputs.length - 1];
+      if (!box) return false;
+      box.focus();
+      document.execCommand('selectAll', false);
+      document.execCommand('delete', false);
+      return true;
+    })()`, true).catch(() => false);
+    if (searchReady) break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  if (!searchReady) return false;
+
+  await targetWin.webContents.insertText(`+${phone}`);
+
+  // 3. Wait for WhatsApp Web to resolve the phone row (saved contact or "Chatear" outside contacts) and click it
+  const rowDeadline = Date.now() + 3600;
+  let clicked = false;
+  const lastDigits = phone.slice(-7);
+  while (Date.now() < rowDeadline) {
+    if (seq !== waSendSeq || targetWin.isDestroyed()) return false;
+    clicked = await targetWin.webContents.executeJavaScript(`(() => {
+      const rows = [...document.querySelectorAll('[role="listitem"], [data-testid="cell-frame-container"]')].filter((el) => {
+        if (el.closest('#pane-side, #main')) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 120 && r.height > 36;
+      });
+      const hit = rows.find((el) => {
+        const txt = (el.textContent || '').replace(/\\s+/g, '');
+        return txt.includes(${JSON.stringify(lastDigits)}) || /chatear|chat|fuera de tus contactos|not in your contacts/i.test(el.textContent || '');
+      }) || rows[0];
+      if (!hit) return false;
+      hit.click();
+      return true;
+    })()`, true).catch(() => false);
+    if (clicked) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+
+  if (!clicked) {
+    // Press Escape to close drawer cleanly before falling back to loadURL
+    targetWin.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    targetWin.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    return false;
+  }
+
+  // 4. Wait briefly for the chat composer to appear, then insert caption text if present
+  const compDeadline = Date.now() + 2500;
+  while (Date.now() < compDeadline) {
+    if (seq !== waSendSeq || targetWin.isDestroyed()) return false;
+    const ready = await targetWin.webContents.executeJavaScript(`(() => {
+      const box = document.querySelector('footer div[contenteditable="true"], div[contenteditable="true"][data-tab="10"]');
+      if (!box) return false;
+      const r = box.getBoundingClientRect();
+      if (r.width < 40 || r.height < 12) return false;
+      box.focus();
+      return true;
+    })()`, true).catch(() => false);
+    if (ready) {
+      if (text) {
+        await targetWin.webContents.insertText(text).catch(() => undefined);
+      }
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return false;
 }
 
 async function waitForComposerAndPaste(targetWin, img, seq) {
@@ -394,12 +520,16 @@ ipcMain.handle('whatsapp-web:paste', async (e, payload) => {
 
   if (/^https:\/\/(web\.whatsapp\.com|wa\.me|api\.whatsapp\.com)\//i.test(rawUrl)) {
     const seq = ++waSendSeq;
-    const directUrl = toDirectWebWhatsAppUrl(rawUrl);
+    const { directUrl, phone, text } = parseWaTarget(rawUrl);
     const w = ensureWaWindow();
     if (w.isMinimized()) w.restore();
     w.show();
     w.focus();
-    await w.loadURL(directUrl, { userAgent: WA_USER_AGENT }).catch(() => undefined);
+
+    const switchedInPlace = await switchChatWithoutReload(w, phone, text, seq);
+    if (!switchedInPlace) {
+      await w.loadURL(directUrl, { userAgent: WA_USER_AGENT }).catch(() => undefined);
+    }
     if (copied && img) {
       const autoPasted = await waitForComposerAndPaste(w, img, seq);
       return { ok: true, copied, autoPasted, needsAccessibility: false };

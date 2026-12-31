@@ -2463,6 +2463,10 @@ export default function POSPage() {
           setPwaClientName(selectedClient ? selectedClient.name : "Cliente");
           setShowPwaCodeModal(true);
         }
+        const soldCart = [...cart];
+        const soldClientId = selectedClientId;
+        const usedCreditOrWallet = Boolean(useWalletBalance || paymentsToEvaluate.some((p: any) => p.method === "CREDIT" || p.method === "WALLET"));
+
         setCart([]);
         setAddedPayments([]); setChangeCurrency(null);
         setSaveChangeToWallet(false);
@@ -2470,8 +2474,40 @@ export default function POSPage() {
         setSelectedClientId("consumidor-final");
         setPromisedPaymentDate(new Date());
         setIsPaymentModalOpen(false);
-        loadData(); // Refresh stock
-        checkShift(); // Refresh active shift expected totals
+
+        // Update stock instantaneously in local React state + IndexedDB (zero network wait for slow connections)
+        const soldQtyByVariant = new Map<string, number>();
+        for (const item of soldCart) {
+          if (item.product.variantId) {
+            soldQtyByVariant.set(item.product.variantId, (soldQtyByVariant.get(item.product.variantId) || 0) + item.quantity);
+          }
+        }
+        if (soldQtyByVariant.size > 0) {
+          setProducts(prev => prev.map((p) => {
+            let delta = 0;
+            const nextVariants = (p.variants || []).map((v: any) => {
+              const q = soldQtyByVariant.get(v.id);
+              if (!q) return v;
+              delta += q;
+              return { ...v, stock: Math.max(0, Number(v.stock || 0) - q) };
+            });
+            if (!delta) return p;
+            return { ...p, totalStock: Math.max(0, Number(p.totalStock || 0) - delta), variants: nextVariants };
+          }));
+        }
+
+        // Only refresh remote shift totals / credit client when needed (throttle heavy full-catalog pulls)
+        if (usedCreditOrWallet && soldClientId !== "consumidor-final") {
+          void fetch(`${API}/clients/${soldClientId}`, { headers: { Authorization: `Bearer ${token}` } })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((c) => {
+              if (!c) return;
+              setClients(prev => prev.map(cl => (cl.id === c.id ? { ...cl, ...c } : cl)));
+              void db.clients.put({ ...c, _id: c.id }).catch(() => {});
+            })
+            .catch(() => {});
+        }
+        void checkShift();
       } else {
         const err = await res.json();
         toast.error(err.message || "Error al procesar la venta");
