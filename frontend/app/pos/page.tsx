@@ -743,6 +743,7 @@ export default function POSPage() {
   const [showSplitPaymentForm, setShowSplitPaymentForm] = useState(false);
   const [tempPaymentMethod, setTempPaymentMethod] = useState<PosPaymentMethod | null>(null);
   const [isCustomTempAmount, setIsCustomTempAmount] = useState(false);
+  const [isCustomTempCurrency, setIsCustomTempCurrency] = useState(false);
   const [saveChangeToWallet, setSaveChangeToWallet] = useState(false);
   const [printReceipt, setPrintReceipt] = useState(true);
   // Send the invoice to the client's WhatsApp after the sale (remembered on this device)
@@ -2150,25 +2151,37 @@ export default function POSPage() {
   );
 
   const paymentMethodOptions = useMemo(() => {
-    const items: Array<{ id: PosPaymentMethod; label: string; icon: React.ReactNode }> = [
-      { id: "CASH", label: "Efectivo", icon: <IconCash size={16} /> },
-      { id: "CARD", label: "Tarjeta (punto)", icon: <IconCreditCard size={16} /> },
-      { id: "TRANSFER", label: "Transferencia", icon: <IconBuilding size={16} /> },
+    const items: Array<{ id: PosPaymentMethod; label: string; hint: string; icon: React.ReactNode }> = [
+      { id: "CASH", label: "Efectivo", hint: "Gaveta · $ o Bs", icon: <IconCash size={18} /> },
+      { id: "CARD", label: "Tarjeta (punto)", hint: "Punto de venta · Bs", icon: <IconCreditCard size={18} /> },
+      { id: "TRANSFER", label: "Transferencia", hint: "Banco · Bs por defecto", icon: <IconBuilding size={18} /> },
     ];
-    if (settings?.pagoMovilEnabled) items.push({ id: "PAGO_MOVIL", label: "Pago móvil", icon: <IconDevices size={16} /> });
-    if (settings?.binanceEnabled) items.push({ id: "BINANCE", label: "Binance Pay", icon: <IconHexagon size={16} /> });
-    if (settings?.zinliEnabled) items.push({ id: "ZINLI", label: "Zinli", icon: <IconWorld size={16} /> });
-    if (settings?.paypalEnabled) items.push({ id: "PAYPAL", label: "PayPal", icon: <IconBuilding size={16} /> });
+    if (settings?.pagoMovilEnabled) items.push({ id: "PAGO_MOVIL", label: "Pago móvil", hint: "Pago móvil · Bs", icon: <IconDevices size={18} /> });
+    if (settings?.binanceEnabled) items.push({ id: "BINANCE", label: "Binance Pay", hint: "Digital · USD", icon: <IconHexagon size={18} /> });
+    if (settings?.zinliEnabled) items.push({ id: "ZINLI", label: "Zinli", hint: "Digital · USD", icon: <IconWorld size={18} /> });
+    if (settings?.paypalEnabled) items.push({ id: "PAYPAL", label: "PayPal", hint: "Digital · USD", icon: <IconBuilding size={18} /> });
     if (selectedClientId !== "consumidor-final" && availableWallet > 0) {
-      items.push({ id: "WALLET", label: "Monedero", icon: <IconWallet size={16} /> });
+      items.push({ id: "WALLET", label: "Monedero", hint: `Saldo $${availableWallet.toFixed(2)}`, icon: <IconWallet size={18} /> });
     }
     items.push({
       id: "CREDIT",
       label: creditIsBlockedForClient ? "Fiado (bloqueado)" : "Crédito / fiado",
-      icon: <IconHistory size={16} />,
+      hint: selectedClientId === "consumidor-final" ? "Requiere cliente" : "Sumar a libreta",
+      icon: <IconHistory size={18} />,
     });
     return items.map((item, idx) => ({ ...item, hotkey: idx < 9 ? String(idx + 1) : undefined }));
   }, [settings, selectedClientId, availableWallet, creditIsBlockedForClient]);
+
+  const defaultCurrencyForMethod = (method: PosPaymentMethod, currentCur: CashCurrency): CashCurrency => {
+    const hasVes = branchCurrencyList.includes("VES");
+    if (!isCustomTempCurrency) {
+      if ((method === "CARD" || method === "PAGO_MOVIL" || method === "TRANSFER") && hasVes) {
+        return "VES";
+      }
+      return "USD";
+    }
+    return currentCur;
+  };
 
   const selectPaymentMethod = (method: PosPaymentMethod) => {
     if (method === "CREDIT" && creditIsBlockedForClient) {
@@ -2176,9 +2189,13 @@ export default function POSPage() {
       return;
     }
     if (addedPayments.some((p) => p.method === method)) return;
+    const nextCurrency = defaultCurrencyForMethod(method, tempCurrency);
     setTempPaymentMethod(method);
-    setIsCustomTempAmount(false);
-    setTempAmount(getRequiredAmountForSelection(method, tempCurrency));
+    setTempCurrency(nextCurrency);
+    if (!isCustomTempAmount || nextCurrency !== tempCurrency) {
+      setIsCustomTempAmount(false);
+      setTempAmount(getRequiredAmountForSelection(method, nextCurrency));
+    }
   };
 
   /** Switches the active single payment method directly inside the confirmation dialog. */
@@ -2189,8 +2206,14 @@ export default function POSPage() {
     if (prev.method === newMethod) return;
 
     const baseDueUsd = Math.max(0, roundCents(updatedTotal - walletDeduction));
+    const hasVes = branchCurrencyList.includes("VES");
     const prevCur: CashCurrency = (prev.currency || "USD") as CashCurrency;
-    const nextCur: CashCurrency = newMethod === "CASH" ? prevCur : (prevCur === "VES" ? "VES" : "USD");
+    const nextCur: CashCurrency =
+      newMethod === "CARD" || newMethod === "PAGO_MOVIL" || newMethod === "TRANSFER"
+        ? (hasVes ? "VES" : "USD")
+        : newMethod === "CASH"
+          ? ((prev.method === "CARD" || prev.method === "PAGO_MOVIL" || prev.method === "TRANSFER") && prevCur === "VES" ? "USD" : prevCur)
+          : "USD";
     const willChargeIgtf = newMethod === "CASH" && ["USD", "EUR", "COP"].includes(nextCur);
     const requiredTotalUsd = willChargeIgtf ? roundCents(baseDueUsd + roundCents(baseDueUsd * (igtfRateVal / 100))) : baseDueUsd;
     const nextUsd = newMethod === "CASH" && prev.amount > requiredTotalUsd ? prev.amount : requiredTotalUsd;
@@ -2213,6 +2236,7 @@ export default function POSPage() {
     setTempCurrency(nextCur);
     setTempAmount(nextCur === "USD" ? nextUsd.toFixed(2) : String(nextAmtCur));
     setIsCustomTempAmount(false);
+    setIsCustomTempCurrency(false);
     if (addedPayments.length === 1) setAddedPayments([nextPayment]);
   };
 
@@ -2262,6 +2286,7 @@ export default function POSPage() {
     setShowSplitPaymentForm(false);
     setTempPaymentMethod(null);
     setIsCustomTempAmount(false);
+    setIsCustomTempCurrency(false);
     setTempReference("");
     setTempCurrency("USD");
     setTempAmount(Math.max(0, roundCents(updatedTotal - walletDeduction)).toFixed(2));
@@ -4656,17 +4681,18 @@ export default function POSPage() {
 
                 <div className="space-y-4">
                   <div className="flex items-center justify-between border-b pb-2">
-                    <h4 className="text-xs font-semibold text-muted-foreground tracking-tight">Métodos de pago</h4>
+                    <h4 className="text-xs font-semibold text-muted-foreground tracking-tight">Métodos de pago y moneda</h4>
                     <span className="text-[11px] text-muted-foreground">
-                      {!tempPaymentMethod ? "Elige cómo paga el cliente (o presiona 1–4)" : "Toca otro botón para cambiar o divide con + Mixto"}
+                      {!tempPaymentMethod ? "Elige cómo paga el cliente (o presiona 1–4)" : "Cambia el método o moneda al instante"}
                     </span>
                   </div>
 
-                  {/* Payment Entry Form: Big visible 1-click method buttons (no default selected) */}
+                  {/* Payment Entry Form: Vertical tall method cards on left + Currency & Amount panel ALWAYS visible on right */}
                   {(addedRemainingToPay > 0.001) && (addedPayments.length === 0 || showSplitPaymentForm) && (
                     <>
-                      <div className="space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start animate-in fade-in slide-in-from-top-2 duration-300">
+                        {/* LEFT: Vertical tall payment cards */}
+                        <div className="sm:col-span-6 flex flex-col gap-2">
                           {paymentMethodOptions.map((opt) => {
                             const isSelected = tempPaymentMethod === opt.id;
                             const isDisabled = addedPayments.some((p) => p.method === opt.id) || (opt.id === "CREDIT" && creditIsBlockedForClient);
@@ -4677,24 +4703,32 @@ export default function POSPage() {
                                 disabled={isDisabled}
                                 onClick={() => selectPaymentMethod(opt.id)}
                                 className={cn(
-                                  "relative flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition-all active:scale-[0.98]",
+                                  "relative flex items-center gap-3 rounded-xl border px-3.5 py-3 min-h-[54px] text-left transition-all active:scale-[0.99]",
                                   isSelected
-                                    ? "border-emerald-600 bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-500/25"
+                                    ? "border-primary bg-primary text-primary-foreground shadow-sm ring-2 ring-primary/20"
                                     : "border-border/70 bg-card text-foreground hover:border-primary/50 hover:bg-muted/50",
                                   isDisabled && "opacity-40 pointer-events-none"
                                 )}
                               >
                                 <span className={cn(
-                                  "flex size-6 shrink-0 items-center justify-center rounded-lg",
-                                  isSelected ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"
+                                  "flex size-8 shrink-0 items-center justify-center rounded-lg",
+                                  isSelected ? "bg-primary-foreground/15 text-primary-foreground" : "bg-muted text-muted-foreground"
                                 )}>
                                   {opt.icon}
                                 </span>
-                                <span className="truncate flex-1">{opt.label}</span>
+                                <span className="min-w-0 flex-1 flex flex-col">
+                                  <span className="truncate text-[13px] font-bold leading-tight">{opt.label}</span>
+                                  <span className={cn(
+                                    "truncate text-[10px] font-medium mt-0.5",
+                                    isSelected ? "text-primary-foreground/80" : "text-muted-foreground"
+                                  )}>
+                                    {opt.hint}
+                                  </span>
+                                </span>
                                 {opt.hotkey && (
                                   <kbd className={cn(
-                                    "rounded px-1.5 py-0.5 text-[10px] font-mono font-bold leading-none",
-                                    isSelected ? "bg-white/20 text-white" : "bg-muted/80 text-muted-foreground"
+                                    "rounded-md px-2 py-1 text-[10px] font-mono font-bold leading-none shrink-0",
+                                    isSelected ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-muted-foreground"
                                   )}>
                                     {opt.hotkey}
                                   </kbd>
@@ -4704,119 +4738,181 @@ export default function POSPage() {
                           })}
                         </div>
 
-                        {!tempPaymentMethod && (
-                          <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
-                            Selecciona un método de pago para habilitar la confirmación
-                          </div>
-                        )}
-
-                        {tempPaymentMethod === "CREDIT" && (selectedClientId === "consumidor-final" || !selectedClient?.hasAccount || creditType === "traditional") && (
-                            <div className="mt-4 space-y-3 animate-in fade-in slide-in-from-top-2 duration-500">
-                              <div className="space-y-2 px-1">
-                                <label className="text-[10px] font-black text-muted-foreground ml-0.5">
-                                  Fecha promesa de pago
-                                </label>
-                                <Popover>
-                                  <PopoverTrigger asChild disabled={selectedClientId === "consumidor-final"}>
-                                    <Button
-                                      variant="outline"
-                                      className={cn(
-                                        "w-full h-10 justify-start text-left font-bold text-[13px] rounded-lg border-border/40 bg-muted/20 hover:bg-muted/30 hover:border-primary/30 transition-all duration-300 shadow-sm px-3",
-                                        (!promisedPaymentDate || selectedClientId === "consumidor-final") && "text-muted-foreground"
-                                      )}
-                                    >
-                                      <div className="size-7 rounded-md bg-primary/10 flex items-center justify-center mr-2.5 text-primary shrink-0">
-                                        <IconCalendarTabler size={16} stroke={2.5} />
+                        {/* RIGHT: Currency selector + always-visible amount input + reference + split button */}
+                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3.5">
+                          {tempPaymentMethod === "CREDIT" ? (
+                            <div className="space-y-3">
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-foreground">Venta a crédito / fiado</span>
+                                <span className="text-xs font-bold text-primary tabular-nums">
+                                  ${addedRemainingToPay > 0 ? addedRemainingToPay.toFixed(2) : Math.max(0, roundCents(updatedTotal - walletDeduction)).toFixed(2)}
+                                </span>
+                              </div>
+                              {(selectedClientId === "consumidor-final" || !selectedClient?.hasAccount || creditType === "traditional") && (
+                                <div className="space-y-2">
+                                  <label className="text-[11px] font-bold text-muted-foreground">
+                                    Fecha promesa de pago
+                                  </label>
+                                  <Popover>
+                                    <PopoverTrigger asChild disabled={selectedClientId === "consumidor-final"}>
+                                      <Button
+                                        variant="outline"
+                                        className={cn(
+                                          "w-full h-10 justify-start text-left font-bold text-[13px] rounded-lg border-border/60 bg-card hover:border-primary/40 px-3",
+                                          (!promisedPaymentDate || selectedClientId === "consumidor-final") && "text-muted-foreground"
+                                        )}
+                                      >
+                                        <div className="size-7 rounded-md bg-primary/10 flex items-center justify-center mr-2.5 text-primary shrink-0">
+                                          <IconCalendarTabler size={16} stroke={2.5} />
+                                        </div>
+                                        <span className="flex-1 whitespace-nowrap overflow-hidden">
+                                          {selectedClientId === "consumidor-final"
+                                            ? "Seleccione un cliente para fiar"
+                                            : promisedPaymentDate ? format(promisedPaymentDate, "PPP", { locale: es }) : "Seleccionar fecha"}
+                                        </span>
+                                      </Button>
+                                    </PopoverTrigger>
+                                    <PopoverContent className="w-auto p-0 border-none shadow-2xl rounded-2xl overflow-hidden" align="end">
+                                      <div className="bg-gradient-to-br from-card to-muted/50 p-1">
+                                        <Calendar
+                                          mode="single"
+                                          selected={promisedPaymentDate}
+                                          onSelect={setPromisedPaymentDate}
+                                          initialFocus
+                                          locale={es}
+                                          className="rounded-xl border-none"
+                                        />
                                       </div>
-                                      <span className="flex-1 whitespace-nowrap overflow-hidden">
-                                        {selectedClientId === "consumidor-final"
-                                          ? "Seleccione un cliente para fiar"
-                                          : promisedPaymentDate ? format(promisedPaymentDate, "PPP", { locale: es }) : "Seleccionar fecha"}
-                                      </span>
-                                    </Button>
-                                  </PopoverTrigger>
-                                  <PopoverContent className="w-auto p-0 border-none shadow-2xl rounded-2xl overflow-hidden" align="end">
-                                    <div className="bg-gradient-to-br from-card to-muted/50 p-1">
-                                      <Calendar
-                                        mode="single"
-                                        selected={promisedPaymentDate}
-                                        onSelect={setPromisedPaymentDate}
-                                        initialFocus
-                                        locale={es}
-                                        className="rounded-xl border-none"
-                                      />
-                                    </div>
-                                  </PopoverContent>
-                                </Popover>
-                                {selectedClientId !== "consumidor-final" ? (
-                                  <p className="text-[10px] text-muted-foreground/60 italic ml-1 flex items-center gap-1">
-                                    <IconAlertCircle size={10} /> El sistema notificará automáticamente este día.
-                                  </p>
-                                ) : (
-                                  <p className="text-[10px] text-destructive font-bold italic ml-1 flex items-center gap-1">
-                                    <IconAlertCircle size={10} /> No se puede fiar al consumidor final.
+                                    </PopoverContent>
+                                  </Popover>
+                                  {selectedClientId !== "consumidor-final" ? (
+                                    <p className="text-[10px] text-muted-foreground flex items-center gap-1">
+                                      <IconAlertCircle size={11} /> El sistema notificará este día.
+                                    </p>
+                                  ) : (
+                                    <p className="text-[10px] text-destructive font-bold flex items-center gap-1">
+                                      <IconAlertCircle size={11} /> No se puede fiar al consumidor final.
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                              {selectedClient && (selectedClient.currentDebt || 0) > 0 && (
+                                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-center justify-between">
+                                  <div className="flex items-center gap-2">
+                                    <IconHistory className="text-amber-600 size-4" />
+                                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-500">Deuda abierta</span>
+                                  </div>
+                                  <span className="text-sm font-black text-amber-600 tabular-nums">${(selectedClient.currentDebt || 0).toFixed(2)}</span>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <>
+                              {/* Visible Currency Selector Pills */}
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <label className="text-[11px] font-bold text-muted-foreground">Moneda en que paga</label>
+                                  <span className="text-[10px] text-muted-foreground">
+                                    {tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  {branchCurrencyList.map((cur) => {
+                                    const active = tempCurrency === cur;
+                                    const label = cur === "USD" ? "$ USD" : cur === "VES" ? "Bs VES" : cur === "EUR" ? "€ EUR" : "COP";
+                                    return (
+                                      <button
+                                        key={cur}
+                                        type="button"
+                                        onClick={() => {
+                                          setTempCurrency(cur);
+                                          setIsCustomTempCurrency(true);
+                                          setIsCustomTempAmount(false);
+                                          setTempAmount(getRequiredAmountForSelection(tempPaymentMethod, cur));
+                                        }}
+                                        className={cn(
+                                          "h-9 rounded-lg border px-2.5 text-xs font-bold transition-all active:scale-[0.98]",
+                                          active
+                                            ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                                            : "border-border bg-card text-foreground hover:bg-muted/60"
+                                        )}
+                                      >
+                                        {label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Always-Visible Amount Input */}
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <label className="text-[11px] font-bold text-muted-foreground">Monto recibido</label>
+                                  {isCustomTempAmount && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIsCustomTempAmount(false);
+                                        setTempAmount(getRequiredAmountForSelection(tempPaymentMethod, tempCurrency));
+                                      }}
+                                      className="text-[11px] font-bold text-primary hover:underline"
+                                    >
+                                      Monto exacto
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="relative">
+                                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-extrabold text-muted-foreground">
+                                    {tempCurrency === "USD" ? "$" : tempCurrency === "VES" ? "Bs" : tempCurrency === "EUR" ? "€" : "COP"}
+                                  </span>
+                                  <Input
+                                    type="number"
+                                    className={cn(
+                                      "h-12 rounded-xl bg-card text-base font-bold border-border/80 tracking-tight tabular-nums",
+                                      tempCurrency === "COP" ? "pl-12" : tempCurrency === "VES" ? "pl-9" : "pl-7"
+                                    )}
+                                    value={tempAmount}
+                                    onChange={(e) => {
+                                      setIsCustomTempAmount(true);
+                                      setTempAmount(e.target.value);
+                                    }}
+                                    placeholder="0.00"
+                                    onFocus={(e) => e.target.select()}
+                                  />
+                                </div>
+                                {draftUsdAmount > 0 && (
+                                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                                    {tempCurrency === "VES"
+                                      ? `Equivale a $${draftUsdAmount.toFixed(2)} USD`
+                                      : `Equivale a Bs ${(draftUsdAmount * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                   </p>
                                 )}
                               </div>
-                            </div>
-                          )}
 
-                          {tempPaymentMethod === "WALLET" && selectedClientId !== "consumidor-final" && (
-                            <div className="mt-1 flex items-center gap-1.5 px-1 animate-in fade-in slide-in-from-top-1 duration-300">
-                              <div className="size-1.5 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.5)]" />
-                              <span className="text-[9px] font-bold text-blue-600 tracking-tight">Saldo: ${availableWallet.toFixed(2)}</span>
-                            </div>
-                          )}
-
-                        {tempPaymentMethod && tempPaymentMethod !== "CREDIT" && (
-                          <div className="grid grid-cols-12 gap-3 items-start">
-                            {tempPaymentMethod !== "CASH" && (
-                              <div className="col-span-4">
+                              {/* Optional Reference (when method !== CASH) */}
+                              {tempPaymentMethod && tempPaymentMethod !== "CASH" && (
                                 <Input
-                                  className="h-10 rounded-md text-[13px] font-medium border-border/60"
+                                  className="h-10 rounded-lg bg-card text-[13px] font-medium border-border/80"
                                   value={tempReference}
                                   onChange={(e) => setTempReference(e.target.value)}
                                   placeholder="Referencia (opcional)"
                                 />
-                              </div>
-                            )}
+                              )}
 
-                            <div className={cn(tempPaymentMethod === "CASH" ? "col-span-8 sm:col-span-9" : "col-span-5", "relative group")}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const nextCur = branchCurrencyList[(branchCurrencyList.indexOf(tempCurrency) + 1) % branchCurrencyList.length];
-                                  setTempCurrency(nextCur);
-                                  setIsCustomTempAmount(false);
-                                }}
-                                title="Cambiar moneda"
-                                className={cn(
-                                  "absolute left-1.5 top-1.5 size-7 rounded flex items-center justify-center text-[11px] font-bold transition-all z-10 shadow-sm",
-                                  tempCurrency === "USD" ? "bg-primary text-primary-foreground" : tempCurrency === "VES" ? "bg-emerald-500 text-white" : tempCurrency === "EUR" ? "bg-sky-600 text-white" : "bg-amber-600 text-white"
-                                )}
-                              >
-                                {tempCurrency === "USD" ? "$" : tempCurrency === "VES" ? "Bs" : tempCurrency === "EUR" ? "€" : "COP"}
-                              </button>
-                              <Input
-                                type="number"
-                                className="pl-10 h-10 rounded-md text-[13px] font-semibold border-border/60 tracking-tight"
-                                value={tempAmount}
-                                onChange={(e) => {
-                                  setIsCustomTempAmount(true);
-                                  setTempAmount(e.target.value);
-                                }}
-                                placeholder="0.00"
-                                onFocus={(e) => e.target.select()}
-                              />
-                            </div>
+                              {tempPaymentMethod === "WALLET" && selectedClientId !== "consumidor-final" && (
+                                <div className="flex items-center gap-1.5 px-1">
+                                  <div className="size-1.5 rounded-full bg-primary" />
+                                  <span className="text-[11px] font-bold text-primary">Saldo disponible: ${availableWallet.toFixed(2)}</span>
+                                </div>
+                              )}
 
-                            <div className={cn(tempPaymentMethod === "CASH" ? "col-span-4 sm:col-span-3" : "col-span-3")}>
                               <Button
                                 ref={addPaymentBtnRef}
                                 type="button"
+                                disabled={!tempPaymentMethod}
                                 variant={addedPayments.length === 0 ? "outline" : "default"}
                                 title="Añadir como pago parcial para combinar con otro método"
-                                className="w-full h-10 px-2 rounded-md text-xs font-semibold"
+                                className="w-full h-10 rounded-lg text-xs font-semibold"
                                 onClick={() => {
                                   if (!tempPaymentMethod) return;
                                   const amountNum = Number(tempAmount);
@@ -4834,29 +4930,23 @@ export default function POSPage() {
                                   } as any]);
                                   setTempPaymentMethod(null);
                                   setIsCustomTempAmount(false);
+                                  setIsCustomTempCurrency(false);
                                   setTempAmount("0");
                                   setTempReference("");
                                   setShowSplitPaymentForm(false);
                                 }}
                               >
-                                + Mixto
+                                + Agregar pago parcial (mixto)
                               </Button>
-                            </div>
-                          </div>
-                        )}
 
-                        {tempPaymentMethod === "CREDIT" && selectedClient && (selectedClient.currentDebt || 0) > 0 && (
-                          <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-md flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-2 duration-300">
-                            <div className="flex items-center gap-2">
-                              <IconHistory className="text-amber-600 size-5" />
-                              <span className="text-[12px] font-semibold text-amber-700 dark:text-amber-500 tracking-tight">Deuda previa abierta</span>
-                            </div>
-                            <div className="flex flex-col text-right">
-                              <span className="text-[10px] font-bold text-amber-600/80">Libreta actual</span>
-                              <span className="text-sm font-black text-amber-600 tabular-nums">${(selectedClient.currentDebt || 0).toFixed(2)}</span>
-                            </div>
-                          </div>
-                        )}
+                              {!tempPaymentMethod && (
+                                <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-center text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                  Selecciona un método a la izquierda para continuar
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </div>
 
                       {tempPaymentMethod === "PAGO_MOVIL" && (
@@ -5491,9 +5581,9 @@ export default function POSPage() {
 
           <div className="px-6 py-4 space-y-4 text-center">
             {/* Huge Payment Method */}
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className={cn(
-                "font-black text-emerald-600 dark:text-emerald-400 tracking-tight break-words leading-none",
+                "font-black text-primary tracking-tight break-words leading-none",
                 (() => {
                   const name = paymentConfirmationSummary.split(" + ").map(p => p.split(" (")[0]).join(" + ");
                   if (name.length > 15) return "text-3xl";
@@ -5503,6 +5593,11 @@ export default function POSPage() {
               )}>
                 {paymentConfirmationSummary.split(" + ").map(p => p.split(" (")[0]).join(" + ")}
               </div>
+              {paymentsToProcess && paymentsToProcess.length === 1 && paymentsToProcess[0].currency && (
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+                  Moneda: {paymentsToProcess[0].currency === "VES" ? `Bs (${formatMoney(paymentsToProcess[0].amountCurrency ?? 0, "VES")})` : formatMoney(paymentsToProcess[0].amountCurrency ?? paymentsToProcess[0].amount, paymentsToProcess[0].currency)}
+                </div>
+              )}
             </div>
 
             {/* 1-click inline method correction when confirming a single payment */}
@@ -5522,7 +5617,7 @@ export default function POSPage() {
                           className={cn(
                             "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-all active:scale-95",
                             active
-                              ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                              ? "border-primary bg-primary text-primary-foreground shadow-xs"
                               : "border-border bg-muted/40 text-foreground hover:bg-muted"
                           )}
                         >
@@ -5565,7 +5660,7 @@ export default function POSPage() {
                   }
                 }
               }}
-              className="w-full sm:flex-1 rounded-xl h-12 px-8 font-bold text-sm bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/10 border-none transition-colors"
+              className="w-full sm:flex-1 rounded-xl h-12 px-8 font-bold text-sm bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-primary/15 border-none transition-colors"
             >
               Registrar venta
             </AlertDialogAction>
