@@ -5166,8 +5166,12 @@ export default function POSPage() {
                     </div>
                   )}
 
-                  {/* Status Display Area (only shown when partial pending or change due; never "Pago completado") */}
-                  {((addedPayments.length > 0 || (tempPaymentMethod && tempPaymentMethod !== "CREDIT")) && remainingToPay > 0.001) || changeDue > 0.001 ? (
+                  {/* Status Display Area: Pendiente (partial), Vueltos (changeDue > 0), or Pago completado (only once added via Aceptar) */}
+                  {(
+                    ((addedPayments.length > 0 || (tempPaymentMethod && tempPaymentMethod !== "CREDIT")) && remainingToPay > 0.001) ||
+                    changeDue > 0.001 ||
+                    (addedPayments.length > 0 && remainingToPay <= 0.001)
+                  ) && (
                     <div className="pt-2">
                       {remainingToPay > 0.001 ? (
                         <div className="p-6 rounded-xl bg-amber-500/5 border border-amber-500/20 flex flex-col items-center gap-2 shadow-sm">
@@ -5184,7 +5188,7 @@ export default function POSPage() {
                             )}
                           </div>
                         </div>
-                      ) : (
+                      ) : changeDue > 0.001 ? (
                         <div className="space-y-4">
                           <div className="p-6 rounded-xl bg-blue-500/5 border border-blue-500/20 flex flex-col items-center gap-2 shadow-sm">
                             <span className="text-[12px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
@@ -5200,7 +5204,7 @@ export default function POSPage() {
                               <span className="text-xs font-semibold text-foreground/80">¿En qué moneda das el vuelto?</span>
                               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                                 {branchCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(changeDue * cashRates[c], c) > 0).map((c) => {
-                                  const lastCash = [...addedPayments].reverse().find((x: any) => x.method === "CASH") as any;
+                                  const lastCash = [...effectivePaymentsForSummary].reverse().find((x: any) => x.method === "CASH") as any;
                                   const selected = (changeCurrency ?? lastCash?.currency ?? "USD") === c;
                                   return (
                                     <button key={c} type="button" onClick={() => setChangeCurrency(c)} className={cn("rounded-lg border px-3 py-2 text-left transition", selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted")}>
@@ -5223,9 +5227,16 @@ export default function POSPage() {
                             </div>
                           )}
                         </div>
+                      ) : (
+                        <div className="p-6 rounded-xl bg-primary/5 border border-primary/20 flex flex-col items-center gap-3 shadow-sm">
+                          <span className="text-xs font-bold text-primary tracking-tight">Pago completado</span>
+                          <div className="size-12 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-md shadow-primary/20">
+                            <IconCircleCheckFilled size={26} />
+                          </div>
+                        </div>
                       )}
                     </div>
-                  ) : null}
+                  )}
 
                   {/* Switch to enable/disable printing receipt */}
                   <label htmlFor="print-receipt-switch" className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border transition-all duration-300 cursor-pointer">
