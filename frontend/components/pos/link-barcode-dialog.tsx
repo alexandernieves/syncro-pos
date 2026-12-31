@@ -26,6 +26,7 @@ const plain = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerC
 export function LinkBarcodeDialog({
   code,
   products,
+  prioritizeNoBarcode = false,
   onClose,
   onLinked,
   onNewProduct,
@@ -33,11 +34,13 @@ export function LinkBarcodeDialog({
   /** The code that was read; null closes the dialog */
   code: string | null;
   products: Product[];
+  prioritizeNoBarcode?: boolean;
   onClose: () => void;
   onLinked: (productId: string, variantId: string, code: string) => void;
   onNewProduct: (code: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [onlyNoBarcode, setOnlyNoBarcode] = useState(false);
   const [active, setActive] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -45,35 +48,47 @@ export function LinkBarcodeDialog({
   useEffect(() => {
     if (code) {
       setQuery("");
+      setOnlyNoBarcode(false);
       setActive(0);
       setSaving(null);
     }
   }, [code]);
 
-  const rows = useMemo(() => {
-    const words = plain(query).split(/\s+/).filter(Boolean);
-    const all = products
+  const allMapped = useMemo(() => {
+    return products
       .flatMap((p) =>
         (p.variants ?? []).map((v) => {
           const threshold = Number(v.minStock ?? 5);
           const priority = v.stock <= 0 ? 0 : v.stock <= threshold ? 1 : 2;
+          const codeCount = (v.barcode?.trim() ? 1 : 0) + (v.secondaryBarcodes?.length ?? 0);
           return {
             product: p,
             variant: v,
             priority,
+            noBarcode: codeCount === 0,
+            codeCount,
             lowStock: v.stock <= threshold,
             label: p.name + (v.name && !["Principal", "Única", "Unica", "Default"].includes(v.name) ? ` · ${v.name}` : ""),
             hay: plain(`${p.name} ${v.name} ${v.sku} ${v.barcode ?? ""} ${(v.secondaryBarcodes ?? []).join(" ")} ${p.category?.name ?? ""}`),
           };
         }),
       )
-      .sort((a, b) => a.priority - b.priority || a.variant.stock - b.variant.stock);
+      .sort((a, b) => {
+        if (prioritizeNoBarcode && a.noBarcode !== b.noBarcode) return a.noBarcode ? -1 : 1;
+        return a.priority - b.priority || a.variant.stock - b.variant.stock;
+      });
+  }, [products, prioritizeNoBarcode]);
 
-    if (!words.length) return all.slice(0, 8);
-    return all.filter((r) => words.every((w) => r.hay.includes(w))).slice(0, 8);
-  }, [products, query]);
+  const noBarcodeCount = useMemo(() => allMapped.filter((r) => r.noBarcode).length, [allMapped]);
 
-  useEffect(() => setActive(0), [query]);
+  const rows = useMemo(() => {
+    const words = plain(query).split(/\s+/).filter(Boolean);
+    const base = onlyNoBarcode ? allMapped.filter((r) => r.noBarcode) : allMapped;
+    if (!words.length) return base.slice(0, 8);
+    return base.filter((r) => words.every((w) => r.hay.includes(w))).slice(0, 8);
+  }, [allMapped, onlyNoBarcode, query]);
+
+  useEffect(() => setActive(0), [query, onlyNoBarcode]);
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-row="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
@@ -126,16 +141,39 @@ export function LinkBarcodeDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="relative">
-          <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="¿Qué producto es? Ej.: crema dental" className="h-11 pl-9" aria-label="Buscar el producto" />
+        <div className="space-y-2">
+          <div className="relative">
+            <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="¿Qué producto es? Ej.: crema dental" className="h-11 pl-9" aria-label="Buscar el producto" />
+          </div>
+          {noBarcodeCount > 0 && (
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <button
+                type="button"
+                onClick={() => setOnlyNoBarcode((v) => !v)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                  onlyNoBarcode
+                    ? "border-amber-500 bg-amber-500/15 text-amber-700"
+                    : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span>Solo sin código ({noBarcodeCount})</span>
+              </button>
+              <span className="text-[11px] text-muted-foreground">
+                {prioritizeNoBarcode ? "Sin código aparecen primero" : "Agotados primero"}
+              </span>
+            </div>
+          )}
         </div>
 
         <div ref={listRef} role="listbox" aria-label="Productos" className="max-h-72 space-y-1 overflow-y-auto">
           {query && !rows.length && <p className="px-1 py-6 text-center text-sm text-muted-foreground">No hay productos con ese nombre.</p>}
           {!query && rows.length > 0 && (
             <p className="px-1 pb-1 text-[11px] font-medium text-muted-foreground">
-              Sugeridos (agotados o con stock bajo primero) — elige uno o busca por nombre:
+              {prioritizeNoBarcode
+                ? "Sugeridos (sin código de barras primero) — elige uno o busca por nombre:"
+                : "Sugeridos (agotados o con stock bajo primero) — elige uno o busca por nombre:"}
             </p>
           )}
           {!query && !rows.length && <p className="px-1 py-6 text-center text-sm text-muted-foreground">Escribe el nombre y elige con las flechas y Enter.</p>}
@@ -157,6 +195,11 @@ export function LinkBarcodeDialog({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <p className="truncate text-sm font-medium">{r.label}</p>
+                  {r.noBarcode && (
+                    <Badge className="h-4 border-orange-500/30 bg-orange-500/15 px-1.5 text-[9px] font-bold text-orange-700 hover:bg-orange-500/15">
+                      Sin código
+                    </Badge>
+                  )}
                   {r.variant.stock <= 0 ? (
                     <Badge variant="destructive" className="h-4 px-1.5 text-[9px] font-bold">Agotado</Badge>
                   ) : r.lowStock ? (
@@ -166,7 +209,7 @@ export function LinkBarcodeDialog({
                   ) : null}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  ${r.variant.price.toFixed(2)} · {r.variant.stock} en stock · {1 + (r.variant.secondaryBarcodes?.length ?? 0) - (r.variant.barcode ? 0 : 1)} código(s)
+                  ${r.variant.price.toFixed(2)} · {r.variant.stock} en stock · {r.codeCount} código(s)
                 </p>
               </div>
               {saving === r.variant.id ? <IconLoader2 className="size-4 animate-spin text-primary" /> : i === active && <span className="shrink-0 text-xs font-medium text-primary">Enter para vincular</span>}

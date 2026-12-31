@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { IconArrowRight, IconBarcode, IconLoader2, IconMinus, IconPackageImport, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconArrowRight, IconBarcode, IconClipboardCheck, IconLoader2, IconMinus, IconPackageImport, IconPlus, IconTrash } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
 import { isBarcodeAttempt, validateLinearBarcode } from "@/lib/barcodes";
@@ -72,6 +72,7 @@ export function PosReceiveDialog({
   onProductLinked: (productId: string, variantId: string, code: string) => void;
   onNewProductRequest: (code: string) => void;
 }) {
+  const [mode, setMode] = useState<"receive" | "count">("receive");
   const [entry, setEntry] = useState("");
   const [active, setActive] = useState(0);
   const [lines, setLines] = useState<Line[]>([]);
@@ -159,33 +160,57 @@ export function PosReceiveDialog({
 
   const totalUnits = useMemo(() => lines.reduce((sum, l) => sum + (parseFloat(l.quantity) || 0), 0), [lines]);
 
+  const canConfirm = useMemo(() => {
+    if (saving || lines.length === 0) return false;
+    if (mode === "count") {
+      return lines.some((l) => {
+        const q = parseFloat(l.quantity);
+        return Number.isFinite(q) && q >= 0;
+      });
+    }
+    return totalUnits > 0;
+  }, [saving, lines, mode, totalUnits]);
+
   const confirmEntry = async () => {
     const items = lines
       .map((l) => ({ variantId: l.variantId, quantity: parseFloat(l.quantity) }))
-      .filter((i) => Number.isFinite(i.quantity) && i.quantity > 0);
-    if (!items.length) return toast.warning("Agrega al menos un producto con cantidad mayor a 0");
+      .filter((i) => Number.isFinite(i.quantity) && (mode === "count" ? i.quantity >= 0 : i.quantity > 0));
+    if (!items.length) {
+      return toast.warning(
+        mode === "count"
+          ? "Agrega al menos un producto con cantidad válida (0 o mayor)"
+          : "Agrega al menos un producto con cantidad mayor a 0",
+      );
+    }
     if (!branchId) return toast.warning("Selecciona una sucursal primero");
 
     setSaving(true);
     try {
       const token = localStorage.getItem("token") || "";
-      const res = await fetch(`${API_URL}/inventory/restock-bulk`, {
+      const endpoint = mode === "count" ? "/inventory/reconcile" : "/inventory/restock-bulk";
+      const res = await fetch(`${API_URL}${endpoint}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ branchId, items }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.message || "No se pudo registrar el ingreso");
+      if (!res.ok) throw new Error(data?.message || (mode === "count" ? "No se pudo aplicar el conteo" : "No se pudo registrar el ingreso"));
 
       playUiSound("slide-confirm");
-      toast.success(`Ingreso registrado: ${data?.units ?? totalUnits} unidades`, {
-        description: "Stock actualizado al instante en el punto de venta y kardex.",
-      });
+      if (mode === "count") {
+        toast.success(`Conteo físico aplicado (${items.length} producto(s))`, {
+          description: "Stock real actualizado y registrado como auditoría en el Kardex.",
+        });
+      } else {
+        toast.success(`Ingreso registrado: ${data?.units ?? totalUnits} unidades`, {
+          description: "Stock actualizado al instante en el punto de venta y kardex.",
+        });
+      }
       setLines([]);
       onOpenChange(false);
       await onCompleted();
     } catch (e: any) {
-      toast.error(e?.message || "No se pudo registrar la entrada");
+      toast.error(e?.message || "No se pudo guardar el movimiento");
     } finally {
       setSaving(false);
     }
@@ -197,13 +222,50 @@ export function PosReceiveDialog({
         <DialogContent className="flex max-h-[88vh] flex-col gap-4 sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-lg font-bold">
-              <IconPackageImport size={20} className="text-primary" />
-              Ingreso rápido de mercancía
+              {mode === "count" ? (
+                <IconClipboardCheck size={20} className="text-primary" />
+              ) : (
+                <IconPackageImport size={20} className="text-primary" />
+              )}
+              {mode === "count" ? "Conteo físico e inventario desde POS" : "Ingreso rápido de mercancía"}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Pasa la pistola por cada producto para sumar al inventario. Si llega un código nuevo, podrás vincularlo a un producto existente con stock bajo.
+              {mode === "count"
+                ? "Escanea cada producto para fijar su stock real (reemplaza el actual). Si un producto aún no tiene código, se vincula al instante sin crear duplicados."
+                : "Pasa la pistola por cada producto para sumar al inventario. Si llega un código nuevo, podrás vincularlo a un producto existente."}
             </DialogDescription>
           </DialogHeader>
+
+          <div className="grid grid-cols-2 rounded-xl bg-muted p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("receive");
+                window.setTimeout(() => inputRef.current?.focus(), 40);
+              }}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all",
+                mode === "receive" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <IconPackageImport size={15} />
+              Sumar entrada
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("count");
+                window.setTimeout(() => inputRef.current?.focus(), 40);
+              }}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all",
+                mode === "count" ? "bg-background text-primary shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <IconClipboardCheck size={15} />
+              Conteo físico (stock real)
+            </button>
+          </div>
 
           <div className="relative">
             <IconBarcode className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -220,11 +282,15 @@ export function PosReceiveDialog({
                   setActive((a) => Math.max(0, a - 1));
                 } else if (e.key === "Enter") {
                   e.preventDefault();
-                  if ((e.metaKey || e.ctrlKey) && lines.length) void confirmEntry();
+                  if ((e.metaKey || e.ctrlKey) && canConfirm) void confirmEntry();
                   else submitEntry();
                 }
               }}
-              placeholder="Pasa la pistola o escribe el producto (Ej.: 7591234567890 o agua mineral)..."
+              placeholder={
+                mode === "count"
+                  ? "Escanea con la pistola o busca por nombre para contar stock real..."
+                  : "Pasa la pistola o escribe el producto (Ej.: 7591234567890 o agua mineral)..."
+              }
               className="h-11 pl-9 text-sm"
             />
             {results.length > 0 && (
@@ -254,13 +320,20 @@ export function PosReceiveDialog({
             {lines.length === 0 ? (
               <div className="flex h-full min-h-[160px] flex-col items-center justify-center gap-1.5 p-6 text-center text-muted-foreground">
                 <IconBarcode size={30} stroke={1.4} className="opacity-50" />
-                <p className="text-xs font-medium">Listo para escanear con la pistola</p>
-                <p className="text-[11px] opacity-80">Cada pasada suma 1 unidad (o ajusta la cantidad de la caja abajo).</p>
+                <p className="text-xs font-medium">
+                  {mode === "count" ? "Listo para conteo físico con pistola" : "Listo para escanear con la pistola"}
+                </p>
+                <p className="text-[11px] opacity-80">
+                  {mode === "count"
+                    ? "Cada pasada cuenta 1 unidad (o escribe el total contado). Si el producto no tenía código, lo vinculas al instante."
+                    : "Cada pasada suma 1 unidad (o ajusta la cantidad de la caja abajo)."}
+                </p>
               </div>
             ) : (
               <ul className="divide-y">
                 {lines.map((l) => {
                   const qty = parseFloat(l.quantity) || 0;
+                  const diff = Math.round((qty - l.stock) * 100) / 100;
                   return (
                     <li
                       key={l.variantId}
@@ -271,10 +344,25 @@ export function PosReceiveDialog({
                     >
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-semibold">{l.label}</p>
-                        <p className="text-[11px] text-muted-foreground">
-                          Hoy: <strong className="tabular-nums">{l.stock}</strong> · quedarán{" "}
-                          <strong className="text-emerald-600 tabular-nums">{Math.round((l.stock + qty) * 100) / 100}</strong>
-                        </p>
+                        {mode === "count" ? (
+                          <p className="text-[11px] text-muted-foreground">
+                            Sistema: <strong className="tabular-nums">{l.stock}</strong> · Contado:{" "}
+                            <strong className="text-foreground tabular-nums">{qty}</strong>{" "}
+                            <span
+                              className={cn(
+                                "font-semibold tabular-nums",
+                                diff > 0 ? "text-emerald-600" : diff < 0 ? "text-rose-600" : "text-muted-foreground",
+                              )}
+                            >
+                              ({diff > 0 ? `+${diff}` : diff === 0 ? "Sin cambio" : diff})
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-muted-foreground">
+                            Hoy: <strong className="tabular-nums">{l.stock}</strong> · quedarán{" "}
+                            <strong className="text-emerald-600 tabular-nums">{Math.round((l.stock + qty) * 100) / 100}</strong>
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-center gap-1">
                         <Button
@@ -307,7 +395,7 @@ export function PosReceiveDialog({
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
                               e.preventDefault();
-                              if ((e.metaKey || e.ctrlKey) && lines.length) void confirmEntry();
+                              if ((e.metaKey || e.ctrlKey) && canConfirm) void confirmEntry();
                               else inputRef.current?.focus();
                             }
                           }}
@@ -349,15 +437,16 @@ export function PosReceiveDialog({
 
           <DialogFooter className="items-center justify-between gap-2 sm:justify-between">
             <span className="text-xs text-muted-foreground">
-              {lines.length} producto(s) · <strong className="text-foreground tabular-nums">{Math.round(totalUnits * 100) / 100}</strong> unidades · <span className="opacity-75">Ctrl+Enter</span>
+              {lines.length} producto(s) · <strong className="text-foreground tabular-nums">{Math.round(totalUnits * 100) / 100}</strong>{" "}
+              {mode === "count" ? "contadas" : "unidades"} · <span className="opacity-75">Ctrl+Enter</span>
             </span>
             <div className="flex items-center gap-2">
               <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
                 Cancelar
               </Button>
-              <Button type="button" className="gap-1.5" disabled={saving || totalUnits <= 0} onClick={() => void confirmEntry()}>
+              <Button type="button" className="gap-1.5" disabled={!canConfirm} onClick={() => void confirmEntry()}>
                 {saving ? <IconLoader2 size={15} className="animate-spin" /> : <IconArrowRight size={15} />}
-                Confirmar entrada
+                {mode === "count" ? "Aplicar conteo físico" : "Confirmar entrada"}
               </Button>
             </div>
           </DialogFooter>
@@ -367,6 +456,7 @@ export function PosReceiveDialog({
       <LinkBarcodeDialog
         code={linkCode}
         products={products as any}
+        prioritizeNoBarcode={mode === "count"}
         onClose={() => {
           setLinkCode(null);
           window.setTimeout(() => inputRef.current?.focus(), 60);

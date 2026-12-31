@@ -1587,6 +1587,25 @@ export default function POSPage() {
     setCart(prev => prev.filter(item => item.product.id !== id));
   };
 
+  const addPaymentBtnRef = useRef<HTMLButtonElement>(null);
+  const finalizeSaleBtnRef = useRef<HTMLButtonElement>(null);
+
+  const handlePaymentModalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.querySelector('[data-radix-popper-content-wrapper] [data-state=open], [role=listbox]')) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.matches("button, a[href], [role=button], textarea, select")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (tempPaymentMethod !== "CREDIT" && remainingToPay > 0.01 && Number(tempAmount) > 0 && addPaymentBtnRef.current) {
+      addPaymentBtnRef.current.click();
+      return;
+    }
+    if (finalizeSaleBtnRef.current && !finalizeSaleBtnRef.current.disabled) {
+      finalizeSaleBtnRef.current.click();
+    }
+  };
+
   const openPaymentModal = (method: "CASH" | "CARD") => {
     setPaymentMethod(method);
     setAddedPayments([]); // Start fresh for mixed payment logic if needed, or just keep it
@@ -3186,7 +3205,7 @@ export default function POSPage() {
       </div>
 
       <Dialog open={isPaymentModalOpen} onOpenChange={setIsPaymentModalOpen}>
-        <DialogContent className="sm:max-w-5xl lg:max-w-6xl gap-0 p-0 overflow-hidden border shadow-2xl rounded-lg">
+        <DialogContent data-kbd="custom" onKeyDown={handlePaymentModalKeyDown} className="sm:max-w-5xl lg:max-w-6xl gap-0 p-0 overflow-hidden border shadow-2xl rounded-lg">
           <div className="grid grid-cols-1 md:grid-cols-12 h-full max-h-[90vh]">
 
             {/* LEFT COLUMN: ORDER SUMMARY */}
@@ -3427,6 +3446,7 @@ export default function POSPage() {
                         {tempPaymentMethod !== "CREDIT" && (
                           <div className="col-span-2">
                             <Button
+                              ref={addPaymentBtnRef}
                               className="w-full h-10 rounded-md text-xs font-semibold"
                               onClick={() => {
                                 const amountNum = Number(tempAmount);
@@ -4058,6 +4078,7 @@ export default function POSPage() {
               <div className="p-5 bg-muted/20 border-t flex gap-3">
                 <Button variant="outline" className="flex-1 h-12 rounded-md text-xs font-semibold" onClick={() => setIsPaymentModalOpen(false)}>Cancelar</Button>
                 <Button
+                  ref={finalizeSaleBtnRef}
                   className="flex-[2] h-12 rounded-md text-xs font-semibold shadow-sm"
                   disabled={processing || (tempPaymentMethod !== 'CREDIT' && remainingToPay > 0.01)}
                   onClick={() => {
