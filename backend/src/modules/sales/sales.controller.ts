@@ -45,6 +45,24 @@ export class SalesController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Post(':id/cancel')
+  async cancelSale(
+    @Param('id') id: string,
+    @Body() body: { reason?: string; supervisorPin?: string },
+    @Req() req: any,
+  ) {
+    assertStaff(req.user);
+    const userId = req.user?.sub || req.user?.id;
+    const businessId = req.user?.businessId;
+    return this.salesService.cancelSale(
+      id,
+      body || {},
+      { id: userId, role: req.user?.role, name: req.user?.name },
+      businessId,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Post('pending-credit')
   async createPendingPurchase(@Body() body: any, @Req() req: any) {
     assertStaff(req.user);

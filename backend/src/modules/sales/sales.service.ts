@@ -1,6 +1,6 @@
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { Currency, cashChange, fromUsd, isCurrency, ratesFrom, round2, toUsd } from '../../common/currency';
-import { recordTreasuryTx, resolveTreasuryAccount } from '../../common/treasury';
+import { assertPeriodOpen, recordTreasuryTx, resolveTreasuryAccount } from '../../common/treasury';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaymentMethod, MovementType } from '@prisma/client';
 import { HistoryService } from '../history/history.service';
@@ -748,6 +748,191 @@ export class SalesService {
       this.logger.error('CRITICAL RETURN ERROR:', error);
       throw new BadRequestException(error.message || 'Error occurred during return creation');
     }
+  }
+
+  /** Cancels an entire mistaken sale: restores stock, reverses treasury, credit debt/wallet & removes sale entry. */
+  async cancelSale(
+    saleId: string,
+    data: { reason?: string; supervisorPin?: string },
+    user: { id: string; role?: string; name?: string },
+    businessId?: string,
+  ) {
+    const managerRoles = new Set(['ownerpos', 'owner', 'admin', 'superadmin']);
+    const isManager = managerRoles.has(String(user.role || '').toLowerCase());
+    const reason = String(data?.reason || 'Venta anulada').trim().slice(0, 200);
+
+    const sale = await this.prisma.sale.findUnique({
+      where: { id: saleId },
+      include: {
+        items: true,
+        payments: true,
+        branch: true,
+        client: true,
+      },
+    });
+
+    if (!sale) throw new BadRequestException('Venta no encontrada');
+    if (businessId && sale.branch?.businessId !== businessId) {
+      throw new BadRequestException('La venta no pertenece a este negocio');
+    }
+    if (sale.status === 'CANCELLED') {
+      throw new BadRequestException('Esta venta ya fue anulada');
+    }
+
+    const saleBizId = sale.branch?.businessId || businessId;
+    if (saleBizId) {
+      await assertPeriodOpen(this.prisma, saleBizId, sale.createdAt);
+      if (!isManager) {
+        const setting = await this.prisma.setting.findFirst({ where: { businessId: saleBizId }, select: { discountPin: true } });
+        if (!setting?.discountPin || String(data?.supervisorPin || '') !== setting.discountPin) {
+          throw new ForbiddenException({
+            code: 'PIN_REQUIRED',
+            message: setting?.discountPin ? 'PIN de supervisor incorrecto para anular la venta' : 'Pide a un administrador que anule la venta o configure el PIN de supervisor',
+          });
+        }
+      }
+    }
+
+    const cancelled = await this.prisma.$transaction(async (tx) => {
+      // 1. Mark sale CANCELLED
+      const updated = await tx.sale.update({
+        where: { id: saleId },
+        data: { status: 'CANCELLED' },
+      });
+
+      // 2. Restore inventory for non-waitlist items
+      for (const item of sale.items) {
+        if (!item.variantId) continue;
+        const inv = await tx.inventory.findUnique({
+          where: { variantId_branchId: { variantId: item.variantId, branchId: sale.branchId } },
+        });
+        const prevQty = inv?.quantity ?? 0;
+        const nextQty = prevQty + item.quantity;
+
+        await tx.inventory.upsert({
+          where: { variantId_branchId: { variantId: item.variantId, branchId: sale.branchId } },
+          update: { quantity: { increment: item.quantity } },
+          create: { variantId: item.variantId, branchId: sale.branchId, quantity: item.quantity },
+        });
+
+        await tx.productVariant.update({
+          where: { id: item.variantId },
+          data: { stock: { increment: item.quantity } },
+        });
+
+        await tx.inventoryMovement.create({
+          data: {
+            variantId: item.variantId,
+            branchId: sale.branchId,
+            type: MovementType.IN,
+            quantity: item.quantity,
+            reason: `Anulación venta #${saleId.slice(-4).toUpperCase()}: ${reason}`,
+            referenceId: saleId,
+            previousStock: prevQty,
+            newStock: nextQty,
+          },
+        });
+      }
+
+      // 3. Remove sale accounting entry so Libro Diario & P&L stay clean
+      await tx.accountingEntry.deleteMany({ where: { saleId } });
+
+      // 4. Reverse Treasury transactions linked to this sale (cash, bank, card, change)
+      if (saleBizId) {
+        const linkedTxs = await (tx as any).treasuryTransaction.findMany({
+          where: {
+            businessId: saleBizId,
+            referenceId: saleId,
+            source: { in: ['POS_SALE', 'POS_CHANGE'] },
+          },
+        });
+        for (const t of linkedTxs) {
+          await recordTreasuryTx(tx, {
+            businessId: saleBizId,
+            branchId: t.branchId ?? sale.branchId,
+            accountId: t.accountId,
+            type: t.type === 'IN' ? 'OUT' : 'IN',
+            amountUsd: Number(t.amountUsd || 0),
+            currency: t.currency,
+            amountCurrency: Number(t.amountCurrency || 0),
+            exchangeRate: Number(t.exchangeRate || 1),
+            source: 'SALE_CANCEL',
+            category: 'ANULACION_VENTA',
+            referenceId: saleId,
+            description: `Anulación venta #${saleId.slice(-4).toUpperCase()} (${reason})`,
+            userId: user.id,
+          });
+        }
+      }
+
+      // 5. Reverse WALLET / CREDIT client balances
+      if (sale.clientId) {
+        const walletPaid = sale.payments
+          .filter((p) => p.method === 'WALLET')
+          .reduce((s, p) => s + Number(p.amount || 0), 0);
+        if (walletPaid > 0) {
+          await tx.client.update({
+            where: { id: sale.clientId },
+            data: { walletBalance: { increment: round2(walletPaid) } },
+          });
+        }
+
+        const debtTxs = await tx.creditTransaction.findMany({
+          where: { saleId, clientId: sale.clientId, type: 'DEBT' },
+        });
+        const debtAmt = round2(debtTxs.reduce((s, d) => s + Number(d.amount || 0), 0));
+        if (debtAmt > 0) {
+          const cli = await tx.client.findUnique({ where: { id: sale.clientId }, select: { currentDebt: true } });
+          const nextDebt = round2(Math.max(0, Number(cli?.currentDebt || 0) - debtAmt));
+          await tx.client.update({
+            where: { id: sale.clientId },
+            data: { currentDebt: nextDebt },
+          });
+          await tx.creditTransaction.deleteMany({
+            where: {
+              clientId: sale.clientId,
+              saleId,
+              type: 'DEBT',
+            },
+          });
+          // Cancel matching pending loan if any
+          const matchingLoan = await tx.loan.findFirst({
+            where: {
+              clientId: sale.clientId,
+              amount: { gte: debtAmt - 0.05, lte: debtAmt + 0.05 },
+              status: { in: ['PENDING', 'OVERDUE'] },
+            },
+            orderBy: { createdAt: 'desc' },
+          });
+          if (matchingLoan) {
+            await tx.loan.update({
+              where: { id: matchingLoan.id },
+              data: { status: 'CANCELLED', remainingBalance: 0 },
+            });
+            await tx.loanInstallment.updateMany({
+              where: { loanId: matchingLoan.id, status: 'PENDING' },
+              data: { status: 'PAID' },
+            });
+          }
+        }
+      }
+
+      await this.historyService.logAction({
+        userId: user.id,
+        action: 'SALE_CANCEL',
+        entity: 'SALE',
+        entityId: saleId,
+        details: { total: sale.total, reason },
+      });
+
+      return updated;
+    });
+
+    if (saleBizId) {
+      await this.productsService.invalidateProductsCache(saleBizId).catch(() => undefined);
+    }
+
+    return cancelled;
   }
 
   // In-memory store for pending credit checkouts

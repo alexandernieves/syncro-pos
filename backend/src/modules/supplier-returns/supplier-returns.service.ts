@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { MovementType } from '@prisma/client';
+import { InvoiceStatus, MovementType } from '@prisma/client';
+import { round2 } from '../../common/currency';
 
 @Injectable()
 export class SupplierReturnsService {
@@ -12,8 +13,9 @@ export class SupplierReturnsService {
     quantity: number;
     reason: string;
     branchId: string;
+    userId?: string;
   }) {
-    const { supplierId, variantId, quantity, reason, branchId } = data;
+    const { supplierId, variantId, quantity, reason, branchId, userId } = data;
 
     // Validate supplier exists
     const supplier = await this.prisma.supplier.findUnique({
@@ -79,7 +81,7 @@ export class SupplierReturnsService {
         }
       });
 
-      // Update inventory (subtract returned quantity)
+      // Update inventory (subtract returned quantity in branch AND global variant stock)
       await tx.inventory.update({
         where: {
           variantId_branchId: {
@@ -90,6 +92,11 @@ export class SupplierReturnsService {
         data: {
           quantity: inventory.quantity - quantity
         }
+      });
+
+      await tx.productVariant.update({
+        where: { id: variantId },
+        data: { stock: { decrement: quantity } }
       });
 
       // Create inventory movement (adjustment type)
@@ -106,7 +113,52 @@ export class SupplierReturnsService {
         }
       });
 
-      return supplierReturn;
+      // Deduct return cost value from pending supplier invoices (FIFO) + record asset adjustment
+      const unitCost = Number(variant.cost || 0);
+      const returnValue = round2(unitCost * quantity);
+      let creditedToInvoices = 0;
+
+      if (returnValue > 0) {
+        const openInvoices = await tx.supplierInvoice.findMany({
+          where: {
+            supplierId,
+            status: { in: [InvoiceStatus.PENDING, InvoiceStatus.PARTIAL] },
+            balance: { gt: 0 },
+          },
+          orderBy: { dueDate: 'asc' },
+        });
+
+        let remainingCredit = returnValue;
+        for (const inv of openInvoices) {
+          if (remainingCredit <= 0.005) break;
+          const deduction = round2(Math.min(remainingCredit, inv.balance));
+          const newBalance = round2(Math.max(0, inv.balance - deduction));
+          const newStatus = newBalance <= 0.01 ? InvoiceStatus.PAID : InvoiceStatus.PARTIAL;
+          await tx.supplierInvoice.update({
+            where: { id: inv.id },
+            data: { balance: newBalance, status: newStatus },
+          });
+          creditedToInvoices = round2(creditedToInvoices + deduction);
+          remainingCredit = round2(remainingCredit - deduction);
+        }
+
+        if (userId) {
+          await (tx.accountingEntry as any).create({
+            data: {
+              description: `Devolución a proveedor ${supplier.name}: ${variant.product.name} (${quantity} uds)${creditedToInvoices > 0 ? ` · Abono a CxP $${creditedToInvoices.toFixed(2)}` : ''}`,
+              type: 'INCOME',
+              amount: returnValue,
+              category: 'DEVOLUCION_PROVEEDOR',
+              nature: 'INVENTORY_ASSET',
+              businessId: supplier.businessId ?? undefined,
+              branchId,
+              userId,
+            },
+          });
+        }
+      }
+
+      return { ...supplierReturn, returnValue, creditedToInvoices };
     });
 
     return result;

@@ -19,6 +19,7 @@ export const NON_OPEX_CATEGORIES = new Set<string>([
   'VENTA_POS',
   'MERMA_INVENTARIO',
   'EXCEDENTE_INVENTARIO',
+  'DEVOLUCION_PROVEEDOR',
 ]);
 
 /** Default fiscal offset (-04:00 Venezuela) so late-night operations stay on the right fiscal month. */

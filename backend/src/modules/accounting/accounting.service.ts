@@ -384,6 +384,9 @@ export class AccountingService {
           shrinkageGain += e.amount;
           continue;
         }
+        if (cat === 'DEVOLUCION_PROVEEDOR' || (e as any).nature === 'INVENTORY_ASSET') {
+          continue;
+        }
         if (cat.startsWith('MOV_') || cat !== 'VENTA_POS') {
           otherIncome += e.amount;
         }

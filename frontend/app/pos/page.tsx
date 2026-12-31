@@ -39,7 +39,7 @@ import {
   IconPlus, IconMinus, IconUser, IconChevronRight, IconChevronDown, IconUserPlus, IconX, IconBox,
   IconArrowLeft, IconLogout, IconDeviceDesktop, IconDevices, IconCalculator, IconRefresh, IconReceiptTax,
   IconEye, IconPencil, IconScan, IconCamera, IconBarcode, IconAlertCircle, IconCircleCheckFilled, IconCheck, IconAlertTriangle,
-  IconHexagon, IconWorld, IconBuilding, IconHistory, IconReceipt, IconFilter, IconArrowBackUp,
+  IconHexagon, IconWorld, IconBuilding, IconHistory, IconReceipt, IconFilter, IconArrowBackUp, IconBan,
   IconPlayerPause, IconReceiptOff, IconList, IconFingerprint, IconCalendar as IconCalendarTabler, IconKeyboard,
   IconPackage, IconPackageImport, IconScale, IconLock, IconDiscount, IconInfoCircle, IconShieldCheck, IconShieldLock, IconBuildingStore, IconBrandWhatsapp
 } from "@tabler/icons-react";
@@ -1051,6 +1051,12 @@ export default function POSPage() {
   // Return Modal State
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
   const [selectedSaleForReturn, setSelectedSaleForReturn] = useState<any>(null);
+
+  // Cancel Sale Modal State
+  const [saleToCancel, setSaleToCancel] = useState<any>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelPin, setCancelPin] = useState("");
+  const [cancellingSale, setCancellingSale] = useState(false);
 
   // Order Detail Modal State
   const [selectedSale, setSelectedSale] = useState<any>(null);
@@ -3308,6 +3314,78 @@ export default function POSPage() {
     }
   };
 
+  const handleCancelSale = async () => {
+    if (!saleToCancel || cancellingSale) return;
+    const reason = cancelReason.trim() || "Anulada desde Historial POS";
+    if (String(saleToCancel.id).startsWith("OFFLINE-")) {
+      toast.info("Esta venta aún no se ha sincronizado; espera a que suba para anularla.");
+      return;
+    }
+
+    const markCancelledOffline = async () => {
+      await enqueueOfflineAction("GENERIC_REQUEST", {
+        path: `/sales/${saleToCancel.id}/cancel`,
+        method: "POST",
+        body: { reason, ...(cancelPin.trim() ? { supervisorPin: cancelPin.trim() } : {}) },
+      });
+      const stockRestore = (saleToCancel.items || [])
+        .filter((it: any) => Boolean(it.variantId))
+        .map((it: any) => ({ variantId: it.variantId as string, mode: "delta" as const, quantity: Number(it.quantity || 0) }));
+      if (stockRestore.length > 0) {
+        await applyLocalStockChanges(stockRestore);
+      }
+      setSalesHistory((prev) => {
+        const next = prev.map((s) => (s.id === saleToCancel.id ? { ...s, status: "CANCELLED" } : s));
+        void saveLocalCache("pos-sales-history", next.slice(0, 80));
+        return next;
+      });
+      void refreshPendingCount();
+      setSaleToCancel(null);
+      setCancelReason("");
+      setCancelPin("");
+      toast.success("Anulación guardada offline · se sincronizará al volver el internet");
+    };
+
+    setCancellingSale(true);
+    try {
+      if (!navigator.onLine) {
+        await markCancelledOffline();
+        return;
+      }
+      const res = await fetch(`${API}/sales/${saleToCancel.id}/cancel`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          reason,
+          ...(cancelPin.trim() ? { supervisorPin: cancelPin.trim() } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.message || "No se pudo anular la venta");
+        return;
+      }
+      toast.success("Venta anulada: stock, tesorería y saldo revertidos");
+      setSaleToCancel(null);
+      setCancelReason("");
+      setCancelPin("");
+      setSalesHistory((prev) => {
+        const next = prev.map((s) => (s.id === saleToCancel.id ? { ...s, status: "CANCELLED" } : s));
+        void saveLocalCache("pos-sales-history", next.slice(0, 80));
+        return next;
+      });
+      const pRes = await fetch(`${API}/products?branchId=${localStorage.getItem("currentBranchId") || ""}`, { headers });
+      if (pRes.ok) {
+        const pData = await pRes.json();
+        if (Array.isArray(pData)) setProducts(pData);
+      }
+    } catch {
+      await markCancelledOffline();
+    } finally {
+      setCancellingSale(false);
+    }
+  };
+
   const fetchWaitlist = async () => {
     const cached = await readLocalCache<ProductWaitlist[]>("pos-waitlist");
     if (Array.isArray(cached) && cached.length > 0) setWaitlist(cached);
@@ -4255,7 +4333,13 @@ export default function POSPage() {
                             </td>
                             <td className="p-4 text-center">
                               <div className="flex items-center justify-center gap-3">
-                                <Badge className="text-[9px] font-black px-1.5 h-6 bg-emerald-500/10 text-emerald-600 border-none shadow-none">Completa</Badge>
+                                {sale.status === "CANCELLED" ? (
+                                  <Badge className="text-[9px] font-black px-1.5 h-6 bg-rose-500/10 text-rose-600 border-none shadow-none">Anulada</Badge>
+                                ) : sale.status === "PENDING_SYNC" ? (
+                                  <Badge className="text-[9px] font-black px-1.5 h-6 bg-amber-500/10 text-amber-600 border-none shadow-none">Pendiente</Badge>
+                                ) : (
+                                  <Badge className="text-[9px] font-black px-1.5 h-6 bg-emerald-500/10 text-emerald-600 border-none shadow-none">Completa</Badge>
+                                )}
                                 {sale.client?.phone && (
                                   <Button
                                     variant="ghost"
@@ -4279,18 +4363,36 @@ export default function POSPage() {
                                     <IconBrandWhatsapp size={18} />
                                   </Button>
                                 )}
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 text-amber-500 hover:bg-amber-500/10 hover:text-amber-600 transition-colors"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openReturnModal(sale);
-                                  }}
-                                  title="Procesar devolución"
-                                >
-                                  <IconArrowBackUp size={18} />
-                                </Button>
+                                {sale.status !== "CANCELLED" && (
+                                  <>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-amber-500 hover:bg-amber-500/10 hover:text-amber-600 transition-colors"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openReturnModal(sale);
+                                      }}
+                                      title="Procesar devolución parcial"
+                                    >
+                                      <IconArrowBackUp size={18} />
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-rose-500 hover:bg-rose-500/10 hover:text-rose-600 transition-colors"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSaleToCancel(sale);
+                                        setCancelReason("");
+                                        setCancelPin("");
+                                      }}
+                                      title="Anular venta completa"
+                                    >
+                                      <IconBan size={18} />
+                                    </Button>
+                                  </>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -6648,6 +6750,58 @@ export default function POSPage() {
             <Button variant="ghost" onClick={() => setWaitlistOpen(false)}>Cancelar</Button>
             <Button onClick={handleWaitlistSubmit} disabled={savingWaitlist} className="bg-amber-500 hover:bg-amber-600">
               {savingWaitlist ? "Guardando..." : "Agregar a espera y carrito"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* DIALOG: CANCEL FULL SALE */}
+      <Dialog open={!!saleToCancel} onOpenChange={(o) => !o && setSaleToCancel(null)}>
+        <DialogContent className="sm:max-w-[440px]">
+          <DialogHeader>
+            <div className="flex items-center gap-3">
+              <div className="size-10 rounded-full bg-rose-500/10 flex items-center justify-center text-rose-600">
+                <IconBan size={22} />
+              </div>
+              <div className="text-left">
+                <DialogTitle className="text-lg font-black tracking-tight">Anular venta completa</DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground">
+                  {saleToCancel ? `Ticket #${String(saleToCancel.id).slice(-6).toUpperCase()} · $${Number(saleToCancel.total || 0).toFixed(2)} USD` : ""}
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <p className="text-xs text-muted-foreground">
+              Esta acción devolverá todo el stock al inventario, revertirá el dinero en Cajas/Bancos (y crédito del cliente si aplicaba) y dejará la venta marcada como anulada.
+            </p>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Motivo de anulación</Label>
+              <Input
+                placeholder="Ej. Método de pago equivocado o ticket duplicado"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+              />
+            </div>
+            {user && !["ownerpos", "owner", "admin", "superadmin"].includes(String(user.role || "").toLowerCase()) && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">PIN de supervisor</Label>
+                <Input
+                  type="password"
+                  inputMode="numeric"
+                  placeholder="PIN requerido para cajeros"
+                  value={cancelPin}
+                  onChange={(e) => setCancelPin(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="ghost" onClick={() => setSaleToCancel(null)} disabled={cancellingSale}>
+              Volver
+            </Button>
+            <Button variant="destructive" onClick={handleCancelSale} disabled={cancellingSale}>
+              {cancellingSale ? "Anulando..." : "Confirmar anulación"}
             </Button>
           </DialogFooter>
         </DialogContent>

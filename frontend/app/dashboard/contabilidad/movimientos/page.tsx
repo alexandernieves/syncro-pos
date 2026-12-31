@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { IconArrowDownRight, IconArrowUpRight, IconArrowsExchange, IconChecks, IconClockHour4, IconLoader2, IconLock } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconArrowDownRight, IconArrowUpRight, IconArrowsExchange, IconChecks, IconClockHour4, IconLoader2, IconLock } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { API_URL } from "@/lib/constants";
@@ -10,6 +10,7 @@ import { formatMoney } from "@/lib/currency";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PosTable } from "@/components/pos-table";
 import { StatCard, StatGrid } from "@/components/stat-card";
 import { FilterChips, GymPage, GymPageHeader } from "@/components/gym/gym-ui";
@@ -113,6 +114,7 @@ export default function MovementsPage() {
   const [filter, setFilter] = useState<Filter>("pending");
   const [day, setDay] = useState("");
   const [voiding, setVoiding] = useState<Movement | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
 
@@ -271,6 +273,11 @@ export default function MovementsPage() {
         description="El dinero que no viene de ventas, de la sucursal elegida arriba. Nada se borra: lo equivocado se anula con su motivo."
         actions={
           <>
+            {meta?.isManager && (
+              <Button variant="outline" className="gap-2" onClick={() => setRulesOpen(true)}>
+                <IconAdjustmentsHorizontal size={16} /> Permisos de caja
+              </Button>
+            )}
             {meta?.isManager && pendingIds.length > 0 && <Button variant="outline" className="gap-2" disabled={busy} onClick={() => review(pendingIds)}><IconChecks size={16} /> Marcar {pendingIds.length === 1 ? "1 como revisado" : `${pendingIds.length} como revisados`}</Button>}
             <Button className="gap-2" onClick={() => window.dispatchEvent(new Event("finance-widget:open"))}><IconArrowsExchange size={16} /> Registrar movimiento</Button>
           </>
@@ -289,7 +296,17 @@ export default function MovementsPage() {
 
       <PosTable columns={columns} data={rows ?? []} loading={!rows} searchPlaceholder="Buscar categoría, detalle o persona…" getRowId={(r) => r.id} emptyMessage={filter === "pending" ? "No hay movimientos por revisar." : "No hay movimientos con estos filtros."} />
 
-      {meta?.isManager && <RulesCard meta={meta} onSaved={loadMeta} />}
+      <Dialog open={rulesOpen} onOpenChange={setRulesOpen}>
+        <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Límites y permisos para cajeros</DialogTitle>
+            <DialogDescription>
+              Configura cuánto puede sacar un cajero sin PIN y desde qué monto debe tomar foto al recibo.
+            </DialogDescription>
+          </DialogHeader>
+          {meta?.isManager && <RulesCard meta={meta} onSaved={() => { loadMeta(); setRulesOpen(false); }} />}
+        </DialogContent>
+      </Dialog>
 
       <ReceiptPreview url={viewing} onClose={() => setViewing(null)} />
       <ConfirmDialog

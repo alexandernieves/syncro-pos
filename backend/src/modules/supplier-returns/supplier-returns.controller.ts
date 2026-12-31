@@ -45,7 +45,7 @@ export class SupplierReturnsController {
     }
 
     await assertOwned(this.prisma, 'supplier', createData.supplierId, req.user);
-    return this.supplierReturnsService.create(createData);
+    return this.supplierReturnsService.create({ ...createData, userId: req.user.id });
   }
 
   @Get()
