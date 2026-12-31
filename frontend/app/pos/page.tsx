@@ -2242,6 +2242,7 @@ export default function POSPage() {
 
   const addPaymentBtnRef = useRef<HTMLButtonElement>(null);
   const finalizeSaleBtnRef = useRef<HTMLButtonElement>(null);
+  const paymentModalContentRef = useRef<HTMLDivElement>(null);
 
   const handlePaymentModalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2259,12 +2260,14 @@ export default function POSPage() {
     }
 
     if (e.key !== "Enter") return;
-    if (target?.matches("button, a[href], [role=button], textarea, select")) return;
+    // Never let Enter trigger a payment method button click; only click or number keys select methods
+    const onMethodBtn = !!target?.closest("[data-payment-method-btn]");
+    if (!onMethodBtn && target?.matches("button, a[href], [role=button], textarea, select")) return;
     e.preventDefault();
     e.stopPropagation();
 
     if (!tempPaymentMethod && (addedPayments.length === 0 || addedRemainingToPay > 0.01)) {
-      toast.warning("Selecciona un método de pago primero");
+      toast.warning("Selecciona un método de pago con clic o con su número (1–4)");
       return;
     }
     if (addedPayments.length === 0 && !showSplitPaymentForm && draftSinglePayment && remainingToPay <= 0.01 && finalizeSaleBtnRef.current && !finalizeSaleBtnRef.current.disabled) {
@@ -4585,8 +4588,16 @@ export default function POSPage() {
       </div>
 
       <Dialog open={isPaymentModalOpen} onOpenChange={setIsPaymentModalOpen}>
-        <DialogContent data-kbd="custom" onKeyDown={handlePaymentModalKeyDown} className="sm:max-w-5xl lg:max-w-6xl gap-0 p-0 max-h-[92dvh] overflow-y-auto md:overflow-hidden border shadow-2xl rounded-lg">
-          <div className="grid grid-cols-1 md:grid-cols-[290px_1fr] lg:grid-cols-[320px_1fr] md:h-full md:max-h-[90vh]">
+        <DialogContent
+          data-kbd="custom"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            paymentModalContentRef.current?.focus();
+          }}
+          onKeyDown={handlePaymentModalKeyDown}
+          className="sm:max-w-5xl lg:max-w-6xl gap-0 p-0 max-h-[92dvh] overflow-y-auto md:overflow-hidden border shadow-2xl rounded-lg"
+        >
+          <div ref={paymentModalContentRef} tabIndex={-1} className="grid grid-cols-1 md:grid-cols-[290px_1fr] lg:grid-cols-[320px_1fr] md:h-full md:max-h-[90vh] outline-none">
 
             {/* LEFT COLUMN: ORDER SUMMARY */}
             <div className="min-w-0 bg-muted/20 border-b md:border-b-0 md:border-r flex flex-col md:overflow-hidden">
@@ -4710,9 +4721,9 @@ export default function POSPage() {
                   {/* Payment Entry Form: Vertical tall method cards on left + Currency & Amount panel ALWAYS visible on right */}
                   {(addedRemainingToPay > 0.001) && (addedPayments.length === 0 || showSplitPaymentForm) && (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start animate-in fade-in slide-in-from-top-2 duration-300">
-                        {/* LEFT: Vertical tall payment cards */}
-                        <div className="sm:col-span-6 flex flex-col gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch animate-in fade-in slide-in-from-top-2 duration-300">
+                        {/* LEFT: Vertical tall payment cards stretched to match right box */}
+                        <div className="sm:col-span-6 flex flex-col gap-2.5 h-full">
                           {paymentMethodOptions.map((opt) => {
                             const isSelected = tempPaymentMethod === opt.id;
                             const isDisabled = addedPayments.some((p) => p.method === opt.id) || (opt.id === "CREDIT" && creditIsBlockedForClient);
@@ -4720,10 +4731,16 @@ export default function POSPage() {
                               <button
                                 key={opt.id}
                                 type="button"
+                                data-payment-method-btn
                                 disabled={isDisabled}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                  }
+                                }}
                                 onClick={() => selectPaymentMethod(opt.id)}
                                 className={cn(
-                                  "relative flex items-center gap-3 rounded-xl border px-3.5 py-3 min-h-[54px] text-left transition-all active:scale-[0.99]",
+                                  "relative flex-1 flex items-center gap-3 rounded-xl border px-4 py-3.5 min-h-[60px] text-left transition-all active:scale-[0.99]",
                                   isSelected
                                     ? "border-primary bg-primary text-primary-foreground shadow-sm ring-2 ring-primary/20"
                                     : "border-border/70 bg-card text-foreground hover:border-primary/50 hover:bg-muted/50",
@@ -5157,71 +5174,66 @@ export default function POSPage() {
                     </div>
                   )}
 
-                  {/* Status Display Area */}
-                  <div className="pt-2">
-                    {remainingToPay > 0.001 ? (
-                      <div className="p-8 rounded-lg bg-amber-500/5 border border-amber-500/20 flex flex-col items-center gap-2 shadow-sm">
-                        <span className="text-[12px] font-semibold text-amber-600 tracking-tight">Pendiente por cobrar</span>
-                        <div className="flex flex-col items-center gap-1 text-center">
-                          <span className="text-5xl font-bold text-amber-500 tabular-nums tracking-tighter leading-none">${remainingToPay.toFixed(2)}</span>
-                          <span className="text-4xl font-bold text-amber-500/70 tabular-nums tracking-tighter leading-none">
-                            Bs {(remainingToPay * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </span>
-                          {branchCurrencyList.includes("COP") && cashRates.COP > 0 && (
-                            <span className="text-2xl font-bold text-amber-600 tabular-nums tracking-tighter leading-none">
-                              ~ {formatMoney(cashDue(fromUsd(remainingToPay, "COP", cashRates), "COP"), "COP")} <span className="text-xs font-semibold">en efectivo</span>
+                  {/* Status Display Area (only shown when partial pending or change due; never "Pago completado") */}
+                  {((addedPayments.length > 0 || (tempPaymentMethod && tempPaymentMethod !== "CREDIT")) && remainingToPay > 0.001) || changeDue > 0.001 ? (
+                    <div className="pt-2">
+                      {remainingToPay > 0.001 ? (
+                        <div className="p-6 rounded-xl bg-amber-500/5 border border-amber-500/20 flex flex-col items-center gap-2 shadow-sm">
+                          <span className="text-[12px] font-semibold text-amber-600 tracking-tight">Pendiente por cobrar</span>
+                          <div className="flex flex-col items-center gap-1 text-center">
+                            <span className="text-4xl font-bold text-amber-500 tabular-nums tracking-tighter leading-none">${remainingToPay.toFixed(2)}</span>
+                            <span className="text-3xl font-bold text-amber-500/70 tabular-nums tracking-tighter leading-none">
+                              Bs {(remainingToPay * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
+                            {branchCurrencyList.includes("COP") && cashRates.COP > 0 && (
+                              <span className="text-xl font-bold text-amber-600 tabular-nums tracking-tighter leading-none">
+                                ~ {formatMoney(cashDue(fromUsd(remainingToPay, "COP", cashRates), "COP"), "COP")} <span className="text-xs font-semibold">en efectivo</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          <div className="p-6 rounded-xl bg-blue-500/5 border border-blue-500/20 flex flex-col items-center gap-2 shadow-sm">
+                            <span className="text-[12px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
+                            <div className="flex flex-col items-center gap-1 text-center">
+                              <span className="text-4xl font-bold text-blue-600 tabular-nums tracking-tighter leading-none">${changeDue.toFixed(2)}</span>
+                              <span className="text-3xl font-bold text-blue-600/70 tabular-nums tracking-tighter leading-none">
+                                Bs {(changeDue * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </span>
+                            </div>
+                          </div>
+                          {!saveChangeToWallet && (
+                            <div className="space-y-2 rounded-lg border p-4">
+                              <span className="text-xs font-semibold text-foreground/80">¿En qué moneda das el vuelto?</span>
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                {branchCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(changeDue * cashRates[c], c) > 0).map((c) => {
+                                  const lastCash = [...addedPayments].reverse().find((x: any) => x.method === "CASH") as any;
+                                  const selected = (changeCurrency ?? lastCash?.currency ?? "USD") === c;
+                                  return (
+                                    <button key={c} type="button" onClick={() => setChangeCurrency(c)} className={cn("rounded-lg border px-3 py-2 text-left transition", selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted")}>
+                                      <span className="block text-[11px] text-muted-foreground">{CURRENCY_META[c].label}</span>
+                                      <span className="block text-sm font-bold tabular-nums">{formatMoney(cashChange(changeDue * cashRates[c], c), c)}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <span className="block text-[11px] text-muted-foreground">El vuelto sale de la gaveta: el cierre de caja lo descuenta en esa moneda.</span>
+                            </div>
+                          )}
+                          {selectedClientId !== "consumidor-final" && (
+                            <div className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border">
+                              <div className="flex flex-col">
+                                <span className="text-xs font-semibold text-foreground/80">Abonar al monedero</span>
+                                <span className="text-[11px] text-muted-foreground font-medium">Guardar el vuelto para futuras compras</span>
+                              </div>
+                              <Switch checked={saveChangeToWallet} onCheckedChange={setSaveChangeToWallet} />
+                            </div>
                           )}
                         </div>
-                      </div>
-                    ) : changeDue > 0.001 ? (
-                      <div className="space-y-4">
-                        <div className="p-8 rounded-lg bg-blue-500/5 border border-blue-500/20 flex flex-col items-center gap-2 shadow-sm">
-                          <span className="text-[12px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
-                          <div className="flex flex-col items-center gap-1 text-center">
-                            <span className="text-5xl font-bold text-blue-600 tabular-nums tracking-tighter leading-none">${changeDue.toFixed(2)}</span>
-                            <span className="text-4xl font-bold text-blue-600/70 tabular-nums tracking-tighter leading-none">
-                              Bs {(changeDue * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </span>
-                          </div>
-                        </div>
-                        {!saveChangeToWallet && (
-                          <div className="space-y-2 rounded-lg border p-4">
-                            <span className="text-xs font-semibold text-foreground/80">¿En qué moneda das el vuelto?</span>
-                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                              {branchCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(changeDue * cashRates[c], c) > 0).map((c) => {
-                                const lastCash = [...addedPayments].reverse().find((x: any) => x.method === "CASH") as any;
-                                const selected = (changeCurrency ?? lastCash?.currency ?? "USD") === c;
-                                return (
-                                  <button key={c} type="button" onClick={() => setChangeCurrency(c)} className={cn("rounded-lg border px-3 py-2 text-left transition", selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted")}>
-                                    <span className="block text-[11px] text-muted-foreground">{CURRENCY_META[c].label}</span>
-                                    <span className="block text-sm font-bold tabular-nums">{formatMoney(cashChange(changeDue * cashRates[c], c), c)}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            <span className="block text-[11px] text-muted-foreground">El vuelto sale de la gaveta: el cierre de caja lo descuenta en esa moneda.</span>
-                          </div>
-                        )}
-                        {selectedClientId !== "consumidor-final" && (
-                          <div className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border">
-                            <div className="flex flex-col">
-                              <span className="text-xs font-semibold text-foreground/80">Abonar al monedero</span>
-                              <span className="text-[11px] text-muted-foreground font-medium">Guardar el vuelto para futuras compras</span>
-                            </div>
-                            <Switch checked={saveChangeToWallet} onCheckedChange={setSaveChangeToWallet} />
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="p-10 rounded-lg bg-emerald-500/5 border border-emerald-500/20 flex flex-col items-center gap-4 shadow-sm">
-                        <span className="text-[13px] font-semibold text-emerald-600 tracking-tight">Pago completado</span>
-                        <div className="size-16 rounded-full bg-emerald-500 flex items-center justify-center text-white shadow-lg shadow-emerald-500/20">
-                          <IconCircleCheckFilled size={32} />
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  ) : null}
 
                   {/* Switch to enable/disable printing receipt */}
                   <label htmlFor="print-receipt-switch" className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border transition-all duration-300 cursor-pointer">
