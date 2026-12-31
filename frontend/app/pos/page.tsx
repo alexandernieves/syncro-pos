@@ -4755,14 +4755,14 @@ export default function POSPage() {
                                 className={cn(
                                   "relative flex-1 flex items-center gap-3 rounded-xl border px-4 py-3.5 min-h-[60px] text-left transition-all active:scale-[0.99]",
                                   isSelected
-                                    ? "border-primary bg-primary text-primary-foreground shadow-sm ring-2 ring-primary/20"
-                                    : "border-border/70 bg-card text-foreground hover:border-primary/50 hover:bg-muted/50",
+                                    ? "border-primary/60 bg-primary/10 text-primary shadow-xs ring-2 ring-primary/15"
+                                    : "border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
                                   isDisabled && "opacity-40 pointer-events-none"
                                 )}
                               >
                                 <span className={cn(
                                   "flex size-8 shrink-0 items-center justify-center rounded-lg",
-                                  isSelected ? "bg-primary-foreground/15 text-primary-foreground" : "bg-muted text-muted-foreground"
+                                  isSelected ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
                                 )}>
                                   {opt.icon}
                                 </span>
@@ -4770,7 +4770,7 @@ export default function POSPage() {
                                   <span className="truncate text-[13px] font-bold leading-tight">{opt.label}</span>
                                   <span className={cn(
                                     "truncate text-[10px] font-medium mt-0.5",
-                                    isSelected ? "text-primary-foreground/80" : "text-muted-foreground"
+                                    isSelected ? "text-primary/80" : "text-muted-foreground"
                                   )}>
                                     {opt.hint}
                                   </span>
@@ -4778,7 +4778,7 @@ export default function POSPage() {
                                 {opt.hotkey && (
                                   <kbd className={cn(
                                     "rounded-md px-2 py-1 text-[10px] font-mono font-bold leading-none shrink-0",
-                                    isSelected ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-muted-foreground"
+                                    isSelected ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
                                   )}>
                                     {opt.hotkey}
                                   </kbd>
@@ -4883,7 +4883,7 @@ export default function POSPage() {
                                         className={cn(
                                           "h-9 rounded-lg border px-2.5 text-xs font-bold transition-all active:scale-[0.98]",
                                           active
-                                            ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                                            ? "border-primary/60 bg-primary/10 text-primary ring-1 ring-primary/20 shadow-xs"
                                             : "border-border bg-card text-foreground hover:bg-muted/60"
                                         )}
                                       >
@@ -4966,7 +4966,7 @@ export default function POSPage() {
                                       setShowSplitPaymentForm(hasMoreToPay);
                                       if (!hasMoreToPay) setTempAmount("0");
                                     }}
-                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center rounded-lg bg-primary px-3.5 text-xs font-bold text-primary-foreground shadow-xs transition-all hover:bg-primary/90 active:scale-[0.97] disabled:pointer-events-none disabled:bg-muted disabled:text-muted-foreground"
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center rounded-lg border border-primary/30 bg-primary/15 px-3.5 text-xs font-bold text-primary transition-all hover:bg-primary/25 active:scale-[0.97] disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground"
                                   >
                                     Aceptar
                                   </button>
@@ -5682,7 +5682,7 @@ export default function POSPage() {
                           className={cn(
                             "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-all active:scale-95",
                             active
-                              ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                              ? "border-primary/60 bg-primary/10 text-primary ring-1 ring-primary/20 shadow-xs"
                               : "border-border bg-muted/40 text-foreground hover:bg-muted"
                           )}
                         >
