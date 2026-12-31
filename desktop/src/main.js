@@ -765,11 +765,14 @@ if (!app.requestSingleInstanceLock()) {
     gymBridge.onChange(updateTray);
     gymBridge.init(isServer);
     updateTray();
-    biometric.init(isServer);
-    remoteDesktop.init(isServer, () => win);
-    nubiDesktop.init(isServer, () => win, readConfig, writeConfig, serverUrl);
     buildMenu();
-    checkUpdates(false);
+    // Defer non-critical background services briefly so initial window load gets full CPU & network on Core i3
+    setTimeout(() => {
+      biometric.init(isServer);
+      remoteDesktop.init(isServer, () => win);
+      nubiDesktop.init(isServer, () => win, readConfig, writeConfig, serverUrl);
+      checkUpdates(false);
+    }, 1500);
     setInterval(() => checkUpdates(false), UPDATE_EVERY_MS);
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -395,10 +395,11 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
     [lowPower],
   );
   useEffect(() => () => { Object.values(mat).forEach((m) => m.dispose()); }, [mat]);
-  const hatGeometry = useMemo(() => santaHatGeometry(), []);
-  useEffect(() => () => hatGeometry.dispose(), [hatGeometry]);
-  const antler = useMemo(() => antlerParts(), []);
-  useEffect(() => () => antler.forEach((a) => a.geometry.dispose()), [antler]);
+  const level = podiumLevel(outfit);
+  const hatGeometry = useMemo(() => (outfit === "santa" ? santaHatGeometry() : null), [outfit]);
+  useEffect(() => () => { hatGeometry?.dispose(); }, [hatGeometry]);
+  const antler = useMemo(() => (outfit === "reindeer" ? antlerParts() : null), [outfit]);
+  useEffect(() => () => { antler?.forEach((a) => a.geometry.dispose()); }, [antler]);
   const frame = useRef<THREE.Group>(null);
   const hat = useRef<THREE.Group>(null);
   const beard = useRef<THREE.Group>(null);
@@ -409,13 +410,12 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
   const podium = useRef<THREE.Group>(null);
   const actor = useRef<THREE.Group>(null);
   const puffs = useRef<(THREE.Mesh | null)[]>([]);
-  const steps = useMemo(() => podiumSteps(), []);
+  const steps = useMemo(() => (level > 0 ? podiumSteps() : []), [level]);
   useEffect(() => () => steps.forEach((p) => { p.block.dispose(); p.digit.dispose(); }), [steps]);
-  const puffDirs = useMemo(() => Array.from({ length: 12 }, (_, i) => {
+  const puffDirs = useMemo(() => (level > 0 ? Array.from({ length: 12 }, (_, i) => {
     const a = (i / 12) * Math.PI * 2 + Math.random() * 0.4;
     return new THREE.Vector3(Math.cos(a), Math.sin(a) * 0.8 + 0.25, (Math.random() - 0.5) * 0.6);
-  }), []);
-  const level = podiumLevel(outfit);
+  }) : []), [level]);
   const followV = useMemo(() => new THREE.Vector3(), []);
   const cueRef = useRef(onCue);
   cueRef.current = onCue;
@@ -427,14 +427,17 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
     spinNext: false, nextAction: 0, nextIdle: 0, lastShow: "", lastPoke: 0,
     crouchAt: 0, landPower: 0.3, leanRot: 0, lookX: null as number | null, wide: 0, wideOn: false,
   });
-  const elfHatGeo = useMemo(() => elfHatGeometry(), []);
-  const elfEarGeo = useMemo(() => elfEarGeometry(), []);
-  useEffect(() => () => { elfHatGeo.dispose(); elfEarGeo.dispose(); }, [elfHatGeo, elfEarGeo]);
-  const star = useMemo(() => starGeometry(), []);
-  useEffect(() => () => star.dispose(), [star]);
-  const tree = useMemo(() => treeParts(), []);
-  useEffect(() => () => tree.tiers.forEach((t) => t.geometry.dispose()), [tree]);
-  const baubleMats = useMemo(() => tree.baubles.map((b) => new THREE.MeshPhysicalMaterial({ color: b.color, roughness: 0.06, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.02 })), [tree]);
+  const elfHatGeo = useMemo(() => (outfit === "elf" ? elfHatGeometry() : null), [outfit]);
+  const elfEarGeo = useMemo(() => (outfit === "elf" ? elfEarGeometry() : null), [outfit]);
+  useEffect(() => () => { elfHatGeo?.dispose(); elfEarGeo?.dispose(); }, [elfHatGeo, elfEarGeo]);
+  const star = useMemo(() => (outfit === "tree" ? starGeometry() : null), [outfit]);
+  useEffect(() => () => { star?.dispose(); }, [star]);
+  const tree = useMemo(() => (outfit === "tree" ? treeParts() : null), [outfit]);
+  useEffect(() => () => { tree?.tiers.forEach((t) => t.geometry.dispose()); }, [tree]);
+  const baubleMats = useMemo(
+    () => (tree ? tree.baubles.map((b) => new THREE.MeshPhysicalMaterial({ color: b.color, roughness: 0.06, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.02 })) : []),
+    [tree],
+  );
   useEffect(() => () => baubleMats.forEach((m) => m.dispose()), [baubleMats]);
   const perch = useRef<THREE.Group>(null);
   const sphere = useRef<THREE.Mesh>(null);
@@ -450,6 +453,7 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
   const snowNose = useRef<THREE.Group>(null);
   const snowHat = useRef<THREE.Group>(null);
   const twig = useMemo(() => {
+    if (outfit !== "snowman") return null;
     const P = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
     // One arm (the right one; the left is mirrored): a curved branch with two little twigs
     return [
@@ -457,10 +461,13 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
       taperedTube([P(0.5, 0.19, 0.03), P(0.6, 0.34, 0.05), P(0.64, 0.48, 0.05)], 0.035, 0.022),
       taperedTube([P(0.68, 0.32, 0.02), P(0.84, 0.32, 0.03), P(0.96, 0.37, 0.03)], 0.03, 0.02),
     ];
-  }, []);
-  useEffect(() => () => twig.forEach((t) => t.geometry.dispose()), [twig]);
-  const scarfEnds = useMemo(() => [scarfEndGeometry(0.46, 0.21, 0.05), scarfEndGeometry(0.32, 0.19, 0.11)], []);
-  useEffect(() => () => scarfEnds.forEach((g) => g.dispose()), [scarfEnds]);
+  }, [outfit]);
+  useEffect(() => () => { twig?.forEach((t) => t.geometry.dispose()); }, [twig]);
+  const scarfEnds = useMemo(
+    () => (outfit === "snowman" ? [scarfEndGeometry(0.46, 0.21, 0.05), scarfEndGeometry(0.32, 0.19, 0.11)] : null),
+    [outfit],
+  );
+  useEffect(() => () => { scarfEnds?.forEach((g) => g.dispose()); }, [scarfEnds]);
   // Body layout (in the frame, before it is scaled): middle and bottom snowballs
   const SNOW = { mid: { y: 0.3, r: 0.56, sy: 0.8 }, bottom: { y: -0.6, r: 0.78, sy: 0.86 } };
   const buttonSpots = useMemo(() => [0.5, 0.31, 0.12].map((y) => {
@@ -1096,6 +1103,8 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
     <group ref={actor}>
     <group ref={root}>
       {/* Snowman body: a squashed middle snowball and a big bottom one, twig arms, coal buttons, scarf */}
+      {outfit === "snowman" && twig && scarfEnds && (
+      <>
       <mesh ref={snowMid} material={mat.skin} position={[0, SNOW.mid.y, 0]} scale={0.001} visible={false}>
         <sphereGeometry args={[SNOW.mid.r, 64, 48]} />
       </mesh>
@@ -1150,8 +1159,11 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
           );
         })}
       </group>
+      </>
+      )}
 
       {/* Christmas tree (grows under the star) */}
+      {outfit === "tree" && tree && (
       <group ref={treeGroup} position={[0, -0.18, 0]} scale={0.001} visible={false}>
         <mesh material={mat.trunk} position={[0, -1.02, 0]}>
           <cylinderGeometry args={[0.15, 0.18, 0.26, 32]} />
@@ -1165,9 +1177,11 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
           </mesh>
         ))}
       </group>
+      )}
       <group ref={perch}>
       <group ref={head}>
         {/* Santa hat: brim, cone leaning to one side and a pompom */}
+        {outfit === "santa" && hatGeometry && (
         <group ref={hat} position={[0, 0.6, -0.04]} rotation={[-0.16, 0, -0.12]} scale={0.001} visible={false}>
           <mesh material={mat.hat} geometry={hatGeometry} />
           {/* Thick fur trim, slightly uneven */}
@@ -1182,7 +1196,9 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
             <sphereGeometry args={[0.21, 40, 32]} />
           </mesh>
         </group>
+        )}
         {/* Reindeer: antlers, little ears and a round red nose */}
+        {outfit === "reindeer" && antler && (
         <group ref={reindeer} scale={0.001} visible={false}>
           {([-1, 1] as const).map((sd) => (
             <group key={`antler${sd}`} position={[0.42 * sd, 0.72, -0.1]} rotation={[-0.14, 0.15 * sd, -0.3 * sd]} scale={[0.82 * sd, 0.82, 0.82]}>
@@ -1214,7 +1230,9 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
             <sphereGeometry args={[0.19, 48, 36]} />
           </mesh>
         </group>
+        )}
         {/* Elf: tall curled hat with a bell, pointy ears and rosy cheeks */}
+        {outfit === "elf" && elfHatGeo && elfEarGeo && (
         <group ref={elf} scale={0.001} visible={false}>
           <group ref={elfHat} position={[0, 0.6, -0.06]} rotation={[-0.22, 0, 0.1]}>
             <mesh material={mat.elfHat} geometry={elfHatGeo} />
@@ -1257,7 +1275,9 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
             </mesh>
           ))}
         </group>
+        )}
         {/* Beard and moustache */}
+        {outfit === "santa" && (
         <group ref={beard} scale={0.001} visible={false}>
           <mesh material={mat.fluff} position={[0, -0.6, 0.5]} scale={[1, 0.78, 0.62]}>
             <sphereGeometry args={[0.62, 48, 32]} />
@@ -1276,6 +1296,7 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
             </mesh>
           ))}
         </group>
+        )}
         <mesh ref={orbBackRef} material={mat.orbBack} scale={[HEAD.scale[0] * 0.98, HEAD.scale[1] * 0.98, HEAD.scale[2] * 0.98]} visible={false}>
           <sphereGeometry args={[HEAD.r, lowPower ? 24 : 48, lowPower ? 18 : 36]} />
         </mesh>
@@ -1288,7 +1309,8 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
           <sphereGeometry args={[HEAD.r, lowPower ? 32 : 64, lowPower ? 24 : 48]} />
         </mesh>
         {/* Snowman: carrot nose and a black top hat */}
-        {/* Carrot: points forward and to the side so its length shows */}
+        {outfit === "snowman" && (
+        <>
         <group ref={snowNose} position={[0.02, -0.15, 0.9]} rotation={[0.1, 0.75, 0]} scale={0.001} visible={false}>
           <group rotation={[Math.PI / 2, 0, 0]}>
             <mesh material={mat.carrot} position={[0, 0.36, 0]}>
@@ -1312,8 +1334,10 @@ function Head({ emotion, pose, still, anchor, poke, outfit, timeline, noSleep, o
             <cylinderGeometry args={[0.565, 0.57, 0.13, 64]} />
           </mesh>
         </group>
+        </>
+        )}
         {/* Syncro as the star of the tree */}
-        <mesh ref={starMesh} material={mat.star} geometry={star} scale={0.001} visible={false} />
+        {outfit === "tree" && star && <mesh ref={starMesh} material={mat.star} geometry={star} scale={0.001} visible={false} />}
         <group ref={eyes}>
           {placement.map((e, i) => (
             <group key={i} position={e.pos} quaternion={e.quat}>

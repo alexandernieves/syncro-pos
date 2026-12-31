@@ -1067,14 +1067,18 @@ export default function POSPage() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    let hasLocal = false;
 
     // First, load from LOCAL DB for an instant UI
     try {
-      const localProducts = await db.products.toArray();
-      const localClients = await db.clients.toArray();
+      const [localProducts, localClients] = await Promise.all([
+        db.products.toArray(),
+        db.clients.toArray(),
+      ]);
 
       if (localProducts.length > 0) {
         setProducts(localProducts as any);
+        hasLocal = true;
       }
       if (localClients.length > 0) {
         setClients(localClients as any);
@@ -1082,34 +1086,38 @@ export default function POSPage() {
     } catch (e) {
       console.error("Local load error", e);
     } finally {
-      if (products.length > 0) setLoading(false);
+      if (hasLocal) setLoading(false);
     }
 
-    // Then, pull from remote to update local DB and refresh UI
+    // Then, pull from remote + settings in parallel to update local DB and refresh UI
     if (navigator.onLine) {
-      await pullRemoteData();
+      const currentToken = localStorage.getItem("token") || "";
+      const h = { Authorization: `Bearer ${currentToken}`, "Content-Type": "application/json" };
+      const [, sRes] = await Promise.all([
+        pullRemoteData(),
+        fetch(`${API}/settings`, { headers: h }).catch(() => null),
+      ]);
 
-      // Refresh local state from updated DB
-      const updatedProducts = await db.products.toArray();
-      const updatedClients = await db.clients.toArray();
+      const [updatedProducts, updatedClients] = await Promise.all([
+        db.products.toArray(),
+        db.clients.toArray(),
+      ]);
       setProducts(updatedProducts as any);
       setClients(updatedClients as any);
 
-      // Also fetch settings which aren't in IndexedDB yet
-      const currentToken = localStorage.getItem("token") || "";
-      const h = { Authorization: `Bearer ${currentToken}`, "Content-Type": "application/json" };
-      try {
-        const sRes = await fetch(`${API}/settings`, { headers: h });
-        const sData = await sRes.json();
-        setSettings(sData);
-        if (sData && sData.taxRate !== undefined && sData.taxRate !== null) {
-          setTaxRate(Number(sData.taxRate));
-        }
-      } catch (e) { }
+      if (sRes?.ok) {
+        try {
+          const sData = await sRes.json();
+          setSettings(sData);
+          if (sData && sData.taxRate !== undefined && sData.taxRate !== null) {
+            setTaxRate(Number(sData.taxRate));
+          }
+        } catch {}
+      }
     }
 
     setLoading(false);
-  }, [pullRemoteData, products.length]);
+  }, [pullRemoteData]);
 
   const updateClientLimit = async (newLimit: number) => {
     if (newLimit < 0) return;

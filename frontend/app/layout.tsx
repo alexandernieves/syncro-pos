@@ -78,43 +78,26 @@ export default function RootLayout({
           "bg-background overscroll-none font-sans antialiased notranslate"
         )}
       >
-        {/* Script to remove bis_skin_checked attribute added by Bitdefender extension to prevent React hydration mismatch */}
+        {/* Strip bis_skin_checked injected by Bitdefender browser extension before React hydration (skip in Electron & avoid perpetual subtree DOM scans) */}
         <script
           dangerouslySetInnerHTML={{
             __html: `
               (function() {
-                const removeBis = (el) => {
-                  if (el.nodeType === 1) {
-                    if (el.hasAttribute('bis_skin_checked')) {
-                      el.removeAttribute('bis_skin_checked');
-                    }
-                    const children = el.getElementsByTagName('*');
-                    for (let i = 0; i < children.length; i++) {
-                      if (children[i].hasAttribute('bis_skin_checked')) {
-                        children[i].removeAttribute('bis_skin_checked');
-                      }
-                    }
-                  }
+                if (/Electron/i.test(navigator.userAgent)) return;
+                var strip = function(root) {
+                  var list = root.querySelectorAll('[bis_skin_checked]');
+                  for (var i = 0; i < list.length; i++) list[i].removeAttribute('bis_skin_checked');
                 };
-                removeBis(document.documentElement);
-                const observer = new MutationObserver((mutations) => {
-                  for (let i = 0; i < mutations.length; i++) {
-                    const m = mutations[i];
-                    if (m.type === 'attributes' && m.attributeName === 'bis_skin_checked') {
-                      m.target.removeAttribute('bis_skin_checked');
-                    } else if (m.type === 'childList') {
-                      for (let j = 0; j < m.addedNodes.length; j++) {
-                        removeBis(m.addedNodes[j]);
-                      }
+                if (document.documentElement.hasAttribute('bis_skin_checked') || document.querySelector('[bis_skin_checked]')) {
+                  strip(document.documentElement);
+                  var obs = new MutationObserver(function(muts) {
+                    for (var i = 0; i < muts.length; i++) {
+                      var t = muts[i].target;
+                      if (t && t.nodeType === 1 && t.hasAttribute('bis_skin_checked')) t.removeAttribute('bis_skin_checked');
                     }
-                  }
-                });
-                observer.observe(document.documentElement, {
-                  attributes: true,
-                  childList: true,
-                  subtree: true,
-                  attributeFilter: ['bis_skin_checked']
-                });
+                  });
+                  obs.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['bis_skin_checked'] });
+                }
               })();
             `
           }}

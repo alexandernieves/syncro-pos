@@ -1,5 +1,6 @@
 const { BrowserWindow, clipboard, ipcMain, nativeImage, powerMonitor, screen, shell, systemPreferences } = require('electron');
 const { spawn } = require('child_process');
+const os = require('os');
 const path = require('path');
 
 /**
@@ -32,7 +33,7 @@ let lastIdleSec = 0;
 let lastOnRight = true;
 let lastUiState = { outfit: 'none', orbState: 'idle', emotion: undefined, bubble: '' };
 
-const HIDE_UNLOAD_MS = 10_000;
+const HIDE_UNLOAD_MS = 3_000;
 const REST_CURSOR_MS = 160;
 const PHYSICS_TICK_MS = 16;
 
@@ -466,7 +467,9 @@ function init(serverCheck, mainWinGetter, readConfigFn, writeConfigFn, serverUrl
   getServerUrl = serverUrlFn;
 
   const cfg = readCfg() || {};
-  enabled = cfg.nubiDesktop !== false;
+  const lowCoreWin = process.platform === 'win32' && os.cpus().length <= 4;
+  // On Core i3 / low-core Windows machines, avoid spawning a 2nd transparent WebGL window unless explicitly enabled in menu
+  enabled = lowCoreWin ? cfg.nubiDesktop === true : cfg.nubiDesktop !== false;
   sessionActive = false;
 
   const attachMainEvents = () => {
