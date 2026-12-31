@@ -4934,7 +4934,7 @@ export default function POSPage() {
                   {/* Payment Entry Form: Keep visible in place when single payment accepted; show split picker only for mixto */}
                   {((addedRemainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm)) || (addedPayments.length === 1 && !showSplitPaymentForm)) && (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch sm:min-h-[410px] animate-in fade-in slide-in-from-top-2 duration-300">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch sm:min-h-[470px] animate-in fade-in slide-in-from-top-2 duration-300">
                         {/* LEFT: Vertical tall payment cards stretched to match fixed right box height */}
                         <div className="sm:col-span-6 flex flex-col gap-2.5 h-full">
                           {paymentMethodOptions.map((opt) => {
@@ -4989,7 +4989,7 @@ export default function POSPage() {
                         </div>
 
                         {/* RIGHT: Fixed-height Currency selector + amount input + reference boxes */}
-                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3.5 sm:min-h-[410px] flex flex-col">
+                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3.5 sm:min-h-[470px] flex flex-col">
                           {tempPaymentMethod === "CREDIT" ? (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between">
