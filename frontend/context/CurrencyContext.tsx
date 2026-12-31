@@ -79,7 +79,25 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const fetchRates = useCallback(async (silent = false) => {
-    if (!silent) setIsLoading(true);
+    // Hydrate cached rates immediately so offline / slow networks never show stale defaults
+    if (!settingsCacheRef.current) {
+      try {
+        const cachedRaw = localStorage.getItem("syncro-currency-cache");
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          settingsCacheRef.current = cached;
+          applyRates(cached);
+          if (!silent) setIsLoading(false);
+        }
+      } catch {}
+    }
+
+    if (!navigator.onLine) {
+      if (!silent) setIsLoading(false);
+      return;
+    }
+
+    if (!silent && !settingsCacheRef.current) setIsLoading(true);
     try {
       const token = localStorage.getItem("token");
       if (!token) {
@@ -100,7 +118,6 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (res.ok) {
         const text = await res.text();
         if (!text) {
-          // Empty content fallback (e.g. for support superadmin without business context)
           setPosRate(40.0);
           setDashboardRate(40.0);
           setExchangeRate(40.0);
@@ -113,9 +130,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const data = JSON.parse(text);
         lastFetchedAtRef.current = Date.now();
         settingsCacheRef.current = data;
+        try { localStorage.setItem("syncro-currency-cache", JSON.stringify(data)); } catch {}
         applyRates(data);
-      } else if (!silent) {
-        // Clear or set fallback if response is not ok (e.g. 401)
+      } else if (!silent && !settingsCacheRef.current) {
         setPosRate(40.0);
         setDashboardRate(40.0);
         setExchangeRate(40.0);
@@ -139,6 +156,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // State of the branch picked, which decides whether COP is used
   const fetchBranch = async () => {
     try {
+      const cached = localStorage.getItem("syncro-branch-state-cache");
+      if (cached !== null) setBranchState(cached || null);
+    } catch {}
+    if (!navigator.onLine) return;
+    try {
       const token = localStorage.getItem("token");
       if (!token) return;
       const res = await fetch(`${API_URL}/branches`, { headers: { Authorization: `Bearer ${token}` } });
@@ -146,7 +168,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const list = (await res.json()) as { id: string; state?: string | null; isMain?: boolean }[];
       const id = localStorage.getItem("currentBranchId");
       const b = list.find((x) => x.id === id) ?? list.find((x) => x.isMain) ?? list[0];
-      setBranchState(b?.state ?? null);
+      const nextState = b?.state ?? null;
+      setBranchState(nextState);
+      try { localStorage.setItem("syncro-branch-state-cache", nextState ?? ""); } catch {}
     } catch {
       // Without branches the default currencies apply
     }

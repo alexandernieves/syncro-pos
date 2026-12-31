@@ -43,6 +43,7 @@ export default function DashboardLayout({
     if (!isAuthenticated) return;
 
     const runProactiveCheck = async () => {
+      if (!navigator.onLine) return;
       try {
         const isMqlStandalone = typeof window !== "undefined" && window.matchMedia("(display-mode: standalone)").matches;
         const token = isMqlStandalone ? sessionStorage.getItem("token") : localStorage.getItem("token");
@@ -59,6 +60,12 @@ export default function DashboardLayout({
         console.warn("Failed to run proactive AI check", e);
       }
     };
+
+    if (navigator.onLine && "serviceWorker" in navigator) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.active?.postMessage({ type: "syncro-warm-shell" }))
+        .catch(() => undefined);
+    }
 
     runProactiveCheck();
 

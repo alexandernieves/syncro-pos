@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { playUiSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
 import { API_URL } from "@/lib/constants";
+import { enqueueOfflineAction } from "@/lib/db";
 
 type Variant = { id: string; name: string; price: number; stock: number; minStock?: number; sku: string; barcode?: string; secondaryBarcodes?: string[] };
 type Product = { id: string; name: string; variants: Variant[]; category?: { name: string } };
@@ -99,6 +100,21 @@ export function LinkBarcodeDialog({
     const row = rows[i];
     if (!row || !code || saving) return;
     setSaving(row.variant.id);
+
+    const queueOffline = async () => {
+      await enqueueOfflineAction("LINK_BARCODE", { variantId: row.variant.id, barcode: code });
+      playUiSound("slide-confirm");
+      toast.success(`Código vinculado offline a ${row.label}`, {
+        description: "Ya puedes escanearlo en caja; se sincronizará al volver el internet.",
+      });
+      onLinked(row.product.id, row.variant.id, code);
+    };
+
+    if (!navigator.onLine) {
+      await queueOffline();
+      return;
+    }
+
     try {
       const token = localStorage.getItem("token") || "";
       const res = await fetch(`${API_URL}/products/variants/${row.variant.id}/barcodes`, {
@@ -107,13 +123,16 @@ export function LinkBarcodeDialog({
         body: JSON.stringify({ barcode: code }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.message || "No se pudo vincular el código");
+      if (!res.ok) {
+        toast.error(data?.message || "No se pudo vincular el código");
+        setSaving(null);
+        return;
+      }
       playUiSound("slide-confirm");
       toast.success(`Código vinculado a ${row.label}`, { description: "La próxima vez la pistola lo reconoce sola, y se descuenta del mismo stock." });
       onLinked(row.product.id, row.variant.id, code);
-    } catch (e: any) {
-      toast.error(e?.message || "No se pudo vincular el código");
-      setSaving(null);
+    } catch {
+      await queueOffline();
     }
   };
 

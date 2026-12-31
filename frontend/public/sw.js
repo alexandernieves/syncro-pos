@@ -1,33 +1,186 @@
+const SHELL_CACHE = 'syncro-shell-v2';
+const STATIC_CACHE = 'syncro-static-v2';
+const CONFIG_CACHE = 'syncro-config';
+
+const CORE_ROUTES = [
+  '/login/',
+  '/pos/',
+  '/pos-antd/',
+  '/dashboard/',
+  '/dashboard/productos/todos/',
+  '/dashboard/clientes/',
+  '/dashboard/inventario/almacen/',
+  '/dashboard/historial/',
+];
+
+const STATIC_EXT_RE = /\.(?:js|css|woff2?|ttf|png|jpg|jpeg|webp|svg|ico|mp3|wav)$/i;
+
+function normalizeRouteKey(url) {
+  try {
+    const u = new URL(url, self.location.origin);
+    let p = u.pathname || '/';
+    if (p !== '/' && !p.endsWith('/') && !/\.[a-z0-9]+$/i.test(p)) p += '/';
+    return u.origin + p;
+  } catch {
+    return url;
+  }
+}
+
+async function precacheRoute(url) {
+  try {
+    const req = new Request(url, { credentials: 'same-origin' });
+    const res = await fetch(req);
+    if (!res || !res.ok) return;
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('text/html')) return;
+
+    const shellCache = await caches.open(SHELL_CACHE);
+    const key = normalizeRouteKey(url);
+    await shellCache.put(key, res.clone());
+
+    const html = await res.text();
+    const assetMatches = new Set();
+    const re = /\/_next\/static\/[^"'\s<>]+\.(?:js|css|woff2?)/g;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      assetMatches.add(self.location.origin + m[0]);
+    }
+    if (assetMatches.size > 0) {
+      const staticCache = await caches.open(STATIC_CACHE);
+      await Promise.allSettled(
+        Array.from(assetMatches).map(async (assetUrl) => {
+          const hit = await staticCache.match(assetUrl);
+          if (hit) return;
+          const assetRes = await fetch(assetUrl);
+          if (assetRes && assetRes.ok) await staticCache.put(assetUrl, assetRes);
+        }),
+      );
+    }
+  } catch {
+    /* ignore offline/partial precache failures */
+  }
+}
+
+async function warmCoreShell() {
+  await Promise.allSettled(CORE_ROUTES.map((route) => precacheRoute(self.location.origin + route)));
+}
+
 self.addEventListener('install', (event) => {
   self.skipWaiting();
+  event.waitUntil(warmCoreShell());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(clients.claim());
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((k) => k !== SHELL_CACHE && k !== STATIC_CACHE && k !== CONFIG_CACHE)
+        .map((k) => caches.delete(k)),
+    );
+    await clients.claim();
+    void warmCoreShell();
+  })());
 });
 
-self.addEventListener('fetch', (event) => {
-  if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request).catch(() => new Response(
-        '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sin conexión · Syncro</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f6f4f0;color:#141414;padding:24px;text-align:center}button{margin-top:16px;background:#F26B3A;color:#fff;border:0;border-radius:999px;padding:12px 24px;font-weight:700;font-size:15px}</style></head><body><main><h1>Sin conexión a internet</h1><p>Revisa tu señal e intenta recargar para ver tus finanzas al día.</p><button onclick="location.reload()">Reintentar</button></main></body></html>',
-        { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
-      ))
+async function networkFirstWithTimeout(request, cacheKey, timeoutMs) {
+  const shellCache = await caches.open(SHELL_CACHE);
+  const cached = (await shellCache.match(cacheKey)) || (await shellCache.match(request));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(request, { signal: controller.signal });
+    clearTimeout(timer);
+    if (res && res.ok) {
+      void shellCache.put(cacheKey, res.clone());
+    }
+    return res;
+  } catch {
+    clearTimeout(timer);
+    if (cached) return cached;
+    // Try alternate slash form if needed
+    const altKey = cacheKey.endsWith('/') ? cacheKey.slice(0, -1) : `${cacheKey}/`;
+    const altCached = await shellCache.match(altKey);
+    if (altCached) return altCached;
+    return new Response(
+      '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sin conexión · Nubi</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f6f4f0;color:#141414;padding:24px;text-align:center}button{margin-top:16px;background:#F26B3A;color:#fff;border:0;border-radius:999px;padding:12px 24px;font-weight:700;font-size:15px;cursor:pointer}</style></head><body><main><h1>Esta pantalla aún no se guardó offline</h1><p>Abre primero la pantalla con internet una vez, o vuelve al POS.</p><button onclick="location.href=\'/pos/\'">Ir al POS</button></main></body></html>',
+      { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
     );
+  }
+}
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return;
+  }
+
+  // Never intercept cross-origin or API requests (API uses IndexedDB offline layer)
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io')) return;
+
+  // Navigation requests (HTML routes + Next RSC / prefetch): fast 2.5s timeout -> cached shell
+  if (req.mode === 'navigate') {
+    event.respondWith(networkFirstWithTimeout(req, normalizeRouteKey(req.url), 2500));
+    return;
+  }
+
+  // Next static bundles + media/fonts/icons: Cache-First so route transitions work instantaneously offline
+  if (url.pathname.startsWith('/_next/static/') || STATIC_EXT_RE.test(url.pathname)) {
+    event.respondWith((async () => {
+      const staticCache = await caches.open(STATIC_CACHE);
+      const cached = await staticCache.match(req);
+      if (cached) return cached;
+      try {
+        const res = await fetch(req);
+        if (res && res.ok) void staticCache.put(req, res.clone());
+        return res;
+      } catch {
+        return new Response('', { status: 504 });
+      }
+    })());
+    return;
+  }
+
+  // Next RSC/data txt payloads inside exported static routes: Network with quick timeout -> cache
+  if (url.searchParams.has('_rsc') || url.pathname.endsWith('.txt')) {
+    event.respondWith((async () => {
+      const shellCache = await caches.open(SHELL_CACHE);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2000);
+      try {
+        const res = await fetch(req, { signal: controller.signal });
+        clearTimeout(timer);
+        if (res && res.ok) void shellCache.put(req, res.clone());
+        return res;
+      } catch {
+        clearTimeout(timer);
+        const cached = await shellCache.match(req);
+        return cached || new Response('', { status: 504 });
+      }
+    })());
   }
 });
 
 // Where the API is (the pages tell it; kept in the cache so it survives the worker restarting)
-const CONFIG = 'syncro-config';
 self.addEventListener('message', (event) => {
   const d = event.data;
   if (d && d.type === 'syncro-api' && typeof d.api === 'string') {
-    event.waitUntil(caches.open(CONFIG).then((c) => c.put('/__api', new Response(d.api))));
+    event.waitUntil(caches.open(CONFIG_CACHE).then((c) => c.put('/__api', new Response(d.api))));
+  } else if (d && d.type === 'syncro-warm-shell') {
+    event.waitUntil(warmCoreShell());
   }
 });
+
 async function apiBase() {
   try {
-    const r = await (await caches.open(CONFIG)).match('/__api');
+    const r = await (await caches.open(CONFIG_CACHE)).match('/__api');
     return r ? (await r.text()).replace(/\/+$/, '') : null;
   } catch (e) {
     return null;

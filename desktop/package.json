@@ -1,7 +1,7 @@
 {
   "name": "syncro-desktop",
   "productName": "Nubi",
-  "version": "1.5.14",
+  "version": "1.5.15",
   "description": "Nubi desktop app: opens the business's Nubi server and prints tickets directly",
   "author": "Nubi",
   "private": true,
@@ -36,6 +36,7 @@
     "files": [
       "src/**/*",
       "build/icon.png",
+      "build/icon.ico",
       "package.json",
       {
         "from": "../gym-bridge/src",

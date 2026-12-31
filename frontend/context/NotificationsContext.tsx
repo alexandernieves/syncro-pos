@@ -33,7 +33,10 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
 
   const fetchNotifications = useCallback(async () => {
     const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!token || !navigator.onLine) {
+      setLoading(false);
+      return;
+    }
 
     try {
       const res = await fetch(`${API}/notifications`, {

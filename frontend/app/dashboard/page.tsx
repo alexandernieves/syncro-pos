@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { API_URL } from "@/lib/constants"
+import { db, saveLocalCache, readLocalCache } from "@/lib/db";
 import { useRouter } from "next/navigation";
 import { ChartAreaInteractive } from "@/components/chart-area-interactive";
 import { 
@@ -640,32 +641,66 @@ export default function Page() {
   });
 
   const fetchStats = async () => {
+    const branchId = localStorage.getItem("currentBranchId") || "";
+    const cacheKey = `dashboard-stats:${branchId || "all"}`;
+    let hasCached = false;
+
     try {
-      const branchId = localStorage.getItem("currentBranchId") || "";
+      const [cached, pendingSales] = await Promise.all([
+        readLocalCache<{ stats: any; salesDates: string[] }>(cacheKey),
+        db.pendingSales.toArray(),
+      ]);
+      if (cached?.stats) {
+        const extraTotal = pendingSales.reduce((acc, s) => {
+          const itemsTotal = (s.data?.items || []).reduce((sum: number, it: any) => sum + Number(it.subtotal || 0), 0);
+          return acc + (Number(s.data?.total || itemsTotal || 0));
+        }, 0);
+        setStats({
+          ...cached.stats,
+          revenue: Number(cached.stats.revenue || 0) + extraTotal,
+          salesCount: Number(cached.stats.salesCount || 0) + pendingSales.length,
+        });
+        setSalesDates(cached.salesDates || []);
+        setLoading(false);
+        hasCached = true;
+      }
+    } catch {}
+
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    try {
       const token = localStorage.getItem("token");
       const dateStr = selectedDate.toISOString();
       const [resStats, resDates] = await Promise.all([
         fetch(`${API}/dashboard/stats?date=${dateStr}${branchId ? `&branchId=${branchId}` : ""}`, {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         }),
         fetch(`${API}/dashboard/sales-dates${branchId ? `?branchId=${branchId}` : ""}`, {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         })
       ]);
 
-      if (resStats.ok) {
-        setStats(await resStats.json());
-      }
-      if (resDates.ok) {
-        setSalesDates(await resDates.json());
+      const nextStats = resStats.ok ? await resStats.json() : null;
+      const nextDates = resDates.ok ? await resDates.json() : null;
+      if (nextStats) setStats(nextStats);
+      if (nextDates) setSalesDates(nextDates);
+      if (nextStats || nextDates) {
+        void saveLocalCache(cacheKey, {
+          stats: nextStats ?? stats,
+          salesDates: nextDates ?? salesDates,
+        });
       }
     } catch {
-      toast.error("Error al cargar estadísticas");
+      if (!hasCached) toast.error("Error al cargar estadísticas");
     } finally {
+      window.clearTimeout(timer);
       setLoading(false);
     }
   };

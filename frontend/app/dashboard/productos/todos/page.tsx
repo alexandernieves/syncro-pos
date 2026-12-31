@@ -40,7 +40,7 @@ import { ProductGalleryEditor, MAX_PRODUCT_IMAGES } from "@/components/syncro-sh
 import { LandingBlocksEditor, type LandingBlock } from "@/components/syncro-shop/landing-blocks-editor";
 import { IconStar, IconStarFilled } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { db } from "@/lib/db";
+import { db, saveLocalCache, readLocalCache, enqueueOfflineAction } from "@/lib/db";
 import { useSync } from "@/hooks/useSync";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useCurrency } from "@/context/CurrencyContext";
@@ -128,17 +128,19 @@ export default function ProductosPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    
+    let hasLocal = false;
+
     // 1. Load from LOCAL DB first
     try {
       const localProducts = await db.products.toArray();
       if (localProducts.length > 0) {
         setProducts(localProducts as any);
+        hasLocal = true;
       }
     } catch (e) {
       console.error("Local load error", e);
     } finally {
-      if (products.length > 0) setLoading(false);
+      if (hasLocal) setLoading(false);
     }
 
     // 2. If online, sync with remote
@@ -148,12 +150,12 @@ export default function ProductosPage() {
         const updatedProducts = await db.products.toArray();
         setProducts(updatedProducts as any);
       } catch (e) {
-        toast.error("Error al sincronizar productos");
+        if (!hasLocal) toast.error("Error al sincronizar productos");
       }
     }
     
     setLoading(false);
-  }, [pullRemoteData, products.length]);
+  }, [pullRemoteData]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -289,9 +291,21 @@ export default function ProductosPage() {
     toast.success("Código secundario agregado");
   };
 
-  // Fetch categories and suppliers on mount for select dropdowns
+  // Fetch categories and suppliers on mount for select dropdowns (with offline cache)
   useEffect(() => {
     const fetchSelects = async () => {
+      try {
+        const [cachedCats, cachedSups, cachedBranches] = await Promise.all([
+          readLocalCache<any[]>("select-categories"),
+          readLocalCache<any[]>("select-suppliers"),
+          readLocalCache<Record<string, string>>("select-branches"),
+        ]);
+        if (cachedCats) setCategories(cachedCats);
+        if (cachedSups) setSuppliers(cachedSups);
+        if (cachedBranches) setBranchNames(cachedBranches);
+      } catch {}
+
+      if (!navigator.onLine) return;
       try {
         const token = localStorage.getItem("token");
         const headers = { Authorization: `Bearer ${token}` };
@@ -300,11 +314,21 @@ export default function ProductosPage() {
           fetch(`${API}/suppliers`, { headers }),
           fetch(`${API}/branches`, { headers }),
         ]);
-        if (cRes.ok) setCategories(await cRes.json());
-        if (sRes.ok) setSuppliers(await sRes.json());
+        if (cRes.ok) {
+          const cats = await cRes.json();
+          setCategories(cats);
+          void saveLocalCache("select-categories", cats);
+        }
+        if (sRes.ok) {
+          const sups = await sRes.json();
+          setSuppliers(sups);
+          void saveLocalCache("select-suppliers", sups);
+        }
         if (bRes.ok) {
           const branches = await bRes.json();
-          setBranchNames(Object.fromEntries((Array.isArray(branches) ? branches : []).map((b: any) => [b.id, b.name])));
+          const map = Object.fromEntries((Array.isArray(branches) ? branches : []).map((b: any) => [b.id, b.name]));
+          setBranchNames(map);
+          void saveLocalCache("select-branches", map);
         }
       } catch (e) {
         console.error("Error loading categories/suppliers", e);
@@ -887,30 +911,64 @@ export default function ProductosPage() {
 
   const handleQuickSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const payload = {
+      name: quickFormData.name,
+      price: Number(quickFormData.price),
+      stock: Number(quickFormData.stock),
+      barcodes: scannedBarcodes
+    };
+
+    const saveOfflineProduct = async () => {
+      const ts = Date.now();
+      const tempProdId = `offline-prod-${ts}`;
+      const tempVarId = `offline-var-${ts}`;
+      const localProd = {
+        id: tempProdId,
+        name: payload.name,
+        totalStock: payload.stock || 0,
+        isWeighable: false,
+        variants: [{
+          id: tempVarId,
+          name: "Principal",
+          price: payload.price,
+          stock: payload.stock || 0,
+          sku: `OFF-${String(ts).slice(-5)}`,
+          barcode: scannedBarcodes[0] || "",
+          secondaryBarcodes: scannedBarcodes.slice(1),
+        }],
+        lastUpdated: ts,
+      };
+      await db.products.put(localProd as any);
+      await enqueueOfflineAction("CREATE_PRODUCT", { ...payload, tempVariantId: tempVarId }, tempProdId);
+      setProducts(prev => [localProd as any, ...prev]);
+      setQuickCreateOpen(false);
+      setQuickFormData({ name: "", price: "", stock: "" });
+      setScannedBarcodes([]);
+      toast.success("Producto guardado offline", {
+        description: "Se sincronizará automáticamente al volver el internet.",
+      });
+    };
+
     try {
-        const token = localStorage.getItem("token");
-        const payload = { 
-          name: quickFormData.name, 
-          price: Number(quickFormData.price), 
-          stock: Number(quickFormData.stock),
-          barcodes: scannedBarcodes
-        };
-        console.log('[Frontend] QuickCreate Payload:', payload);
-        const res = await fetch(`${API}/products/quick-create`, {
-          method: "POST",
-          headers: { 
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`
-          },
-          body: JSON.stringify(payload)
-        });
+      if (!navigator.onLine) {
+        await saveOfflineProduct();
+        return;
+      }
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API}/products/quick-create`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
       if (res.ok) {
         toast.success("Producto creado exitosamente");
-        
+
         // Remove from waitlist if came from there
         const pendingId = (window as any)._pendingWaitlistId;
         if (pendingId) {
-          const token = localStorage.getItem("token");
           const delRes = await fetch(`${API}/products/waitlist/${pendingId}`, {
             method: "DELETE",
             headers: { "Authorization": `Bearer ${token}` }
@@ -925,9 +983,12 @@ export default function ProductosPage() {
         setQuickFormData({ name: "", price: "", stock: "" });
         setScannedBarcodes([]);
         load();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.message || "Error al guardar producto");
       }
-    } catch (e) {
-      toast.error("Error al guardar producto");
+    } catch {
+      await saveOfflineProduct();
     }
   };
 

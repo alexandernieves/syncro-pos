@@ -17,6 +17,7 @@ const nubiDesktop = require('./nubi-desktop');
 
 const CONFIG_FILE = path.join(app.getPath('userData'), 'config.json');
 const SETUP_PAGE = path.join(__dirname, 'setup.html');
+const APP_ICON = path.join(__dirname, process.platform === 'win32' ? '../build/icon.ico' : '../build/icon.png');
 const UPDATE_EVERY_MS = 60 * 60 * 1000;
 
 function readConfig() {
@@ -85,7 +86,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 640,
     title: 'Nubi',
-    icon: path.join(__dirname, '../build/icon.png'),
+    icon: APP_ICON,
     backgroundColor: '#0b0b0c',
     show: false,
     webPreferences: {
@@ -97,6 +98,9 @@ function createWindow() {
       backgroundThrottling: true,
     },
   });
+  if (process.platform === 'win32') {
+    try { win.setIcon(APP_ICON); } catch { /* ignore */ }
+  }
   win.maximize();
   win.once('ready-to-show', () => win.show());
 
@@ -313,7 +317,7 @@ function ensureWaWindow() {
     minWidth: 760,
     minHeight: 540,
     title: 'WhatsApp Web · Nubi',
-    icon: path.join(__dirname, '../build/icon.png'),
+    icon: APP_ICON,
     backgroundColor: '#111b21',
     webPreferences: {
       contextIsolation: true,

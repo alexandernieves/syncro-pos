@@ -76,7 +76,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useSyncroTheme } from "@/components/theme-sync";
 import { XmasGarland } from "@/components/xmas/xmas-garland";
-import { db } from "@/lib/db";
+import { db, saveLocalCache, readLocalCache, enqueueOfflineAction, applyLocalStockChanges } from "@/lib/db";
 import { useSync } from "@/hooks/useSync";
 import { useCurrency } from "@/context/CurrencyContext";
 import { FinanceWidget, categoryOf } from "@/components/finance-widget";
@@ -1167,7 +1167,7 @@ export default function POSPage() {
     }
   }, [scannerOpen, useCamera]);
 
-  const { isOnline, syncPendingSales, pullRemoteData } = useSync();
+  const { isOnline, pendingCount, refreshPendingCount, syncPendingSales, pullRemoteData } = useSync();
 
   const isDesktop = typeof window !== 'undefined' && 'electron' in window;
   const canAccessDashboard = user?.permissions?.includes("dashboard") || user?.role === "ownerpos" || user?.role === "admin";
@@ -1175,19 +1175,39 @@ export default function POSPage() {
   const currentExchangeRate = baseCurrency === "USD" ? bcvRate : bcvEurRate;
 
   const checkShift = useCallback(async () => {
+    let hadCachedShift = false;
+    try {
+      const cachedShift = await readLocalCache("active-shift");
+      if (cachedShift && cachedShift.status === "OPEN") {
+        setActiveShift(cachedShift);
+        setInitialLoading(false);
+        hadCachedShift = true;
+      }
+    } catch {}
+
+    if (!navigator.onLine) {
+      setInitialLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
     try {
       const currentToken = localStorage.getItem("token") || "";
       const h = { Authorization: `Bearer ${currentToken}`, "Content-Type": "application/json" };
-      const res = await fetch(`${API}/shifts/active`, { headers: h });
+      const res = await fetch(`${API}/shifts/active`, { headers: h, signal: controller.signal });
       const data = await res.json();
       if (res.ok && data && data.status === "OPEN") {
         setActiveShift(data);
-      } else {
+        void saveLocalCache("active-shift", data);
+      } else if (res.ok) {
         setActiveShift(null);
+        void saveLocalCache("active-shift", null);
       }
     } catch (error) {
-      console.error("Error checking shift:", error);
+      if (!hadCachedShift) console.error("Error checking shift:", error);
     } finally {
+      window.clearTimeout(timer);
       setInitialLoading(false);
     }
   }, []);
@@ -1216,11 +1236,14 @@ export default function POSPage() {
     setLoading(true);
     let hasLocal = false;
 
-    // First, load from LOCAL DB for an instant UI
+    // First, load from LOCAL DB + cache for an instant offline-ready UI
     try {
-      const [localProducts, localClients] = await Promise.all([
+      const [localProducts, localClients, cachedSettings, cachedHistory, cachedWaitlist] = await Promise.all([
         db.products.toArray(),
         db.clients.toArray(),
+        readLocalCache("pos-settings"),
+        readLocalCache<any[]>("pos-sales-history"),
+        readLocalCache<ProductWaitlist[]>("pos-waitlist"),
       ]);
 
       if (localProducts.length > 0) {
@@ -1229,6 +1252,18 @@ export default function POSPage() {
       }
       if (localClients.length > 0) {
         setClients(localClients as any);
+      }
+      if (cachedSettings) {
+        setSettings(cachedSettings);
+        if (cachedSettings.taxRate !== undefined && cachedSettings.taxRate !== null) {
+          setTaxRate(Number(cachedSettings.taxRate));
+        }
+      }
+      if (Array.isArray(cachedHistory) && cachedHistory.length > 0) {
+        setSalesHistory(cachedHistory);
+      }
+      if (Array.isArray(cachedWaitlist) && cachedWaitlist.length > 0) {
+        setWaitlist(cachedWaitlist);
       }
     } catch (e) {
       console.error("Local load error", e);
@@ -1256,6 +1291,7 @@ export default function POSPage() {
         try {
           const sData = await sRes.json();
           setSettings(sData);
+          void saveLocalCache("pos-settings", sData);
           if (sData && sData.taxRate !== undefined && sData.taxRate !== null) {
             setTaxRate(Number(sData.taxRate));
           }
@@ -1756,6 +1792,7 @@ export default function POSPage() {
       if (res.ok) {
         const data = await res.json();
         setActiveShift(data);
+        void saveLocalCache("active-shift", data);
         toast.success("Caja abierta correctamente");
       } else {
         const err = await res.json();
@@ -1826,6 +1863,7 @@ export default function POSPage() {
         setIsClosingShift(false);
         setCountedCash({});
         setCountBills(false);
+        void saveLocalCache("active-shift", null);
         toast.success("Caja cerrada correctamente");
       } else {
         const err = await res.json();
@@ -2424,12 +2462,52 @@ export default function POSPage() {
         ...(changeCurrency && { changeCurrency }),
       };
 
-      // OFFLINE MODE: If offline, queue the sale
+      // OFFLINE MODE: If offline, queue the sale + decrement local stock + record in local history
       if (!navigator.onLine) {
+        const offlineId = `OFFLINE-${Date.now()}`;
+        const soldSnapshot = [...cart];
         await db.pendingSales.add({
           data: saleData,
           status: "pending",
           createdAt: Date.now()
+        });
+        void refreshPendingCount();
+
+        const stockChanges = soldSnapshot
+          .filter((it) => Boolean(it.product.variantId))
+          .map((it) => ({ variantId: it.product.variantId!, mode: "delta" as const, quantity: -it.quantity }));
+        if (stockChanges.length > 0) {
+          void applyLocalStockChanges(stockChanges);
+          setProducts(prev => prev.map((p) => {
+            let delta = 0;
+            const nextVariants = (p.variants || []).map((v: any) => {
+              const ch = stockChanges.filter((s) => s.variantId === v.id).reduce((acc, s) => acc + s.quantity, 0);
+              if (!ch) return v;
+              delta += ch;
+              return { ...v, stock: Math.max(0, Number(v.stock || 0) + ch) };
+            });
+            if (!delta) return p;
+            return { ...p, totalStock: Math.max(0, Number(p.totalStock || 0) + delta), variants: nextVariants };
+          }));
+        }
+
+        const offlineSaleEntry = {
+          id: offlineId,
+          createdAt: new Date().toISOString(),
+          client: selectedClient ? { name: selectedClient.name, documentId: selectedClient.documentId } : null,
+          total: finalTotalWithIgtf,
+          status: "PENDING_SYNC",
+          payments: paymentsToEvaluate,
+          items: soldSnapshot.map((it) => ({
+            quantity: it.quantity,
+            price: it.product.price,
+            variant: { product: { name: it.product.name } },
+          })),
+        };
+        setSalesHistory(prev => {
+          const next = [offlineSaleEntry, ...prev];
+          void saveLocalCache("pos-sales-history", next.slice(0, 80));
+          return next;
         });
 
         playUiSound("slide-confirm");
@@ -2438,7 +2516,7 @@ export default function POSPage() {
           duration: 6000
         });
 
-        finishSale(buildReceipt(`OFFLINE-${Date.now()}`, paymentsToEvaluate, true));
+        finishSale(buildReceipt(offlineId, paymentsToEvaluate, true));
         setCart([]);
         setSelectedClientId("consumidor-final");
         setIsPaymentModalOpen(false);
@@ -2556,8 +2634,42 @@ export default function POSPage() {
     if (!newClientPhoneValid) {
       return toast.error("Ingresa un número de WhatsApp válido");
     }
+
+    const createOffline = async () => {
+      const tempId = `offline-client-${Date.now()}`;
+      const localClient = {
+        id: tempId,
+        name: newClient.name.trim(),
+        documentId: newClient.documentId.trim(),
+        phone: newClient.phone.trim() || null,
+        email: null,
+        walletBalance: 0,
+        creditLimit: 0,
+        currentDebt: 0,
+        hasAccount: false,
+        isSuspended: false,
+      };
+      await db.clients.put(localClient);
+      await enqueueOfflineAction("CREATE_CLIENT", { ...newClient }, tempId);
+      void refreshPendingCount();
+      setClients(prev => [...prev, localClient as any]);
+      setSelectedClientId(tempId);
+      setIsQuickClientOpen(false);
+      setNewClient({ name: "", documentId: "", phone: "" });
+      setNewClientDocValid(true);
+      setNewClientPhoneValid(true);
+      setClientDocSearch("");
+      toast.success(`Cliente "${localClient.name}" guardado offline`, {
+        description: "Se sincronizará automáticamente al volver el internet.",
+      });
+    };
+
     setSavingClient(true);
     try {
+      if (!navigator.onLine) {
+        await createOffline();
+        return;
+      }
       const res = await fetch(`${API}/clients`, {
         method: "POST",
         headers,
@@ -2567,6 +2679,7 @@ export default function POSPage() {
         const created = await res.json();
         toast.success(`Cliente "${created.name}" registrado correctamente`);
         setClients(prev => [...prev, created]);
+        void db.clients.put({ ...created, _id: created.id }).catch(() => {});
         setSelectedClientId(created.id || created._id);
         setIsQuickClientOpen(false);
         setNewClient({ name: "", documentId: "", phone: "" });
@@ -2578,7 +2691,7 @@ export default function POSPage() {
         toast.error(err.message || "Error al registrar cliente");
       }
     } catch {
-      toast.error("Error de conexión");
+      await createOffline();
     } finally {
       setSavingClient(false);
     }
@@ -2588,6 +2701,34 @@ export default function POSPage() {
     const query = clientDocSearch.trim();
     if (!query || searchingClient) return;
     setSearchingClient(true);
+
+    const searchLocal = () => {
+      const cleanQ = query.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const localMatch = clients.find((c) => {
+        const doc = (c.documentId || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        return doc && (doc === cleanQ || doc.endsWith(cleanQ) || c.name.toLowerCase().includes(query.toLowerCase()));
+      });
+      if (localMatch) {
+        setSelectedClientId(localMatch.id);
+        toast.success(`Cliente encontrado: ${localMatch.name}`);
+        setClientDocSearch("");
+        return true;
+      }
+      toast.warning("Cliente no encontrado en memoria local. Complete el registro.");
+      const normalizedDoc = /^\d{6,9}$/.test(query) ? `V-${query}` : query;
+      setNewClient(prev => ({ ...prev, documentId: normalizedDoc }));
+      setNewClientDocValid(true);
+      setNewClientPhoneValid(true);
+      setIsQuickClientOpen(true);
+      return false;
+    };
+
+    if (!navigator.onLine) {
+      searchLocal();
+      setSearchingClient(false);
+      return;
+    }
+
     try {
       const res = await fetch(`${API}/clients/search?q=${encodeURIComponent(query)}`, { headers });
       const results = await res.json();
@@ -2607,7 +2748,7 @@ export default function POSPage() {
         setIsQuickClientOpen(true);
       }
     } catch {
-      toast.error("Error buscando cliente");
+      searchLocal();
     } finally {
       setSearchingClient(false);
     }
@@ -3213,6 +3354,16 @@ export default function POSPage() {
             )}>
               {isOnline ? 'Online' : 'Offline'}
             </Badge>
+            {pendingCount > 0 && (
+              <Badge
+                variant="outline"
+                onClick={() => isOnline && void syncPendingSales()}
+                title={isOnline ? "Sincronizando cambios pendientes" : "Se sincronizará automáticamente al volver el internet"}
+                className="hidden sm:inline-flex cursor-pointer text-[9px] h-4.5 py-0 px-1.5 font-bold rounded-md bg-amber-500/10 text-amber-700 border-amber-500/30"
+              >
+                {pendingCount} pendiente{pendingCount === 1 ? "" : "s"}
+              </Badge>
+            )}
           </div>
 
           <Separator orientation="vertical" className="hidden sm:block h-5 mx-1 bg-[#DAD5CC]" />
@@ -3379,16 +3530,33 @@ export default function POSPage() {
               onClick={async () => {
                 if (view === 'pos') {
                   setView('history');
-                  setHistoryLoading(true);
+                  const cached = await readLocalCache<any[]>("pos-sales-history");
+                  if (Array.isArray(cached) && cached.length > 0) {
+                    setSalesHistory(cached);
+                    setHistoryLoading(false);
+                  } else {
+                    setHistoryLoading(true);
+                  }
+                  if (!navigator.onLine) {
+                    setHistoryLoading(false);
+                    return;
+                  }
+                  const controller = new AbortController();
+                  const timer = window.setTimeout(() => controller.abort(), 6000);
                   try {
                     const res = await fetch(`${API}/sales`, {
-                      headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
+                      headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+                      signal: controller.signal,
                     });
                     const data = await res.json();
-                    setSalesHistory(Array.isArray(data) ? data : []);
+                    if (Array.isArray(data)) {
+                      setSalesHistory(data);
+                      void saveLocalCache("pos-sales-history", data.slice(0, 80));
+                    }
                   } catch (e) {
                     console.error("Error fetching sales history", e);
                   } finally {
+                    window.clearTimeout(timer);
                     setHistoryLoading(false);
                   }
                 } else {

@@ -38,7 +38,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 
-import { db } from "@/lib/db";
+import { db, enqueueOfflineAction } from "@/lib/db";
 import { useSync } from "@/hooks/useSync";
 
 const API = API_URL;
@@ -169,17 +169,45 @@ export default function ClientsPage() {
   };
 
   const load = React.useCallback(async () => {
-    setLoading(true);
+    let hasLocal = false;
+    try {
+      const localClients = await db.clients.toArray();
+      if (localClients.length > 0) {
+        setClients(localClients as any);
+        setLoading(false);
+        hasLocal = true;
+      }
+    } catch {}
+
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
+    if (!hasLocal) setLoading(true);
     try {
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/clients`, {
           headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
-          setClients(await res.json());
+          const list = await res.json();
+          setClients(list);
+          void db.clients.bulkPut(list.map((c: any) => ({
+            id: c.id,
+            name: c.name,
+            documentId: c.documentId,
+            phone: c.phone || null,
+            email: c.email || null,
+            walletBalance: c.walletBalance || 0,
+            creditLimit: c.creditLimit || 0,
+            currentDebt: c.currentDebt || 0,
+            hasAccount: c.hasAccount || false,
+            isSuspended: c.isSuspended || false,
+          }))).catch(() => {});
       }
     } catch (e) {
-      toast.error("Error al sincronizar clientes");
+      if (!hasLocal) toast.error("Error al sincronizar clientes");
     } finally {
       setLoading(false);
     }
@@ -322,8 +350,40 @@ export default function ClientsPage() {
   const handleSaveClient = async () => {
     if (!formData.name.trim()) return toast.error("El nombre es obligatorio");
     if (!formData.documentId.trim()) return toast.error("La cédula / RIF es obligatoria");
+
+    const createClientOffline = async () => {
+      const tempId = `offline-client-${Date.now()}`;
+      const localClient: any = {
+        id: tempId,
+        name: formData.name.trim(),
+        documentId: formData.documentId.trim(),
+        email: formData.email.trim() || null,
+        phone: formData.phone.trim() || null,
+        address: formData.address.trim() || "",
+        isActive: true,
+        walletBalance: 0,
+        creditLimit: 0,
+        currentDebt: 0,
+        creditScore: 100,
+        downPaymentPercentage: 50,
+        totalPaymentsCount: 0,
+        latePaymentsCount: 0,
+      };
+      await db.clients.put(localClient);
+      await enqueueOfflineAction("CREATE_CLIENT", { ...formData }, tempId);
+      setClients(prev => [localClient, ...prev]);
+      setIsEditModalOpen(false);
+      toast.success("Cliente guardado offline", {
+        description: "Se sincronizará automáticamente al volver el internet.",
+      });
+    };
+
     setIsSaving(true);
     try {
+      if (!navigator.onLine && !selectedClient) {
+        await createClientOffline();
+        return;
+      }
       const token = localStorage.getItem("token");
       const url = selectedClient ? `${API}/clients/${selectedClient.id}` : `${API}/clients`;
       const method = selectedClient ? "PATCH" : "POST";
@@ -345,7 +405,11 @@ export default function ClientsPage() {
         toast.error("Error al guardar cliente");
       }
     } catch (error) {
-      toast.error("Error de conexión");
+      if (!selectedClient) {
+        await createClientOffline();
+      } else {
+        toast.error("Error de conexión");
+      }
     } finally {
       setIsSaving(false);
     }

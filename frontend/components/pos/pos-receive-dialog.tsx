@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { IconArrowRight, IconBarcode, IconClipboardCheck, IconLoader2, IconMinus, IconPackageImport, IconPlus, IconTrash } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
+import { applyLocalStockChanges, enqueueOfflineAction } from "@/lib/db";
 import { isBarcodeAttempt, validateLinearBarcode } from "@/lib/barcodes";
 import { playScanErrorSound, playUiSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
@@ -184,8 +185,35 @@ export function PosReceiveDialog({
     }
     if (!branchId) return toast.warning("Selecciona una sucursal primero");
 
+    const applyOffline = async () => {
+      const actionKind = mode === "count" ? "INVENTORY_RECONCILE" : "INVENTORY_RESTOCK_BULK";
+      await enqueueOfflineAction(actionKind, { branchId, items });
+      await applyLocalStockChanges(
+        items.map((i) => ({
+          variantId: i.variantId,
+          mode: mode === "count" ? "set" : "delta",
+          quantity: i.quantity,
+        })),
+      );
+      playUiSound("slide-confirm");
+      toast.success(
+        mode === "count"
+          ? `Conteo físico guardado offline (${items.length} producto(s))`
+          : `Ingreso guardado offline (${totalUnits} unidades)`,
+        { description: "Stock actualizado localmente; se sincronizará al volver el internet." },
+      );
+      setLines([]);
+      onOpenChange(false);
+      await onCompleted();
+    };
+
     setSaving(true);
     try {
+      if (!navigator.onLine) {
+        await applyOffline();
+        return;
+      }
+
       const token = localStorage.getItem("token") || "";
       const endpoint = mode === "count" ? "/inventory/reconcile" : "/inventory/restock-bulk";
       const res = await fetch(`${API_URL}${endpoint}`, {
@@ -194,7 +222,10 @@ export function PosReceiveDialog({
         body: JSON.stringify({ branchId, items }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.message || (mode === "count" ? "No se pudo aplicar el conteo" : "No se pudo registrar el ingreso"));
+      if (!res.ok) {
+        toast.error(data?.message || (mode === "count" ? "No se pudo aplicar el conteo" : "No se pudo registrar el ingreso"));
+        return;
+      }
 
       playUiSound("slide-confirm");
       if (mode === "count") {
@@ -209,8 +240,8 @@ export function PosReceiveDialog({
       setLines([]);
       onOpenChange(false);
       await onCompleted();
-    } catch (e: any) {
-      toast.error(e?.message || "No se pudo guardar el movimiento");
+    } catch {
+      await applyOffline();
     } finally {
       setSaving(false);
     }
