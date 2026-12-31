@@ -4818,7 +4818,7 @@ export default function POSPage() {
                                 className={cn(
                                   "relative flex-1 flex items-center gap-3 rounded-xl px-4 py-3.5 min-h-[60px] text-left transition-colors",
                                   isSelected
-                                    ? "border-2 border-dashed border-primary/75 bg-primary/[0.07] text-primary"
+                                    ? "border border-primary/75 bg-primary/[0.08] text-primary"
                                     : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
                                   isDisabled && "opacity-40 pointer-events-none"
                                 )}
@@ -4931,7 +4931,7 @@ export default function POSPage() {
                                       : tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
                                   </span>
                                 </div>
-                                <div className="grid grid-cols-2 gap-1.5">
+                                <div className="grid grid-cols-2 gap-2">
                                   {branchCurrencyList.map((cur, idx) => {
                                     const active = tempCurrency === cur;
                                     const label = cur === "USD" ? "$ USD" : cur === "VES" ? "Bs VES" : cur === "EUR" ? "€ EUR" : "COP";
@@ -4947,10 +4947,10 @@ export default function POSPage() {
                                         }}
                                         onClick={() => selectPaymentCurrency(cur)}
                                         className={cn(
-                                          "h-9 rounded-lg px-2.5 text-xs font-bold transition-colors flex items-center justify-between gap-1.5",
+                                          "min-h-[64px] h-16 rounded-xl px-3.5 text-sm font-bold transition-colors flex items-center justify-between gap-2",
                                           active
-                                            ? "border-2 border-dashed border-primary/75 bg-primary/[0.07] text-primary"
-                                            : "border border-border bg-card text-foreground hover:bg-muted/60"
+                                            ? "border border-primary/75 bg-primary/[0.08] text-primary"
+                                            : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50"
                                         )}
                                       >
                                         <span>{label}</span>
@@ -5008,7 +5008,7 @@ export default function POSPage() {
                                     disabled={!tempPaymentMethod || !tempCurrency || !(Number(tempAmount) > 0)}
                                     title="Confirmar este monto como pago recibido (Enter)"
                                     onClick={acceptPayment}
-                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center rounded-lg border border-dashed border-primary/50 bg-primary/10 px-3.5 text-xs font-bold text-primary transition-colors hover:bg-primary/20 disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground"
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center rounded-lg border border-primary/40 bg-primary/15 px-3.5 text-xs font-bold text-primary transition-colors hover:bg-primary/25 disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground"
                                   >
                                     Aceptar
                                   </button>
@@ -5107,7 +5107,7 @@ export default function POSPage() {
                                           setTempReference(next.join(""));
                                           if (idx < 5) refBoxRefs.current[idx + 1]?.focus();
                                         }}
-                                        className="h-10 w-full rounded-lg border border-border bg-card text-center font-mono text-sm font-bold text-foreground outline-none transition-colors focus:border-2 focus:border-dashed focus:border-primary/75 focus:bg-primary/[0.04]"
+                                        className="h-10 w-full rounded-lg border border-border bg-card text-center font-mono text-sm font-bold text-foreground outline-none transition-colors focus:border focus:border-primary/75 focus:bg-primary/[0.04]"
                                       />
                                     ))}
                                   </div>
@@ -5815,7 +5815,7 @@ export default function POSPage() {
                           className={cn(
                             "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors",
                             active
-                              ? "border-2 border-dashed border-primary/75 bg-primary/[0.07] text-primary"
+                              ? "border border-primary/75 bg-primary/[0.08] text-primary"
                               : "border border-border bg-muted/40 text-foreground hover:bg-muted"
                           )}
                         >
