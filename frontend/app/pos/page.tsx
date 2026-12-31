@@ -2199,7 +2199,12 @@ export default function POSPage() {
       toast.warning("Este cliente tiene el cupo de crédito agotado.");
       return;
     }
-    if (addedPayments.some((p) => p.method === method)) return;
+    if (addedPayments.length === 1 && addedRemainingToPay <= 0.001) {
+      setAddedPayments([]);
+      setShowSplitPaymentForm(false);
+    } else if (addedPayments.some((p) => p.method === method)) {
+      return;
+    }
     setTempPaymentMethod(method);
     if (tempCurrency && !isCustomTempAmount) {
       setTempAmount(getRequiredAmountForSelection(method, tempCurrency));
@@ -2207,6 +2212,10 @@ export default function POSPage() {
   };
 
   const selectPaymentCurrency = (cur: CashCurrency) => {
+    if (addedPayments.length === 1 && addedRemainingToPay <= 0.001) {
+      setAddedPayments([]);
+      setShowSplitPaymentForm(false);
+    }
     setTempCurrency(cur);
     setIsCustomTempCurrency(true);
     setIsCustomTempAmount(false);
@@ -2281,7 +2290,8 @@ export default function POSPage() {
       return;
     }
     const usdAmount = Math.round(toUsd(amountNum, chosenCurrency, cashRates) * 10000) / 10000;
-    const nextAdded = [...addedPayments, {
+    const basePayments = (addedPayments.length === 1 && addedRemainingToPay <= 0.001) ? [] : addedPayments;
+    const nextAdded = [...basePayments, {
       method: tempPaymentMethod,
       amount: usdAmount,
       amountLocal: Math.round(usdAmount * cashRates.VES * 100) / 100,
@@ -2294,14 +2304,20 @@ export default function POSPage() {
     const nextPaid = roundCents(nextAdded.reduce((acc, p) => acc + p.amount, 0));
     const hasMoreToPay = roundCents(nextTarget - nextPaid) > 0.001;
     setAddedPayments(nextAdded);
-    setTempPaymentMethod(null);
-    setTempCurrency(null);
-    setIsCustomTempAmount(false);
-    setIsCustomTempCurrency(false);
-    setTempReference("");
-    setRefSlots(["", "", "", "", "", ""]);
-    setShowSplitPaymentForm(hasMoreToPay);
-    if (!hasMoreToPay) setTempAmount("0");
+    if (hasMoreToPay || nextAdded.length > 1) {
+      // Split payment flow: reset picker so cashier enters the next payment method
+      setTempPaymentMethod(null);
+      setTempCurrency(null);
+      setIsCustomTempAmount(false);
+      setIsCustomTempCurrency(false);
+      setTempReference("");
+      setRefSlots(["", "", "", "", "", ""]);
+      setShowSplitPaymentForm(hasMoreToPay);
+      if (!hasMoreToPay) setTempAmount("0");
+    } else {
+      // Single payment accepted cleanly: keep the selected method/currency/amount visible in place and show Pago completado below
+      setShowSplitPaymentForm(false);
+    }
     paymentModalContentRef.current?.focus();
   };
 
@@ -2311,7 +2327,8 @@ export default function POSPage() {
     const target = e.target as HTMLElement | null;
 
     if (/^[1-9]$/.test(e.key) && !target?.matches("input, textarea, select, [contenteditable=true]")) {
-      if (!tempPaymentMethod) {
+      const hasCompletedSingle = addedPayments.length === 1 && addedRemainingToPay <= 0.001;
+      if (!tempPaymentMethod || hasCompletedSingle) {
         const picked = paymentMethodOptions.find((m) => m.hotkey === e.key);
         if (picked) {
           e.preventDefault();
@@ -2337,25 +2354,36 @@ export default function POSPage() {
     e.preventDefault();
     e.stopPropagation();
 
+    // Paso 4: once payment is accepted & complete, Enter finalizes the sale immediately
+    if (addedPayments.length > 0 && addedRemainingToPay <= 0.001) {
+      if (finalizeSaleBtnRef.current && !finalizeSaleBtnRef.current.disabled) {
+        finalizeSaleBtnRef.current.click();
+      }
+      return;
+    }
+
+    // Paso 3: typing in amount/ref or having method + currency picked triggers Aceptar
     const inAmountOrRef = target === paymentAmountInputRef.current || !!target?.closest("[data-ref-boxes]");
     if (inAmountOrRef) {
       acceptPayment();
       return;
     }
 
-    if (!tempPaymentMethod && (addedPayments.length === 0 || addedRemainingToPay > 0.01)) {
+    if (!tempPaymentMethod) {
       toast.warning("Selecciona un método de pago con clic o con su número (1–4)");
       return;
     }
-    if (tempPaymentMethod && tempPaymentMethod !== "CREDIT" && !tempCurrency && (addedPayments.length === 0 || addedRemainingToPay > 0.01)) {
+    if (tempPaymentMethod === "CREDIT") {
+      if (finalizeSaleBtnRef.current && !finalizeSaleBtnRef.current.disabled) {
+        finalizeSaleBtnRef.current.click();
+      }
+      return;
+    }
+    if (!tempCurrency) {
       toast.warning("Selecciona la moneda en que paga con clic o con su número (1–4)");
       return;
     }
-    if (addedPayments.length === 0 && !showSplitPaymentForm && draftSinglePayment && remainingToPay <= 0.01 && finalizeSaleBtnRef.current && !finalizeSaleBtnRef.current.disabled) {
-      finalizeSaleBtnRef.current.click();
-      return;
-    }
-    if (tempPaymentMethod && tempCurrency && tempPaymentMethod !== "CREDIT" && addedRemainingToPay > 0.01 && Number(tempAmount) > 0) {
+    if (Number(tempAmount) > 0) {
       acceptPayment();
       return;
     }
@@ -4903,15 +4931,15 @@ export default function POSPage() {
                     </span>
                   </div>
 
-                  {/* Payment Entry Form: Vertical tall method cards on left + Currency & Amount panel ALWAYS visible on right */}
-                  {(addedRemainingToPay > 0.001) && (addedPayments.length === 0 || showSplitPaymentForm) && (
+                  {/* Payment Entry Form: Keep visible in place when single payment accepted; show split picker only for mixto */}
+                  {((addedRemainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm)) || (addedPayments.length === 1 && !showSplitPaymentForm)) && (
                     <>
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch animate-in fade-in slide-in-from-top-2 duration-300">
                         {/* LEFT: Vertical tall payment cards stretched to match right box */}
                         <div className="sm:col-span-6 flex flex-col gap-2.5 h-full">
                           {paymentMethodOptions.map((opt) => {
                             const isSelected = tempPaymentMethod === opt.id;
-                            const isDisabled = addedPayments.some((p) => p.method === opt.id) || (opt.id === "CREDIT" && creditIsBlockedForClient);
+                            const isDisabled = (!(addedPayments.length === 1 && addedRemainingToPay <= 0.001) && addedPayments.some((p) => p.method === opt.id)) || (opt.id === "CREDIT" && creditIsBlockedForClient);
                             return (
                               <button
                                 key={opt.id}
@@ -5105,6 +5133,10 @@ export default function POSPage() {
                                     )}
                                     value={tempAmount}
                                     onChange={(e) => {
+                                      if (addedPayments.length === 1 && addedRemainingToPay <= 0.001) {
+                                        setAddedPayments([]);
+                                        setShowSplitPaymentForm(false);
+                                      }
                                       setIsCustomTempAmount(true);
                                       setTempAmount(e.target.value);
                                     }}
@@ -5117,9 +5149,16 @@ export default function POSPage() {
                                     disabled={!tempPaymentMethod || !tempCurrency || !(Number(tempAmount) > 0)}
                                     title="Confirmar este monto como pago recibido (Enter)"
                                     onClick={acceptPayment}
-                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center rounded-lg border border-primary/40 bg-primary/15 px-3.5 text-xs font-bold text-primary transition-colors hover:bg-primary/25 disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground"
+                                    className={cn(
+                                      "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center gap-1 rounded-lg border px-3 text-xs font-bold transition-colors disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground",
+                                      addedPayments.length === 1 && addedRemainingToPay <= 0.001
+                                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600"
+                                        : "border-primary/40 bg-primary/15 text-primary hover:bg-primary/25"
+                                    )}
                                   >
-                                    Aceptar
+                                    {addedPayments.length === 1 && addedRemainingToPay <= 0.001 ? (
+                                      <><IconCheck size={14} /> Aceptado</>
+                                    ) : "Aceptar"}
                                   </button>
                                 </div>
                                 {draftUsdAmount > 0 && (
@@ -5322,8 +5361,8 @@ export default function POSPage() {
                     </>
                   )}
 
-                  {/* List of Added Payments ("Pago recibido") */}
-                  {addedPayments.length > 0 && (
+                  {/* List of Added Payments ("Pagos recibidos") - only shown for split/mixed payments so single payment keeps its exact layout */}
+                  {(addedPayments.length > 1 || (addedPayments.length > 0 && addedRemainingToPay > 0.001)) && (
                     <div className="space-y-2.5 pt-1">
                       <div className="flex items-center justify-between px-0.5">
                         <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
@@ -5785,69 +5824,38 @@ export default function POSPage() {
                   className="flex-[2] h-12 rounded-md text-xs font-semibold shadow-sm"
                   disabled={
                     processing ||
-                    (addedRemainingToPay > 0.01 && !tempPaymentMethod) ||
-                    (addedRemainingToPay > 0.01 && tempPaymentMethod !== "CREDIT" && !tempCurrency) ||
-                    (tempPaymentMethod !== "CREDIT" && remainingToPay > 0.01)
+                    (tempPaymentMethod === "CREDIT"
+                      ? selectedClientId === "consumidor-final"
+                      : addedPayments.length === 0 || addedRemainingToPay > 0.001)
                   }
                   onClick={() => {
-                    if (!tempPaymentMethod && addedRemainingToPay > 0.01) {
-                      toast.error("Selecciona un método de pago para continuar.");
-                      return;
-                    }
-                    if (tempPaymentMethod !== "CREDIT" && !tempCurrency && addedRemainingToPay > 0.01) {
-                      toast.error("Selecciona la moneda en que paga para continuar.");
-                      return;
-                    }
-                    if (tempPaymentMethod === 'CREDIT' && selectedClientId === 'consumidor-final') {
-                      toast.error("No se puede fiar al consumidor final.");
-                      return;
-                    }
-
-                    // Build summary of payments (supports direct 1-click single payment OR split addedPayments)
-                    let paymentsToUse = addedPayments.length > 0
-                      ? [...addedPayments]
-                      : (draftSinglePayment ? [draftSinglePayment] : []);
-                    if (remainingToPay > 0.01 && tempPaymentMethod === 'CREDIT') {
-                      paymentsToUse.push({
-                        method: "CREDIT",
-                        amount: remainingToPay,
-                        amountLocal: remainingToPay * currentExchangeRate,
-                        exchangeRate: currentExchangeRate,
-                        reference: "",
-                        promisedPaymentDate
-                      });
-                    }
-
-                    if (paymentsToUse.length === 0) {
-                      toast.error("Selecciona un método de pago válido.");
-                      return;
-                    }
-
-                    const summary = paymentsToUse.map(p => {
-                      const name = PAYMENT_METHOD_LABELS[p.method] || p.method;
-                      return `${name} ($${p.amount.toFixed(2)} USD)`;
-                    }).join(" + ");
-
-                    // Warning details
-                    let warning = "";
-                    if (selectedClientId !== "consumidor-final") {
-                      const creditPayments = paymentsToUse.filter(p => p.method === 'CREDIT');
-                      const nonCreditPayments = paymentsToUse.filter(p => p.method !== 'CREDIT');
-
-                      const creditTotal = creditPayments.reduce((sum, p) => sum + p.amount, 0);
-                      const nonCreditTotal = nonCreditPayments.reduce((sum, p) => sum + p.amount, 0);
-
-                      if (creditTotal > 0 && nonCreditTotal > 0) {
-                        warning = `Se registrará un cobro inmediato de $${nonCreditTotal.toFixed(2)} USD y se sumará $${creditTotal.toFixed(2)} USD a la Libreta (Fiado) de ${selectedClient?.name || "cliente"}.`;
-                      } else if (nonCreditTotal > 0) {
-                        warning = `Se registrará cobro inmediato para ${selectedClient?.name || "cliente"} en lugar de sumarlo a su Libreta (Fiado).`;
+                    if (tempPaymentMethod === 'CREDIT') {
+                      if (selectedClientId === 'consumidor-final') {
+                        toast.error("No se puede fiar al consumidor final.");
+                        return;
                       }
+                      const creditPay = [...addedPayments];
+                      if (remainingToPay > 0.01) {
+                        creditPay.push({
+                          method: "CREDIT",
+                          amount: remainingToPay,
+                          amountLocal: remainingToPay * currentExchangeRate,
+                          exchangeRate: currentExchangeRate,
+                          reference: "",
+                          promisedPaymentDate
+                        });
+                      }
+                      processSale(creditPay);
+                      return;
                     }
 
-                    setPaymentsToProcess(paymentsToUse);
-                    setPaymentConfirmationSummary(summary);
-                    setPaymentConfirmationWarning(warning);
-                    setIsConfirmPaymentOpen(true);
+                    if (addedPayments.length === 0 || addedRemainingToPay > 0.001) {
+                      toast.warning("Pulsa Aceptar (o Enter) para confirmar el monto recibido antes de finalizar.");
+                      return;
+                    }
+
+                    // Finalize directly (all validations already confirmed explicitly by steps 1 -> 2 -> 3)
+                    processSale(addedPayments);
                   }}
                 >
                   {processing ? (
