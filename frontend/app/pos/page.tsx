@@ -1612,6 +1612,19 @@ export default function POSPage() {
   const { finalTotalWithIgtf: addedTotalWithIgtf } = computePaymentTotals(addedPayments);
   const addedRemainingToPay = Math.max(0, roundCents(addedTotalWithIgtf - addedPaidOnly));
 
+  // Real-time preview for the status card: always reflects live amount/vueltos even before picking a method or clicking Aceptar
+  const rawPreviewPaid = addedPayments.length > 0
+    ? roundCents(addedPaidOnly + (isCustomTempAmount && tempPaymentMethod !== "CREDIT" ? draftUsdAmount : 0))
+    : draftUsdAmount;
+  const liveChangeDue = Math.max(0, roundCents(rawPreviewPaid - finalTotalWithIgtf));
+  const livePendingUsd = addedPayments.length > 0
+    ? (isCustomTempAmount && draftUsdAmount > 0 && tempPaymentMethod !== "CREDIT"
+        ? Math.max(0, roundCents(finalTotalWithIgtf - rawPreviewPaid))
+        : addedRemainingToPay)
+    : (isCustomTempAmount && draftUsdAmount > 0 && draftUsdAmount < finalTotalWithIgtf
+        ? roundCents(finalTotalWithIgtf - draftUsdAmount)
+        : finalTotalWithIgtf);
+
   const getRequiredAmountForSelection = (method: PosPaymentMethod | null, cur: CashCurrency) => {
     const baseUsd = addedPayments.length > 0
       ? addedRemainingToPay
@@ -5166,77 +5179,94 @@ export default function POSPage() {
                     </div>
                   )}
 
-                  {/* Status Display Area: Pendiente (partial), Vueltos (changeDue > 0), or Pago completado (only once added via Aceptar) */}
-                  {(
-                    ((addedPayments.length > 0 || (tempPaymentMethod && tempPaymentMethod !== "CREDIT")) && remainingToPay > 0.001) ||
-                    changeDue > 0.001 ||
-                    (addedPayments.length > 0 && remainingToPay <= 0.001)
-                  ) && (
-                    <div className="pt-2">
-                      {remainingToPay > 0.001 ? (
-                        <div className="p-6 rounded-xl bg-amber-500/5 border border-amber-500/20 flex flex-col items-center gap-2 shadow-sm">
-                          <span className="text-[12px] font-semibold text-amber-600 tracking-tight">Pendiente por cobrar</span>
+                  {/* Status Display Area: Always shows live multi-currency pending / real-time vueltos, and Pago completado once squared via Aceptar */}
+                  <div className="pt-2">
+                    {liveChangeDue > 0.001 ? (
+                      <div className="space-y-4">
+                        <div className="p-6 rounded-xl bg-blue-500/5 border border-blue-500/20 flex flex-col items-center gap-2 shadow-sm">
+                          <span className="text-[12px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
                           <div className="flex flex-col items-center gap-1 text-center">
-                            <span className="text-4xl font-bold text-amber-500 tabular-nums tracking-tighter leading-none">${remainingToPay.toFixed(2)}</span>
-                            <span className="text-3xl font-bold text-amber-500/70 tabular-nums tracking-tighter leading-none">
-                              Bs {(remainingToPay * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            <span className="text-4xl font-bold text-blue-600 tabular-nums tracking-tighter leading-none">${liveChangeDue.toFixed(2)}</span>
+                            <span className="text-3xl font-bold text-blue-600/70 tabular-nums tracking-tighter leading-none">
+                              Bs {(liveChangeDue * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
-                            {branchCurrencyList.includes("COP") && cashRates.COP > 0 && (
-                              <span className="text-xl font-bold text-amber-600 tabular-nums tracking-tighter leading-none">
-                                ~ {formatMoney(cashDue(fromUsd(remainingToPay, "COP", cashRates), "COP"), "COP")} <span className="text-xs font-semibold">en efectivo</span>
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ) : changeDue > 0.001 ? (
-                        <div className="space-y-4">
-                          <div className="p-6 rounded-xl bg-blue-500/5 border border-blue-500/20 flex flex-col items-center gap-2 shadow-sm">
-                            <span className="text-[12px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
-                            <div className="flex flex-col items-center gap-1 text-center">
-                              <span className="text-4xl font-bold text-blue-600 tabular-nums tracking-tighter leading-none">${changeDue.toFixed(2)}</span>
-                              <span className="text-3xl font-bold text-blue-600/70 tabular-nums tracking-tighter leading-none">
-                                Bs {(changeDue * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </span>
-                            </div>
-                          </div>
-                          {!saveChangeToWallet && (
-                            <div className="space-y-2 rounded-lg border p-4">
-                              <span className="text-xs font-semibold text-foreground/80">¿En qué moneda das el vuelto?</span>
-                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                                {branchCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(changeDue * cashRates[c], c) > 0).map((c) => {
-                                  const lastCash = [...effectivePaymentsForSummary].reverse().find((x: any) => x.method === "CASH") as any;
-                                  const selected = (changeCurrency ?? lastCash?.currency ?? "USD") === c;
-                                  return (
-                                    <button key={c} type="button" onClick={() => setChangeCurrency(c)} className={cn("rounded-lg border px-3 py-2 text-left transition", selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted")}>
-                                      <span className="block text-[11px] text-muted-foreground">{CURRENCY_META[c].label}</span>
-                                      <span className="block text-sm font-bold tabular-nums">{formatMoney(cashChange(changeDue * cashRates[c], c), c)}</span>
-                                    </button>
-                                  );
-                                })}
+                            {(branchCurrencyList.includes("EUR") && cashRates.EUR > 0) || (branchCurrencyList.includes("COP") && cashRates.COP > 0) ? (
+                              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                {branchCurrencyList.includes("EUR") && cashRates.EUR > 0 && (
+                                  <span className="rounded-md bg-blue-500/10 px-2.5 py-0.5 text-xs font-bold text-blue-700 tabular-nums">
+                                    {formatMoney(cashChange(liveChangeDue * cashRates.EUR, "EUR"), "EUR")}
+                                  </span>
+                                )}
+                                {branchCurrencyList.includes("COP") && cashRates.COP > 0 && (
+                                  <span className="rounded-md bg-blue-500/10 px-2.5 py-0.5 text-xs font-bold text-blue-700 tabular-nums">
+                                    {formatMoney(cashChange(liveChangeDue * cashRates.COP, "COP"), "COP")}
+                                  </span>
+                                )}
                               </div>
-                              <span className="block text-[11px] text-muted-foreground">El vuelto sale de la gaveta: el cierre de caja lo descuenta en esa moneda.</span>
-                            </div>
-                          )}
-                          {selectedClientId !== "consumidor-final" && (
-                            <div className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border">
-                              <div className="flex flex-col">
-                                <span className="text-xs font-semibold text-foreground/80">Abonar al monedero</span>
-                                <span className="text-[11px] text-muted-foreground font-medium">Guardar el vuelto para futuras compras</span>
-                              </div>
-                              <Switch checked={saveChangeToWallet} onCheckedChange={setSaveChangeToWallet} />
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="p-6 rounded-xl bg-primary/5 border border-primary/20 flex flex-col items-center gap-3 shadow-sm">
-                          <span className="text-xs font-bold text-primary tracking-tight">Pago completado</span>
-                          <div className="size-12 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-md shadow-primary/20">
-                            <IconCircleCheckFilled size={26} />
+                            ) : null}
                           </div>
                         </div>
-                      )}
-                    </div>
-                  )}
+                        {!saveChangeToWallet && (
+                          <div className="space-y-2 rounded-lg border p-4">
+                            <span className="text-xs font-semibold text-foreground/80">¿En qué moneda das el vuelto?</span>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                              {branchCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(liveChangeDue * cashRates[c], c) > 0).map((c) => {
+                                const lastCash = [...effectivePaymentsForSummary].reverse().find((x: any) => x.method === "CASH") as any;
+                                const selected = (changeCurrency ?? lastCash?.currency ?? tempCurrency ?? "USD") === c;
+                                return (
+                                  <button key={c} type="button" onClick={() => setChangeCurrency(c)} className={cn("rounded-lg border px-3 py-2 text-left transition", selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted")}>
+                                    <span className="block text-[11px] text-muted-foreground">{CURRENCY_META[c].label}</span>
+                                    <span className="block text-sm font-bold tabular-nums">{formatMoney(cashChange(liveChangeDue * cashRates[c], c), c)}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <span className="block text-[11px] text-muted-foreground">El vuelto sale de la gaveta: el cierre de caja lo descuenta en esa moneda.</span>
+                          </div>
+                        )}
+                        {selectedClientId !== "consumidor-final" && (
+                          <div className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border">
+                            <div className="flex flex-col">
+                              <span className="text-xs font-semibold text-foreground/80">Abonar al monedero</span>
+                              <span className="text-[11px] text-muted-foreground font-medium">Guardar el vuelto para futuras compras</span>
+                            </div>
+                            <Switch checked={saveChangeToWallet} onCheckedChange={setSaveChangeToWallet} />
+                          </div>
+                        )}
+                      </div>
+                    ) : addedPayments.length > 0 && addedRemainingToPay <= 0.001 ? (
+                      <div className="p-6 rounded-xl bg-primary/5 border border-primary/20 flex flex-col items-center gap-3 shadow-sm">
+                        <span className="text-xs font-bold text-primary tracking-tight">Pago completado</span>
+                        <div className="size-12 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-md shadow-primary/20">
+                          <IconCircleCheckFilled size={26} />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-6 rounded-xl bg-amber-500/5 border border-amber-500/20 flex flex-col items-center gap-2 shadow-sm">
+                        <span className="text-[12px] font-semibold text-amber-600 tracking-tight">Pendiente por cobrar</span>
+                        <div className="flex flex-col items-center gap-1 text-center">
+                          <span className="text-4xl font-bold text-amber-500 tabular-nums tracking-tighter leading-none">${livePendingUsd.toFixed(2)}</span>
+                          <span className="text-3xl font-bold text-amber-500/70 tabular-nums tracking-tighter leading-none">
+                            Bs {(livePendingUsd * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          {(branchCurrencyList.includes("EUR") && cashRates.EUR > 0) || (branchCurrencyList.includes("COP") && cashRates.COP > 0) ? (
+                            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                              {branchCurrencyList.includes("EUR") && cashRates.EUR > 0 && (
+                                <span className="rounded-md bg-amber-500/10 px-2.5 py-0.5 text-xs font-bold text-amber-700 tabular-nums">
+                                  {formatMoney(fromUsd(livePendingUsd, "EUR", cashRates), "EUR")}
+                                </span>
+                              )}
+                              {branchCurrencyList.includes("COP") && cashRates.COP > 0 && (
+                                <span className="rounded-md bg-amber-500/10 px-2.5 py-0.5 text-xs font-bold text-amber-700 tabular-nums">
+                                  ~ {formatMoney(cashDue(fromUsd(livePendingUsd, "COP", cashRates), "COP"), "COP")} en efectivo
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    )}
+                  </div>
 
                   {/* Switch to enable/disable printing receipt */}
                   <label htmlFor="print-receipt-switch" className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border transition-all duration-300 cursor-pointer">
