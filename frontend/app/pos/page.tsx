@@ -783,12 +783,13 @@ export default function POSPage() {
   const [checkingActivation, setCheckingActivation] = useState(false);
   const [tempAmount, setTempAmount] = useState<string>("0");
   const [tempReference, setTempReference] = useState<string>("");
+  const [refSlots, setRefSlots] = useState<string[]>(["", "", "", "", "", ""]);
   const [syncingBcv, setSyncingBcv] = useState(false);
   const [settings, setSettings] = useState<any>(null);
   const { currency, setCurrency, exchangeRate: bcvRate, eurExchangeRate: bcvEurRate, bcvDate, refreshRates, formatPrice, currencies: branchCurrencyList, cashRates } = useCurrency();
   const [baseCurrency, setBaseCurrency] = useState<"USD" | "EUR">("USD");
   const [useWalletBalance, setUseWalletBalance] = useState(false);
-  const [tempCurrency, setTempCurrency] = useState<CashCurrency>("USD");
+  const [tempCurrency, setTempCurrency] = useState<CashCurrency | null>(null);
   // Currency the change is handed back in (null = the one of the last cash payment)
   const [changeCurrency, setChangeCurrency] = useState<CashCurrency | null>(null);
 
@@ -1584,10 +1585,11 @@ export default function POSPage() {
   };
 
   const parsedTempAmount = Number(tempAmount);
-  const draftUsdAmount = !isNaN(parsedTempAmount) && parsedTempAmount > 0 && cashRates[tempCurrency] > 0
-    ? Math.round(toUsd(parsedTempAmount, tempCurrency, cashRates) * 10000) / 10000
+  const previewCurrency: CashCurrency = tempCurrency ?? "USD";
+  const draftUsdAmount = !isNaN(parsedTempAmount) && parsedTempAmount > 0 && cashRates[previewCurrency] > 0
+    ? Math.round(toUsd(parsedTempAmount, previewCurrency, cashRates) * 10000) / 10000
     : 0;
-  const draftSinglePayment = (addedPayments.length === 0 && !showSplitPaymentForm && tempPaymentMethod && tempPaymentMethod !== "CREDIT" && draftUsdAmount > 0)
+  const draftSinglePayment = (addedPayments.length === 0 && !showSplitPaymentForm && tempPaymentMethod && tempCurrency && tempPaymentMethod !== "CREDIT" && draftUsdAmount > 0)
     ? {
         method: tempPaymentMethod,
         amount: draftUsdAmount,
@@ -1615,7 +1617,7 @@ export default function POSPage() {
   // Real-time preview for the status card: always reflects live amount/vueltos even before picking a method or clicking Aceptar
   const rawPreviewPaid = addedPayments.length > 0
     ? roundCents(addedPaidOnly + (isCustomTempAmount && tempPaymentMethod !== "CREDIT" ? draftUsdAmount : 0))
-    : draftUsdAmount;
+    : (isCustomTempAmount || (tempPaymentMethod && tempCurrency) ? draftUsdAmount : 0);
   const liveChangeDue = Math.max(0, roundCents(rawPreviewPaid - finalTotalWithIgtf));
   const livePendingUsd = addedPayments.length > 0
     ? (isCustomTempAmount && draftUsdAmount > 0 && tempPaymentMethod !== "CREDIT"
@@ -1625,19 +1627,20 @@ export default function POSPage() {
         ? roundCents(finalTotalWithIgtf - draftUsdAmount)
         : finalTotalWithIgtf);
 
-  const getRequiredAmountForSelection = (method: PosPaymentMethod | null, cur: CashCurrency) => {
+  const getRequiredAmountForSelection = (method: PosPaymentMethod | null, cur: CashCurrency | null) => {
+    const resolvedCur: CashCurrency = cur ?? "USD";
     const baseUsd = addedPayments.length > 0
       ? addedRemainingToPay
       : Math.max(0, roundCents(updatedTotal - walletDeduction));
-    const includesIgtf = addedPayments.length === 0 && method === "CASH" && ["USD", "EUR", "COP"].includes(cur);
+    const includesIgtf = addedPayments.length === 0 && method === "CASH" && ["USD", "EUR", "COP"].includes(resolvedCur);
     const usdTarget = includesIgtf
       ? roundCents(baseUsd + roundCents(baseUsd * (igtfRateVal / 100)))
       : baseUsd;
-    const inCurrency = fromUsd(usdTarget, cur, cashRates);
-    return cur === "USD" ? usdTarget.toFixed(2) : String(method === "CASH" ? cashDue(inCurrency, cur) : inCurrency);
+    const inCurrency = fromUsd(usdTarget, resolvedCur, cashRates);
+    return resolvedCur === "USD" ? usdTarget.toFixed(2) : String(method === "CASH" ? cashDue(inCurrency, resolvedCur) : inCurrency);
   };
 
-  // Sync tempAmount with currency changes while not custom-edited, and never auto-select a default method
+  // Sync tempAmount with currency changes while not custom-edited, and never auto-select a default method or currency
   useEffect(() => {
     if (!isPaymentModalOpen) return;
 
@@ -2165,14 +2168,14 @@ export default function POSPage() {
 
   const paymentMethodOptions = useMemo(() => {
     const items: Array<{ id: PosPaymentMethod; label: string; hint: string; icon: React.ReactNode }> = [
-      { id: "CASH", label: "Efectivo", hint: "Gaveta · $ o Bs", icon: <IconCash size={18} /> },
-      { id: "CARD", label: "Tarjeta (punto)", hint: "Punto de venta · Bs", icon: <IconCreditCard size={18} /> },
-      { id: "TRANSFER", label: "Transferencia", hint: "Banco · Bs por defecto", icon: <IconBuilding size={18} /> },
+      { id: "CASH", label: "Efectivo", hint: "Gaveta · físico", icon: <IconCash size={18} /> },
+      { id: "CARD", label: "Tarjeta (punto)", hint: "Punto de venta", icon: <IconCreditCard size={18} /> },
+      { id: "TRANSFER", label: "Transferencia", hint: "Transferencia bancaria", icon: <IconBuilding size={18} /> },
     ];
-    if (settings?.pagoMovilEnabled) items.push({ id: "PAGO_MOVIL", label: "Pago móvil", hint: "Pago móvil · Bs", icon: <IconDevices size={18} /> });
-    if (settings?.binanceEnabled) items.push({ id: "BINANCE", label: "Binance Pay", hint: "Digital · USD", icon: <IconHexagon size={18} /> });
-    if (settings?.zinliEnabled) items.push({ id: "ZINLI", label: "Zinli", hint: "Digital · USD", icon: <IconWorld size={18} /> });
-    if (settings?.paypalEnabled) items.push({ id: "PAYPAL", label: "PayPal", hint: "Digital · USD", icon: <IconBuilding size={18} /> });
+    if (settings?.pagoMovilEnabled) items.push({ id: "PAGO_MOVIL", label: "Pago móvil", hint: "Transferencia instantánea", icon: <IconDevices size={18} /> });
+    if (settings?.binanceEnabled) items.push({ id: "BINANCE", label: "Binance Pay", hint: "Pago digital", icon: <IconHexagon size={18} /> });
+    if (settings?.zinliEnabled) items.push({ id: "ZINLI", label: "Zinli", hint: "Pago digital", icon: <IconWorld size={18} /> });
+    if (settings?.paypalEnabled) items.push({ id: "PAYPAL", label: "PayPal", hint: "Pago digital", icon: <IconBuilding size={18} /> });
     if (selectedClientId !== "consumidor-final" && availableWallet > 0) {
       items.push({ id: "WALLET", label: "Monedero", hint: `Saldo $${availableWallet.toFixed(2)}`, icon: <IconWallet size={18} /> });
     }
@@ -2185,30 +2188,23 @@ export default function POSPage() {
     return items.map((item, idx) => ({ ...item, hotkey: idx < 9 ? String(idx + 1) : undefined }));
   }, [settings, selectedClientId, availableWallet, creditIsBlockedForClient]);
 
-  const defaultCurrencyForMethod = (method: PosPaymentMethod, currentCur: CashCurrency): CashCurrency => {
-    const hasVes = branchCurrencyList.includes("VES");
-    if (!isCustomTempCurrency) {
-      if ((method === "CARD" || method === "PAGO_MOVIL" || method === "TRANSFER") && hasVes) {
-        return "VES";
-      }
-      return "USD";
-    }
-    return currentCur;
-  };
-
   const selectPaymentMethod = (method: PosPaymentMethod) => {
     if (method === "CREDIT" && creditIsBlockedForClient) {
       toast.warning("Este cliente tiene el cupo de crédito agotado.");
       return;
     }
     if (addedPayments.some((p) => p.method === method)) return;
-    const nextCurrency = defaultCurrencyForMethod(method, tempCurrency);
     setTempPaymentMethod(method);
-    setTempCurrency(nextCurrency);
-    if (!isCustomTempAmount || nextCurrency !== tempCurrency) {
-      setIsCustomTempAmount(false);
-      setTempAmount(getRequiredAmountForSelection(method, nextCurrency));
+    if (tempCurrency && !isCustomTempAmount) {
+      setTempAmount(getRequiredAmountForSelection(method, tempCurrency));
     }
+  };
+
+  const selectPaymentCurrency = (cur: CashCurrency) => {
+    setTempCurrency(cur);
+    setIsCustomTempCurrency(true);
+    setIsCustomTempAmount(false);
+    setTempAmount(getRequiredAmountForSelection(tempPaymentMethod, cur));
   };
 
   /** Switches the active single payment method directly inside the confirmation dialog. */
@@ -2256,6 +2252,52 @@ export default function POSPage() {
   const addPaymentBtnRef = useRef<HTMLButtonElement>(null);
   const finalizeSaleBtnRef = useRef<HTMLButtonElement>(null);
   const paymentModalContentRef = useRef<HTMLDivElement>(null);
+  const paymentAmountInputRef = useRef<HTMLInputElement>(null);
+  const refBoxRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  const acceptPayment = () => {
+    if (!tempPaymentMethod) {
+      toast.warning("Elige primero un método de pago a la izquierda");
+      return;
+    }
+    if (tempPaymentMethod !== "CREDIT" && !tempCurrency) {
+      toast.warning("Selecciona la moneda en que paga (clic o 1–4)");
+      return;
+    }
+    const chosenCurrency: CashCurrency = tempCurrency ?? "USD";
+    const amountNum = Number(tempAmount);
+    if (isNaN(amountNum) || amountNum <= 0) {
+      toast.error("Ingresa un monto válido mayor a 0");
+      return;
+    }
+    if (!(cashRates[chosenCurrency] > 0)) {
+      toast.error("Falta la tasa del peso colombiano: configúrala en el panel, botón COP");
+      return;
+    }
+    const usdAmount = Math.round(toUsd(amountNum, chosenCurrency, cashRates) * 10000) / 10000;
+    const nextAdded = [...addedPayments, {
+      method: tempPaymentMethod,
+      amount: usdAmount,
+      amountLocal: Math.round(usdAmount * cashRates.VES * 100) / 100,
+      exchangeRate: cashRates.VES,
+      reference: tempPaymentMethod === "CASH" || tempPaymentMethod === "CREDIT" ? "" : tempReference,
+      currency: chosenCurrency,
+      amountCurrency: amountNum,
+    } as any];
+    const { finalTotalWithIgtf: nextTarget } = computePaymentTotals(nextAdded);
+    const nextPaid = roundCents(nextAdded.reduce((acc, p) => acc + p.amount, 0));
+    const hasMoreToPay = roundCents(nextTarget - nextPaid) > 0.001;
+    setAddedPayments(nextAdded);
+    setTempPaymentMethod(null);
+    setTempCurrency(null);
+    setIsCustomTempAmount(false);
+    setIsCustomTempCurrency(false);
+    setTempReference("");
+    setRefSlots(["", "", "", "", "", ""]);
+    setShowSplitPaymentForm(hasMoreToPay);
+    if (!hasMoreToPay) setTempAmount("0");
+    paymentModalContentRef.current?.focus();
+  };
 
   const handlePaymentModalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2263,32 +2305,52 @@ export default function POSPage() {
     const target = e.target as HTMLElement | null;
 
     if (/^[1-9]$/.test(e.key) && !target?.matches("input, textarea, select, [contenteditable=true]")) {
-      const picked = paymentMethodOptions.find((m) => m.hotkey === e.key);
-      if (picked) {
-        e.preventDefault();
-        e.stopPropagation();
-        selectPaymentMethod(picked.id);
+      if (!tempPaymentMethod) {
+        const picked = paymentMethodOptions.find((m) => m.hotkey === e.key);
+        if (picked) {
+          e.preventDefault();
+          e.stopPropagation();
+          selectPaymentMethod(picked.id);
+        }
+      } else if (tempPaymentMethod !== "CREDIT") {
+        const idx = Number(e.key) - 1;
+        const cur = branchCurrencyList[idx];
+        if (cur) {
+          e.preventDefault();
+          e.stopPropagation();
+          selectPaymentCurrency(cur);
+        }
       }
       return;
     }
 
     if (e.key !== "Enter") return;
-    // Never let Enter trigger a payment method button click; only click or number keys select methods
-    const onMethodBtn = !!target?.closest("[data-payment-method-btn]");
-    if (!onMethodBtn && target?.matches("button, a[href], [role=button], textarea, select")) return;
+    // Never let Enter trigger payment method or currency buttons; only click or number keys select them
+    const onSelectionBtn = !!target?.closest("[data-payment-method-btn], [data-currency-btn]");
+    if (!onSelectionBtn && target?.matches("button, a[href], [role=button], textarea, select")) return;
     e.preventDefault();
     e.stopPropagation();
 
+    const inAmountOrRef = target === paymentAmountInputRef.current || !!target?.closest("[data-ref-boxes]");
+    if (inAmountOrRef) {
+      acceptPayment();
+      return;
+    }
+
     if (!tempPaymentMethod && (addedPayments.length === 0 || addedRemainingToPay > 0.01)) {
       toast.warning("Selecciona un método de pago con clic o con su número (1–4)");
+      return;
+    }
+    if (tempPaymentMethod && tempPaymentMethod !== "CREDIT" && !tempCurrency && (addedPayments.length === 0 || addedRemainingToPay > 0.01)) {
+      toast.warning("Selecciona la moneda en que paga con clic o con su número (1–4)");
       return;
     }
     if (addedPayments.length === 0 && !showSplitPaymentForm && draftSinglePayment && remainingToPay <= 0.01 && finalizeSaleBtnRef.current && !finalizeSaleBtnRef.current.disabled) {
       finalizeSaleBtnRef.current.click();
       return;
     }
-    if (tempPaymentMethod && tempPaymentMethod !== "CREDIT" && addedRemainingToPay > 0.01 && Number(tempAmount) > 0 && addPaymentBtnRef.current) {
-      addPaymentBtnRef.current.click();
+    if (tempPaymentMethod && tempCurrency && tempPaymentMethod !== "CREDIT" && addedRemainingToPay > 0.01 && Number(tempAmount) > 0) {
+      acceptPayment();
       return;
     }
     if (finalizeSaleBtnRef.current && !finalizeSaleBtnRef.current.disabled) {
@@ -2298,13 +2360,14 @@ export default function POSPage() {
 
   const openPaymentModal = (_method?: "CASH" | "CARD") => {
     if (clientMissingData) return toast.error("Completa los datos del cliente para procesar el pago");
-    setAddedPayments([]); setChangeCurrency(null); // Start fresh with NO method preselected
+    setAddedPayments([]); setChangeCurrency(null); // Start fresh with NO method and NO currency preselected
     setShowSplitPaymentForm(false);
     setTempPaymentMethod(null);
+    setTempCurrency(null);
     setIsCustomTempAmount(false);
     setIsCustomTempCurrency(false);
     setTempReference("");
-    setTempCurrency("USD");
+    setRefSlots(["", "", "", "", "", ""]);
     setTempAmount(Math.max(0, roundCents(updatedTotal - walletDeduction)).toFixed(2));
     setIsPaymentModalOpen(true);
   };
@@ -4753,10 +4816,10 @@ export default function POSPage() {
                                 }}
                                 onClick={() => selectPaymentMethod(opt.id)}
                                 className={cn(
-                                  "relative flex-1 flex items-center gap-3 rounded-xl border px-4 py-3.5 min-h-[60px] text-left transition-all active:scale-[0.99]",
+                                  "relative flex-1 flex items-center gap-3 rounded-xl px-4 py-3.5 min-h-[60px] text-left transition-colors",
                                   isSelected
-                                    ? "border-primary/60 bg-primary/10 text-primary shadow-xs ring-2 ring-primary/15"
-                                    : "border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
+                                    ? "border-2 border-dashed border-primary/75 bg-primary/[0.07] text-primary"
+                                    : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
                                   isDisabled && "opacity-40 pointer-events-none"
                                 )}
                               >
@@ -4858,47 +4921,56 @@ export default function POSPage() {
                             </div>
                           ) : (
                             <>
-                              {/* Visible Currency Selector Pills */}
+                              {/* Visible Currency Selector Pills (not preselected by default; selectable via click or 1-4 once method picked) */}
                               <div className="space-y-1.5">
                                 <div className="flex items-center justify-between">
                                   <label className="text-[11px] font-bold text-muted-foreground">Moneda en que paga</label>
                                   <span className="text-[10px] text-muted-foreground">
-                                    {tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
+                                    {!tempCurrency
+                                      ? (tempPaymentMethod ? "Elige moneda (1–4)" : "Sin seleccionar")
+                                      : tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
                                   </span>
                                 </div>
                                 <div className="grid grid-cols-2 gap-1.5">
-                                  {branchCurrencyList.map((cur) => {
+                                  {branchCurrencyList.map((cur, idx) => {
                                     const active = tempCurrency === cur;
                                     const label = cur === "USD" ? "$ USD" : cur === "VES" ? "Bs VES" : cur === "EUR" ? "€ EUR" : "COP";
                                     return (
                                       <button
                                         key={cur}
                                         type="button"
-                                        onClick={() => {
-                                          setTempCurrency(cur);
-                                          setIsCustomTempCurrency(true);
-                                          setIsCustomTempAmount(false);
-                                          setTempAmount(getRequiredAmountForSelection(tempPaymentMethod, cur));
+                                        data-currency-btn
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter" || e.key === " ") {
+                                            e.preventDefault();
+                                          }
                                         }}
+                                        onClick={() => selectPaymentCurrency(cur)}
                                         className={cn(
-                                          "h-9 rounded-lg border px-2.5 text-xs font-bold transition-all active:scale-[0.98]",
+                                          "h-9 rounded-lg px-2.5 text-xs font-bold transition-colors flex items-center justify-between gap-1.5",
                                           active
-                                            ? "border-primary/60 bg-primary/10 text-primary ring-1 ring-primary/20 shadow-xs"
-                                            : "border-border bg-card text-foreground hover:bg-muted/60"
+                                            ? "border-2 border-dashed border-primary/75 bg-primary/[0.07] text-primary"
+                                            : "border border-border bg-card text-foreground hover:bg-muted/60"
                                         )}
                                       >
-                                        {label}
+                                        <span>{label}</span>
+                                        <kbd className={cn(
+                                          "rounded px-1.5 py-0.5 text-[10px] font-mono font-bold leading-none",
+                                          active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+                                        )}>
+                                          {idx + 1}
+                                        </kbd>
                                       </button>
                                     );
                                   })}
                                 </div>
                               </div>
 
-                              {/* Always-Visible Amount Input with inline Aceptar button */}
+                              {/* Always-Visible Amount Input with inline Aceptar button (also submits on Enter when method + currency chosen) */}
                               <div className="space-y-1.5">
                                 <div className="flex items-center justify-between">
                                   <label className="text-[11px] font-bold text-muted-foreground">Monto recibido</label>
-                                  {isCustomTempAmount && (
+                                  {isCustomTempAmount && tempCurrency && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -4913,13 +4985,14 @@ export default function POSPage() {
                                 </div>
                                 <div className="relative">
                                   <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-extrabold text-muted-foreground">
-                                    {tempCurrency === "USD" ? "$" : tempCurrency === "VES" ? "Bs" : tempCurrency === "EUR" ? "€" : "COP"}
+                                    {previewCurrency === "USD" ? "$" : previewCurrency === "VES" ? "Bs" : previewCurrency === "EUR" ? "€" : "COP"}
                                   </span>
                                   <Input
+                                    ref={paymentAmountInputRef}
                                     type="number"
                                     className={cn(
-                                      "h-12 pr-24 rounded-xl bg-card text-base font-bold border-border/80 tracking-tight tabular-nums",
-                                      tempCurrency === "COP" ? "pl-12" : tempCurrency === "VES" ? "pl-9" : "pl-7"
+                                      "h-12 pr-24 rounded-xl bg-card text-base font-bold border-border/80 tracking-tight tabular-nums shadow-none focus-visible:ring-0 focus-visible:border-primary",
+                                      previewCurrency === "COP" ? "pl-12" : previewCurrency === "VES" ? "pl-9" : "pl-7"
                                     )}
                                     value={tempAmount}
                                     onChange={(e) => {
@@ -4932,62 +5005,113 @@ export default function POSPage() {
                                   <button
                                     ref={addPaymentBtnRef}
                                     type="button"
-                                    disabled={!tempPaymentMethod || !(Number(tempAmount) > 0)}
-                                    title="Confirmar este monto como pago recibido"
-                                    onClick={() => {
-                                      if (!tempPaymentMethod) {
-                                        toast.warning("Elige primero un método de pago a la izquierda");
-                                        return;
-                                      }
-                                      const amountNum = Number(tempAmount);
-                                      if (isNaN(amountNum) || amountNum <= 0) {
-                                        toast.error("Ingresa un monto válido mayor a 0");
-                                        return;
-                                      }
-                                      if (!(cashRates[tempCurrency] > 0)) return toast.error("Falta la tasa del peso colombiano: configúrala en el panel, botón COP");
-                                      const usdAmount = Math.round(toUsd(amountNum, tempCurrency, cashRates) * 10000) / 10000;
-                                      const nextAdded = [...addedPayments, {
-                                        method: tempPaymentMethod,
-                                        amount: usdAmount,
-                                        amountLocal: Math.round(usdAmount * cashRates.VES * 100) / 100,
-                                        exchangeRate: cashRates.VES,
-                                        reference: tempReference,
-                                        currency: tempCurrency,
-                                        amountCurrency: amountNum,
-                                      } as any];
-                                      const { finalTotalWithIgtf: nextTarget } = computePaymentTotals(nextAdded);
-                                      const nextPaid = roundCents(nextAdded.reduce((acc, p) => acc + p.amount, 0));
-                                      const hasMoreToPay = roundCents(nextTarget - nextPaid) > 0.001;
-                                      setAddedPayments(nextAdded);
-                                      setTempPaymentMethod(null);
-                                      setIsCustomTempAmount(false);
-                                      setIsCustomTempCurrency(false);
-                                      setTempReference("");
-                                      setShowSplitPaymentForm(hasMoreToPay);
-                                      if (!hasMoreToPay) setTempAmount("0");
-                                    }}
-                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center rounded-lg border border-primary/30 bg-primary/15 px-3.5 text-xs font-bold text-primary transition-all hover:bg-primary/25 active:scale-[0.97] disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground"
+                                    disabled={!tempPaymentMethod || !tempCurrency || !(Number(tempAmount) > 0)}
+                                    title="Confirmar este monto como pago recibido (Enter)"
+                                    onClick={acceptPayment}
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center rounded-lg border border-dashed border-primary/50 bg-primary/10 px-3.5 text-xs font-bold text-primary transition-colors hover:bg-primary/20 disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground"
                                   >
                                     Aceptar
                                   </button>
                                 </div>
                                 {draftUsdAmount > 0 && (
                                   <p className="text-[11px] text-muted-foreground tabular-nums">
-                                    {tempCurrency === "VES"
+                                    {previewCurrency === "VES"
                                       ? `Equivale a $${draftUsdAmount.toFixed(2)} USD`
                                       : `Equivale a Bs ${(draftUsdAmount * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                   </p>
                                 )}
                               </div>
 
-                              {/* Optional Reference (when method !== CASH) */}
-                              {tempPaymentMethod && tempPaymentMethod !== "CASH" && (
-                                <Input
-                                  className="h-10 rounded-lg bg-card text-[13px] font-medium border-border/80"
-                                  value={tempReference}
-                                  onChange={(e) => setTempReference(e.target.value)}
-                                  placeholder="Referencia (opcional)"
-                                />
+                              {/* 6-digit reference boxes (when method !== CASH && !== WALLET) */}
+                              {tempPaymentMethod && tempPaymentMethod !== "CASH" && tempPaymentMethod !== "WALLET" && (
+                                <div className="space-y-1.5" data-ref-boxes>
+                                  <div className="flex items-center justify-between">
+                                    <label className="text-[11px] font-bold text-muted-foreground">Últimos 6 dígitos de referencia <span className="font-normal">(opcional)</span></label>
+                                    {tempReference && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setRefSlots(["", "", "", "", "", ""]);
+                                          setTempReference("");
+                                        }}
+                                        className="text-[10px] font-bold text-muted-foreground hover:text-foreground"
+                                      >
+                                        Limpiar
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="grid grid-cols-6 gap-1.5">
+                                    {refSlots.map((digit, idx) => (
+                                      <input
+                                        key={idx}
+                                        ref={(el) => { refBoxRefs.current[idx] = el; }}
+                                        type="text"
+                                        inputMode="numeric"
+                                        maxLength={1}
+                                        value={digit}
+                                        placeholder="•"
+                                        onFocus={(e) => e.target.select()}
+                                        onPaste={(e) => {
+                                          const pasted = e.clipboardData.getData("text").replace(/\D/g, "");
+                                          if (!pasted) return;
+                                          e.preventDefault();
+                                          const last6 = pasted.slice(-6).split("");
+                                          const next = ["", "", "", "", "", ""];
+                                          for (let k = 0; k < last6.length; k++) next[k] = last6[k];
+                                          setRefSlots(next);
+                                          setTempReference(next.join(""));
+                                          refBoxRefs.current[Math.min(5, last6.length - 1)]?.focus();
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Backspace") {
+                                            e.preventDefault();
+                                            const next = [...refSlots];
+                                            if (next[idx]) {
+                                              next[idx] = "";
+                                              setRefSlots(next);
+                                              setTempReference(next.join(""));
+                                            } else if (idx > 0) {
+                                              next[idx - 1] = "";
+                                              setRefSlots(next);
+                                              setTempReference(next.join(""));
+                                              refBoxRefs.current[idx - 1]?.focus();
+                                            }
+                                          } else if (e.key === "ArrowLeft" && idx > 0) {
+                                            e.preventDefault();
+                                            refBoxRefs.current[idx - 1]?.focus();
+                                          } else if (e.key === "ArrowRight" && idx < 5) {
+                                            e.preventDefault();
+                                            refBoxRefs.current[idx + 1]?.focus();
+                                          }
+                                        }}
+                                        onChange={(e) => {
+                                          const clean = e.target.value.replace(/\D/g, "");
+                                          const next = [...refSlots];
+                                          if (!clean) {
+                                            next[idx] = "";
+                                            setRefSlots(next);
+                                            setTempReference(next.join(""));
+                                            return;
+                                          }
+                                          if (clean.length > 1) {
+                                            const last6 = clean.slice(-6).split("");
+                                            const filled = ["", "", "", "", "", ""];
+                                            for (let k = 0; k < last6.length; k++) filled[k] = last6[k];
+                                            setRefSlots(filled);
+                                            setTempReference(filled.join(""));
+                                            refBoxRefs.current[Math.min(5, last6.length - 1)]?.focus();
+                                            return;
+                                          }
+                                          next[idx] = clean;
+                                          setRefSlots(next);
+                                          setTempReference(next.join(""));
+                                          if (idx < 5) refBoxRefs.current[idx + 1]?.focus();
+                                        }}
+                                        className="h-10 w-full rounded-lg border border-border bg-card text-center font-mono text-sm font-bold text-foreground outline-none transition-colors focus:border-2 focus:border-dashed focus:border-primary/75 focus:bg-primary/[0.04]"
+                                      />
+                                    ))}
+                                  </div>
+                                </div>
                               )}
 
                               {tempPaymentMethod === "WALLET" && selectedClientId !== "consumidor-final" && (
@@ -4999,11 +5123,15 @@ export default function POSPage() {
 
                               {!tempPaymentMethod ? (
                                 <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-center text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                                  Selecciona un método a la izquierda para continuar
+                                  1. Elige método (izquierda o 1–4) · 2. Elige moneda (1–4)
+                                </div>
+                              ) : !tempCurrency ? (
+                                <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-center text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                  Ahora elige la moneda en que paga (clic o teclas 1–4)
                                 </div>
                               ) : addedPayments.length === 0 ? (
                                 <p className="text-[11px] text-muted-foreground text-center">
-                                  ¿Pago mixto? Escribe el primer monto y pulsa <span className="font-bold text-foreground">Aceptar</span>
+                                  ¿Pago mixto? Cambia el monto y pulsa <span className="font-bold text-foreground">Aceptar</span> o <span className="font-bold text-foreground">Enter</span>
                                 </p>
                               ) : null}
                             </>
@@ -5548,12 +5676,17 @@ export default function POSPage() {
                   className="flex-[2] h-12 rounded-md text-xs font-semibold shadow-sm"
                   disabled={
                     processing ||
-                    (!tempPaymentMethod && addedRemainingToPay > 0.01) ||
+                    (addedRemainingToPay > 0.01 && !tempPaymentMethod) ||
+                    (addedRemainingToPay > 0.01 && tempPaymentMethod !== "CREDIT" && !tempCurrency) ||
                     (tempPaymentMethod !== "CREDIT" && remainingToPay > 0.01)
                   }
                   onClick={() => {
                     if (!tempPaymentMethod && addedRemainingToPay > 0.01) {
                       toast.error("Selecciona un método de pago para continuar.");
+                      return;
+                    }
+                    if (tempPaymentMethod !== "CREDIT" && !tempCurrency && addedRemainingToPay > 0.01) {
+                      toast.error("Selecciona la moneda en que paga para continuar.");
                       return;
                     }
                     if (tempPaymentMethod === 'CREDIT' && selectedClientId === 'consumidor-final') {
@@ -5680,10 +5813,10 @@ export default function POSPage() {
                           type="button"
                           onClick={() => switchConfirmPaymentMethod(opt.id)}
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-all active:scale-95",
+                            "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors",
                             active
-                              ? "border-primary/60 bg-primary/10 text-primary ring-1 ring-primary/20 shadow-xs"
-                              : "border-border bg-muted/40 text-foreground hover:bg-muted"
+                              ? "border-2 border-dashed border-primary/75 bg-primary/[0.07] text-primary"
+                              : "border border-border bg-muted/40 text-foreground hover:bg-muted"
                           )}
                         >
                           {opt.hotkey && <span className="opacity-70 font-mono text-[10px]">{opt.hotkey}.</span>}
