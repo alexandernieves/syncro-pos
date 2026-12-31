@@ -17,7 +17,22 @@ const nubiDesktop = require('./nubi-desktop');
 
 const CONFIG_FILE = path.join(app.getPath('userData'), 'config.json');
 const SETUP_PAGE = path.join(__dirname, 'setup.html');
-const APP_ICON = path.join(__dirname, process.platform === 'win32' ? '../build/icon.ico' : '../build/icon.png');
+
+function resolveAssetPath(relPath) {
+  const asarPath = path.join(__dirname, relPath);
+  if (asarPath.includes('app.asar')) {
+    const unpacked = asarPath.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+    if (fs.existsSync(unpacked)) return unpacked;
+  }
+  if (process.resourcesPath) {
+    const resourceCandidate = path.join(process.resourcesPath, path.basename(relPath));
+    if (fs.existsSync(resourceCandidate)) return resourceCandidate;
+  }
+  return asarPath;
+}
+
+const APP_ICON = resolveAssetPath(process.platform === 'win32' ? '../build/icon.ico' : '../build/icon.png');
+const APP_PNG_ICON = resolveAssetPath('../build/icon.png');
 const UPDATE_EVERY_MS = 60 * 60 * 1000;
 
 function readConfig() {
@@ -102,7 +117,12 @@ function createWindow() {
     try { win.setIcon(APP_ICON); } catch { /* ignore */ }
   }
   win.maximize();
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (process.platform === 'win32') {
+      try { win.setIcon(APP_ICON); } catch { /* ignore */ }
+    }
+    win.show();
+  });
 
   // Closing the window hides it: Syncro keeps running so support messages and notices still arrive
   // (and the face reader bridge keeps syncing). It comes back from the Dock / the icon by the clock.
@@ -328,6 +348,9 @@ function ensureWaWindow() {
     },
   });
   waWin.setMenuBarVisibility(false);
+  if (process.platform === 'win32') {
+    try { waWin.setIcon(APP_ICON); } catch { /* ignore */ }
+  }
   waWin.webContents.setUserAgent(WA_USER_AGENT);
   waWin.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -848,7 +871,7 @@ function updateTray() {
     return;
   }
   if (!tray) {
-    const icon = nativeImage.createFromPath(path.join(__dirname, '../build/icon.png')).resize({ width: 18, height: 18 });
+    const icon = nativeImage.createFromPath(APP_PNG_ICON).resize({ width: 18, height: 18 });
     tray = new Tray(icon);
     tray.setToolTip(gymBridge.running() ? 'Nubi · lector facial' : 'Nubi');
     tray.on('click', showWindow);
