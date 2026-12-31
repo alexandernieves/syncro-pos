@@ -7,6 +7,8 @@ import {
   IconArrowsExchange,
   IconBuildingBank,
   IconCash,
+  IconCheck,
+  IconCircleCheck,
   IconCreditCard,
   IconEdit,
   IconLoader2,
@@ -62,6 +64,9 @@ type TreasuryTx = {
   exchangeRate: number;
   source: string;
   description: string;
+  feeAmount?: number | null;
+  reconciledAt?: string | null;
+  reconciledBy?: string | null;
   occurredAt: string;
   account?: { name: string; currency: string; type: string };
 };
@@ -86,6 +91,7 @@ export default function TreasuryPage() {
   const [totalCashUsd, setTotalCashUsd] = useState(0);
   const [loading, setLoading] = useState(true);
   const [selectedAccountId, setSelectedAccountId] = useState<string>("ALL");
+  const [reconcileFilter, setReconcileFilter] = useState<"ALL" | "PENDING" | "RECONCILED">("ALL");
 
   // Account Modal
   const [accModalOpen, setAccModalOpen] = useState(false);
@@ -105,6 +111,7 @@ export default function TreasuryPage() {
     fromAccountId: "",
     toAccountId: "",
     amount: "",
+    feeAmount: "",
     exchangeRate: String(exchangeRate || ""),
     description: "",
   });
@@ -240,6 +247,7 @@ export default function TreasuryPage() {
       fromAccountId: transferForm.fromAccountId,
       toAccountId: transferForm.toAccountId,
       amount,
+      feeAmount: Number(transferForm.feeAmount) > 0 ? Number(transferForm.feeAmount) : undefined,
       exchangeRate: Number(transferForm.exchangeRate) > 0 ? Number(transferForm.exchangeRate) : undefined,
       description: transferForm.description.trim() || undefined,
     };
@@ -262,7 +270,7 @@ export default function TreasuryPage() {
       if (!res.ok) throw new Error(data.message || "No se pudo transferir");
       toast.success("Transferencia interna registrada sin alterar ingresos ni gastos");
       setTransferOpen(false);
-      setTransferForm((f) => ({ ...f, amount: "", description: "" }));
+      setTransferForm((f) => ({ ...f, amount: "", feeAmount: "", description: "" }));
       await loadData(true);
     } catch (err: any) {
       toast.error(err.message || "Error registrando transferencia");
@@ -271,10 +279,44 @@ export default function TreasuryPage() {
     }
   };
 
-  const filteredTx =
-    selectedAccountId === "ALL"
-      ? transactions
-      : transactions.filter((t) => t.accountId === selectedAccountId);
+  const toggleReconcile = async (t: TreasuryTx) => {
+    const nextState = !t.reconciledAt;
+    const prevTransactions = transactions;
+    setTransactions((prev) =>
+      prev.map((row) =>
+        row.id === t.id
+          ? { ...row, reconciledAt: nextState ? new Date().toISOString() : null }
+          : row,
+      ),
+    );
+    const path = `/accounting/transactions/${t.id}/reconcile`;
+    const body = { reconciled: nextState };
+    try {
+      if (!navigator.onLine) {
+        await enqueueOfflineAction("GENERIC_REQUEST", { path, method: "PATCH", body });
+        toast.success(nextState ? "Marcado como verificado (offline)" : "Marca quitada (offline)");
+        return;
+      }
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_URL}${path}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error("No se pudo actualizar");
+      toast.success(nextState ? "Verificado contra el banco" : "Movido a por conciliar");
+    } catch {
+      setTransactions(prevTransactions);
+      toast.error("Error al conciliar movimiento");
+    }
+  };
+
+  const filteredTx = transactions.filter((t) => {
+    if (selectedAccountId !== "ALL" && t.accountId !== selectedAccountId) return false;
+    if (reconcileFilter === "PENDING" && t.reconciledAt) return false;
+    if (reconcileFilter === "RECONCILED" && !t.reconciledAt) return false;
+    return true;
+  });
 
   return (
     <div className="flex flex-1 flex-col gap-6 p-4 md:p-6 max-w-7xl w-full mx-auto">
@@ -406,20 +448,33 @@ export default function TreasuryPage() {
 
       {/* Transactions Ledger */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <CardTitle className="text-base">
               Movimientos de tesorería {selectedAccountId !== "ALL" ? `· ${accounts.find((a) => a.id === selectedAccountId)?.name}` : ""}
             </CardTitle>
             <CardDescription>
-              Entradas por ventas/abonos, salidas por gastos/proveedores y traslados internos entre cuentas.
+              Entradas por ventas/abonos, salidas por gastos/proveedores, traslados internos y conciliación bancaria (✓).
             </CardDescription>
           </div>
-          {selectedAccountId !== "ALL" && (
-            <Button variant="ghost" size="sm" onClick={() => setSelectedAccountId("ALL")}>
-              Ver todas
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(["ALL", "PENDING", "RECONCILED"] as const).map((f) => (
+              <Button
+                key={f}
+                variant={reconcileFilter === f ? "default" : "outline"}
+                size="sm"
+                className="h-7 px-2.5 text-xs rounded-lg"
+                onClick={() => setReconcileFilter(f)}
+              >
+                {f === "ALL" ? "Todos" : f === "PENDING" ? "Por conciliar" : "Verificados ✓"}
+              </Button>
+            ))}
+            {selectedAccountId !== "ALL" && (
+              <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setSelectedAccountId("ALL")}>
+                Ver cuentas
+              </Button>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           {filteredTx.length === 0 ? (
@@ -437,6 +492,7 @@ export default function TreasuryPage() {
                     <th className="py-2.5 px-3 text-left">Tipo</th>
                     <th className="py-2.5 px-3 text-right">Monto cuenta</th>
                     <th className="py-2.5 px-3 text-right">Equiv. USD</th>
+                    <th className="py-2.5 px-3 text-center">Banco</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -459,6 +515,18 @@ export default function TreasuryPage() {
                         </td>
                         <td className="py-2.5 px-3 text-right text-xs text-muted-foreground tabular-nums">
                           ${Number(t.amountUsd || 0).toFixed(2)}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <Button
+                            variant={t.reconciledAt ? "default" : "outline"}
+                            size="sm"
+                            className={`h-7 px-2 text-[11px] gap-1 rounded-lg ${t.reconciledAt ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""}`}
+                            onClick={() => void toggleReconcile(t)}
+                            title={t.reconciledAt ? "Verificado en estado de cuenta (clic para desmarcar)" : "Marcar como verificado en banco"}
+                          >
+                            {t.reconciledAt ? <IconCircleCheck size={13} /> : <IconCheck size={13} />}
+                            {t.reconciledAt ? "OK" : "Tildar"}
+                          </Button>
                         </td>
                       </tr>
                     );
@@ -622,14 +690,46 @@ export default function TreasuryPage() {
                 />
               </div>
             </div>
-            <div className="space-y-1.5">
-              <Label>Concepto (opcional)</Label>
-              <Input
-                placeholder="Ej. Depósito cierre de turno / Liquidación punto"
-                value={transferForm.description}
-                onChange={(e) => setTransferForm({ ...transferForm, description: e.target.value })}
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>
+                  Comisión retenida por el banco ({accounts.find((a) => a.id === transferForm.fromAccountId)?.currency || "moneda origen"})
+                </Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  placeholder="0.00 (opcional)"
+                  value={transferForm.feeAmount}
+                  onChange={(e) => setTransferForm({ ...transferForm, feeAmount: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Concepto (opcional)</Label>
+                <Input
+                  placeholder="Ej. Liquidación lote punto"
+                  value={transferForm.description}
+                  onChange={(e) => setTransferForm({ ...transferForm, description: e.target.value })}
+                />
+              </div>
             </div>
+            {Number(transferForm.amount) > 0 && Number(transferForm.feeAmount) > 0 && Number(transferForm.feeAmount) < Number(transferForm.amount) && (
+              <div className="rounded-lg border bg-muted/30 p-2.5 text-xs text-muted-foreground">
+                Entra neto a destino:{" "}
+                <span className="font-semibold text-foreground">
+                  {fmtNative(
+                    Number(transferForm.amount) - Number(transferForm.feeAmount),
+                    accounts.find((a) => a.id === transferForm.fromAccountId)?.currency || "USD",
+                  )}
+                </span>{" "}
+                · Gasto comisión bancaria:{" "}
+                <span className="font-semibold text-rose-600">
+                  {fmtNative(
+                    Number(transferForm.feeAmount),
+                    accounts.find((a) => a.id === transferForm.fromAccountId)?.currency || "USD",
+                  )}
+                </span>
+              </div>
+            )}
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => setTransferOpen(false)}>Cancelar</Button>
               <Button type="submit" disabled={saving}>

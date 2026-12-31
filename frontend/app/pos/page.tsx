@@ -2421,7 +2421,12 @@ export default function POSPage() {
       await enqueueOfflineAction("GENERIC_REQUEST", {
         path: `/clients/${selectedClientId}/payment`,
         method: "POST",
-        body: { amount: amountVal, notes: notesVal },
+        body: {
+          amount: amountVal,
+          notes: notesVal,
+          method: abonoPaymentMethod || "CASH",
+          branchId: localStorage.getItem("currentBranchId") || undefined,
+        },
       });
       void refreshPendingCount();
       setClients(prev => prev.map(c => c.id === selectedClientId ? { ...c, currentDebt: Math.max(0, Number(c.currentDebt || 0) - amountVal) } : c));
@@ -2452,7 +2457,9 @@ export default function POSPage() {
         },
         body: JSON.stringify({
           amount: amountVal,
-          notes: notesVal
+          notes: notesVal,
+          method: abonoPaymentMethod || "CASH",
+          branchId: localStorage.getItem("currentBranchId") || undefined,
         })
       });
 

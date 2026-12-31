@@ -4,7 +4,21 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { IconAlertTriangle, IconArrowRight, IconBarcode, IconCircleCheck, IconFileInvoice, IconLoader2, IconMinus, IconPackageImport, IconPlus, IconTrash, IconTruckDelivery, IconX } from "@tabler/icons-react";
+import {
+  IconAlertTriangle,
+  IconArrowRight,
+  IconBarcode,
+  IconCamera,
+  IconCircleCheck,
+  IconFileInvoice,
+  IconLoader2,
+  IconMinus,
+  IconPackageImport,
+  IconPlus,
+  IconTrash,
+  IconTruckDelivery,
+  IconX,
+} from "@tabler/icons-react";
 import { fmtQty, unitInfo } from "@/lib/purchase-units";
 import { API_URL } from "@/lib/constants";
 import { db, readLocalCache, saveLocalCache, enqueueOfflineAction, applyLocalStockChanges } from "@/lib/db";
@@ -62,6 +76,33 @@ export default function IngresoPage() {
   const [orderId, setOrderId] = useState<string>("");
   const order = orders.find((o) => o.id === orderId) ?? null;
   const qtyRefs = useRef(new Map<string, HTMLInputElement>());
+  // Optional supplier invoice metadata on OC reception
+  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [controlNumber, setControlNumber] = useState("");
+  const [invoiceReceiptUrl, setInvoiceReceiptUrl] = useState<string | null>(null);
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
+  const receiptFileRef = useRef<HTMLInputElement>(null);
+
+  const uploadInvoiceReceipt = async (file: File) => {
+    setUploadingReceipt(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(`${API_URL}/movements/receipt`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` },
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "No se pudo subir la foto");
+      setInvoiceReceiptUrl(data.url);
+      toast.success("Foto de factura adjuntada");
+    } catch (e: any) {
+      toast.error(e?.message || "No se pudo subir la factura");
+    } finally {
+      setUploadingReceipt(false);
+    }
+  };
 
   const headers = () => ({ Authorization: `Bearer ${localStorage.getItem("token") || ""}`, "Content-Type": "application/json" });
 
@@ -245,7 +286,12 @@ export default function IngresoPage() {
         await enqueueOfflineAction("GENERIC_REQUEST", {
           path: `/purchase-orders/${order.id}/receive`,
           method: "POST",
-          body: { lines: ocLines },
+          body: {
+            lines: ocLines,
+            ...(invoiceNumber.trim() && { invoiceNumber: invoiceNumber.trim() }),
+            ...(controlNumber.trim() && { controlNumber: controlNumber.trim() }),
+            ...(invoiceReceiptUrl && { receiptUrl: invoiceReceiptUrl }),
+          },
         });
       }
       if (extra.length) {
@@ -261,6 +307,9 @@ export default function IngresoPage() {
       });
       setLines([]);
       setOrderId("");
+      setInvoiceNumber("");
+      setControlNumber("");
+      setInvoiceReceiptUrl(null);
       await load(branchId);
       inputRef.current?.focus();
     };
@@ -273,7 +322,16 @@ export default function IngresoPage() {
       }
       // 1. The purchase order: what arrived goes in, what didn't stays pending
       if (order && ocArrives) {
-        const res = await fetch(`${API_URL}/purchase-orders/${order.id}/receive`, { method: "POST", headers: headers(), body: JSON.stringify({ lines: ocLines }) });
+        const res = await fetch(`${API_URL}/purchase-orders/${order.id}/receive`, {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({
+            lines: ocLines,
+            ...(invoiceNumber.trim() && { invoiceNumber: invoiceNumber.trim() }),
+            ...(controlNumber.trim() && { controlNumber: controlNumber.trim() }),
+            ...(invoiceReceiptUrl && { receiptUrl: invoiceReceiptUrl }),
+          }),
+        });
         const data = await res.json().catch(() => null);
         if (!res.ok) throw new Error(data?.message || "No se pudo recibir la orden");
         if (data.status === "PARTIAL") {
@@ -291,6 +349,9 @@ export default function IngresoPage() {
       }
       setLines([]);
       setOrderId("");
+      setInvoiceNumber("");
+      setControlNumber("");
+      setInvoiceReceiptUrl(null);
       await load(branchId);
       inputRef.current?.focus();
     } catch (e: any) {
@@ -475,6 +536,55 @@ export default function IngresoPage() {
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800">
               <p className="flex items-center gap-1 font-semibold"><IconAlertTriangle size={14} /> Llega menos de lo pedido</p>
               <p className="mt-1">{shortLines.length === 1 ? `${shortLines[0].label} quedará` : `${shortLines.length} productos quedarán`} pendiente{shortLines.length === 1 ? "" : "s"} en la orden, que pasará a "Recibida parcial".</p>
+            </div>
+          )}
+          {order && (
+            <div className="space-y-2.5 rounded-xl border bg-muted/20 p-3">
+              <p className="text-xs font-semibold">Factura del proveedor <span className="font-normal text-muted-foreground">(para Libro de Compras)</span></p>
+              <Input
+                value={invoiceNumber}
+                onChange={(e) => setInvoiceNumber(e.target.value.slice(0, 60))}
+                placeholder="Nº de factura (opcional)"
+                className="h-8 bg-background text-xs"
+              />
+              <Input
+                value={controlNumber}
+                onChange={(e) => setControlNumber(e.target.value.slice(0, 60))}
+                placeholder="Nº de control (opcional)"
+                className="h-8 bg-background text-xs"
+              />
+              <input
+                ref={receiptFileRef}
+                type="file"
+                accept="image/*,application/pdf"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void uploadInvoiceReceipt(f);
+                  e.target.value = "";
+                }}
+              />
+              {invoiceReceiptUrl ? (
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-background px-2.5 py-1.5 text-xs">
+                  <span className="truncate font-medium text-emerald-600">✓ Foto adjunta</span>
+                  <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setInvoiceReceiptUrl(null)}>
+                    Quitar
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={uploadingReceipt || !navigator.onLine}
+                  className="h-8 w-full gap-1.5 text-xs"
+                  onClick={() => receiptFileRef.current?.click()}
+                >
+                  {uploadingReceipt ? <IconLoader2 size={14} className="animate-spin" /> : <IconCamera size={14} />}
+                  {uploadingReceipt ? "Subiendo…" : "Foto de factura (opcional)"}
+                </Button>
+              )}
             </div>
           )}
           <Button className="h-11 w-full gap-2" disabled={saving || !lines.length} onClick={() => void confirm()}>

@@ -2364,6 +2364,10 @@ model TreasuryTransaction {
   transferGroupId String?
   description     String
   userId          String?
+  feeAmount       Float?          @default(0)
+  feeUsd          Float?          @default(0)
+  reconciledAt    DateTime?
+  reconciledBy    String?
   occurredAt      DateTime        @default(now())
   createdAt       DateTime        @default(now())
   business        Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)

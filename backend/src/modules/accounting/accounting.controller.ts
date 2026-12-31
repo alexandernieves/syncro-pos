@@ -97,6 +97,17 @@ export class AccountingController {
     );
   }
 
+  @Patch('transactions/:id/reconcile')
+  async reconcileTransaction(@Req() req: any, @Param('id') id: string, @Body() body: { reconciled?: boolean }) {
+    assertPrivilege(req.user, 'contabilidad');
+    return this.accountingService.reconcileTransaction(
+      req.user?.businessId,
+      id,
+      { id: req.user?.id || req.user?.sub, name: req.user?.name },
+      body?.reconciled !== false,
+    );
+  }
+
   // ─── Payables & Receivables Hub ───────────────────────────────────────────
 
   @Get('payables-receivables')

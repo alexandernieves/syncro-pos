@@ -40,6 +40,7 @@ const categoryExplanations: Record<string, string> = {
   SALARIO: "Sueldos pagados a tus empleados. No incluye tu propio retiro como dueño.",
   MARKETING: "Lo que gastaste en publicidad, redes sociales, volantes o promociones.",
   SERVICIOS: "Pagos de servicios: luz, agua, internet, teléfono, alquiler del local.",
+  COMISION_BANCARIA: "Comisiones retenidas por el banco al liquidar lotes de punto de venta o transferencias.",
   OTROS: "Gastos varios que no encajan en las otras categorías pero que registraste manualmente.",
 };
 
@@ -995,6 +996,18 @@ export default function AccountingPage() {
                           <span className="text-[10px] text-emerald-600/80 font-normal">Alquileres de espacio, patrocinios o reintegros.</span>
                         </div>
                         <span>+${(financialData.incomeStatement.otherIncome || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    )}
+                    {(financialData.incomeStatement.exchangeGainLoss || 0) !== 0 && (
+                      <div className={`flex justify-between items-center py-2 border-t font-semibold px-2 rounded-lg ${(financialData.incomeStatement.exchangeGainLoss || 0) >= 0 ? "text-emerald-600 bg-emerald-500/5" : "text-rose-600 bg-rose-500/5"}`}>
+                        <div className="flex flex-col">
+                          <span>Diferencial cambiario (moneda local vs USD BCV)</span>
+                          <span className="text-[10px] opacity-80 font-normal">Impacto real en dólares por variación del BCV mientras el dinero estuvo en bancos/cajas en moneda local.</span>
+                        </div>
+                        <span>
+                          {(financialData.incomeStatement.exchangeGainLoss || 0) >= 0 ? "+" : "-"}$
+                          {Math.abs(financialData.incomeStatement.exchangeGainLoss || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </span>
                       </div>
                     )}
                   </div>

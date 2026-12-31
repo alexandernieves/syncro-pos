@@ -400,8 +400,56 @@ export class AccountingService {
     const netShrinkage = round2(shrinkageLoss - shrinkageGain);
     otherIncome = round2(otherIncome);
 
+    // 4. REAL TREASURY BALANCES + EXPLICIT FX GAIN / LOSS
+    const treasuryAccounts = await ensureDefaultTreasuryAccounts(this.prisma, businessId);
+    const activeAccounts = treasuryAccounts.filter((a) => a.isActive && (!branchId || !a.branchId || a.branchId === branchId));
+
+    const cashAccounts = activeAccounts.map((acc) => {
+      const cur: Currency = isCurrency(acc.currency) ? acc.currency : 'USD';
+      const balanceUsd = cur === 'USD' ? round2(acc.currentBalance) : round2(toUsd(acc.currentBalance, cur, rates));
+      return {
+        id: acc.id,
+        name: acc.name,
+        type: acc.type,
+        currency: acc.currency,
+        balanceNative: round2(acc.currentBalance),
+        balanceUsd,
+      };
+    });
+
+    const cashAndBanks = round2(cashAccounts.reduce((s, a) => s + a.balanceUsd, 0));
+
+    // Calculate FX gain/loss on non-USD treasury movements up to period end
+    const nonUsdAccounts = activeAccounts.filter((a) => isCurrency(a.currency) && a.currency !== 'USD');
+    let exchangeGainLoss = 0;
+    if (nonUsdAccounts.length > 0) {
+      const nonUsdTxs = await (this.prisma as any).treasuryTransaction.findMany({
+        where: {
+          businessId,
+          accountId: { in: nonUsdAccounts.map((a) => a.id) },
+          occurredAt: { lte: to },
+        },
+        select: { accountId: true, type: true, amountUsd: true, amountCurrency: true },
+      });
+      for (const acc of nonUsdAccounts) {
+        const cur = acc.currency as Currency;
+        const accTxs = nonUsdTxs.filter((t: any) => t.accountId === acc.id);
+        if (accTxs.length === 0) continue;
+        let trackedUsd = 0;
+        let trackedNative = 0;
+        for (const t of accTxs) {
+          const isIn = t.type === 'IN' || t.type === 'TRANSFER_IN' || t.type === 'OPENING';
+          trackedUsd += isIn ? Number(t.amountUsd || 0) : -Number(t.amountUsd || 0);
+          trackedNative += isIn ? Number(t.amountCurrency || 0) : -Number(t.amountCurrency || 0);
+        }
+        const currentTrackedUsd = toUsd(trackedNative, cur, rates);
+        exchangeGainLoss += currentTrackedUsd - trackedUsd;
+      }
+    }
+    exchangeGainLoss = round2(exchangeGainLoss);
+
     const operatingProfit = round2(grossProfit + otherIncome - netShrinkage - totalOperatingExpenses);
-    const netProfit = operatingProfit;
+    const netProfit = round2(operatingProfit + exchangeGainLoss);
     const netMarginPct = grossRevenue > 0 ? round2((netProfit / grossRevenue) * 100) : 0;
 
     // 3. REAL CASH FLOW (Flujo de Efectivo del período)
@@ -442,25 +490,6 @@ export class AccountingService {
     const totalCashInflows = round2(salesCashCollected + creditPaymentsCollected + otherIncome + ownerContributions);
     const totalCashOutflows = round2(totalOperatingExpenses + supplierPaymentsPaid + returnsTotal + ownerWithdrawals);
     const netCashFlow = round2(totalCashInflows - totalCashOutflows);
-
-    // 4. BALANCE SHEET USING REAL TREASURY ACCOUNTS
-    const treasuryAccounts = await ensureDefaultTreasuryAccounts(this.prisma, businessId);
-    const activeAccounts = treasuryAccounts.filter((a) => a.isActive && (!branchId || !a.branchId || a.branchId === branchId));
-
-    const cashAccounts = activeAccounts.map((acc) => {
-      const cur: Currency = isCurrency(acc.currency) ? acc.currency : 'USD';
-      const balanceUsd = cur === 'USD' ? round2(acc.currentBalance) : round2(toUsd(acc.currentBalance, cur, rates));
-      return {
-        id: acc.id,
-        name: acc.name,
-        type: acc.type,
-        currency: acc.currency,
-        balanceNative: round2(acc.currentBalance),
-        balanceUsd,
-      };
-    });
-
-    const cashAndBanks = round2(cashAccounts.reduce((s, a) => s + a.balanceUsd, 0));
 
     const [clientsWithDebt, clientsWithWallet, activeLoans, inventory, pendingInvoices, allEquityEntries] =
       await Promise.all([
@@ -547,6 +576,7 @@ export class AccountingService {
         grossMarginPct,
         otherIncome,
         shrinkageLoss: netShrinkage,
+        exchangeGainLoss,
         inventoryPurchasedInPeriod: round2(inventoryPurchasedInPeriod),
         operatingExpenses: {
           total: totalOperatingExpenses,
@@ -788,6 +818,7 @@ export class AccountingService {
       fromAccountId: string;
       toAccountId: string;
       amount: number;
+      feeAmount?: number;
       exchangeRate?: number;
       description?: string;
       occurredAt?: string;
@@ -802,6 +833,11 @@ export class AccountingService {
     }
     const amount = round2(Number(data.amount));
     if (!(amount > 0)) throw new BadRequestException('El monto debe ser mayor a cero');
+
+    const feeAmount = round2(Math.max(0, Number(data.feeAmount) || 0));
+    if (feeAmount >= amount) {
+      throw new BadRequestException('La comisión bancaria no puede ser mayor o igual al monto transferido');
+    }
 
     const occurredAt = data.occurredAt ? new Date(data.occurredAt) : new Date();
     if (Number.isNaN(occurredAt.getTime())) throw new BadRequestException('Fecha inválida');
@@ -825,6 +861,9 @@ export class AccountingService {
     const amountUsd = fromCur === 'USD' ? amount : round2(toUsd(amount, fromCur, customRates));
     if (!(amountUsd > 0)) throw new BadRequestException('Falta tasa válida para convertir la transferencia');
 
+    const feeUsd = feeAmount > 0 ? (fromCur === 'USD' ? feeAmount : round2(toUsd(feeAmount, fromCur, customRates))) : 0;
+    const netToDestUsd = round2(Math.max(0, amountUsd - feeUsd));
+
     const transferGroupId = randomUUID();
     const desc =
       String(data.description || '').trim().slice(0, 200) ||
@@ -843,21 +882,34 @@ export class AccountingService {
         source: 'TRANSFER',
         category: 'TRANSFERENCIA_INTERNA',
         transferGroupId,
-        description: `${desc} (Salida hacia ${toAcc.name})`,
+        description: `${desc} (Salida hacia ${toAcc.name}${feeAmount > 0 ? ` · Comisión ${feeAmount} ${fromCur}` : ''})`,
         userId: user.id,
         occurredAt,
         rates: customRates,
       });
 
+      if (outTx && feeAmount > 0) {
+        await (tx as any).treasuryTransaction.update({
+          where: { id: outTx.id },
+          data: { feeAmount, feeUsd },
+        });
+      }
+
       const toCur: Currency = isCurrency(toAcc.currency) ? toAcc.currency : 'USD';
-      const destNative = toCur === 'USD' ? amountUsd : fromUsd(amountUsd, toCur, customRates);
+      const netSourceNative = round2(amount - feeAmount);
+      const destNative =
+        toCur === fromCur
+          ? netSourceNative
+          : toCur === 'USD'
+          ? netToDestUsd
+          : fromUsd(netToDestUsd, toCur, customRates);
 
       const inTx = await recordTreasuryTx(tx, {
         businessId,
         branchId: data.branchId ?? toAcc.branchId ?? null,
         accountId: toAcc.id,
         type: 'TRANSFER_IN',
-        amountUsd,
+        amountUsd: netToDestUsd,
         currency: toCur,
         amountCurrency: destNative,
         exchangeRate: customRates[toCur] || 1,
@@ -870,7 +922,45 @@ export class AccountingService {
         rates: customRates,
       });
 
-      return { transferGroupId, outTx, inTx };
+      if (feeUsd > 0) {
+        await (tx.accountingEntry as any).create({
+          data: {
+            description: `Comisión bancaria por traslado: ${fromAcc.name} → ${toAcc.name}`,
+            type: 'EXPENSE',
+            amount: feeUsd,
+            category: 'COMISION_BANCARIA',
+            nature: 'OPERATING',
+            businessId,
+            branchId: data.branchId ?? fromAcc.branchId ?? undefined,
+            currency: fromCur,
+            amountCurrency: feeAmount,
+            exchangeRate: customRates[fromCur] || 1,
+            userId: user.id,
+            createdAt: occurredAt,
+          },
+        });
+      }
+
+      return { transferGroupId, outTx, inTx, feeUsd };
+    });
+  }
+
+  async reconcileTransaction(
+    businessId: string,
+    txId: string,
+    user: { id: string; name?: string },
+    reconciled: boolean,
+  ) {
+    const row = await (this.prisma as any).treasuryTransaction.findFirst({
+      where: { id: txId, businessId },
+    });
+    if (!row) throw new NotFoundException('Movimiento de tesorería no encontrado');
+    return (this.prisma as any).treasuryTransaction.update({
+      where: { id: txId },
+      data: {
+        reconciledAt: reconciled ? new Date() : null,
+        reconciledBy: reconciled ? user.name || 'Usuario' : null,
+      },
     });
   }
 
@@ -1111,7 +1201,7 @@ export class AccountingService {
         },
         include: {
           supplier: { select: { name: true, taxId: true } },
-          invoices: { select: { total: true, balance: true, status: true, invoiceNumber: true, controlNumber: true } },
+          invoices: { select: { total: true, balance: true, status: true, invoiceNumber: true, controlNumber: true, receiptUrl: true } },
         },
         orderBy: { updatedAt: 'asc' },
       }),
@@ -1192,7 +1282,7 @@ export class AccountingService {
         amountUsd: round2(po.total || po.subtotal || 0),
         currency: 'USD',
         amountCurrency: round2(po.total || po.subtotal || 0),
-        receiptUrl: null,
+        receiptUrl: po.invoices?.[0]?.receiptUrl || null,
       })),
       ...movements.map((m: any) => ({
         date: m.occurredAt.toISOString(),

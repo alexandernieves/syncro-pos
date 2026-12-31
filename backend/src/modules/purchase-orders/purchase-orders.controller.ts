@@ -90,14 +90,35 @@ export class PurchaseOrdersController {
 
   /** Receives the order: all of it, or `lines` with what actually arrived (the rest stays pending) */
   @Post(':id/receive')
-  async receive(@Req() req: any, @Param('id') id: string, @Body() body: { lines?: Array<{ itemId: string; quantity: number }> }) {
+  async receive(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      lines?: Array<{ itemId: string; quantity: number }>;
+      invoiceNumber?: string;
+      controlNumber?: string;
+      receiptUrl?: string;
+      notes?: string;
+    },
+  ) {
     assertPrivilege(req.user, 'proveedores', 'inventario');
     if (!req.user || !req.user.id) {
       throw new BadRequestException('Usuario no autenticado');
     }
 
     await assertOwned(this.prisma, 'purchaseOrder', id, req.user);
-    return this.purchaseOrdersService.receive(id, req.user.id, Array.isArray(body?.lines) ? body.lines : undefined);
+    return this.purchaseOrdersService.receive(
+      id,
+      req.user.id,
+      Array.isArray(body?.lines) ? body.lines : undefined,
+      {
+        invoiceNumber: body?.invoiceNumber,
+        controlNumber: body?.controlNumber,
+        receiptUrl: body?.receiptUrl,
+        notes: body?.notes,
+      },
+    );
   }
 
   /** Close an order received in part: what's pending won't come */

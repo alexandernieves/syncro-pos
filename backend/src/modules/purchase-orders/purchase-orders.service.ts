@@ -157,7 +157,12 @@ export class PurchaseOrdersService {
    * of what was ordered arrived and how much is still pending. The cost of each stock unit is
    * averaged in (WAC). The received value goes to accounting and to a supplier invoice.
    */
-  async receive(id: string, userId: string, lines?: Array<{ itemId: string; quantity: number }>) {
+  async receive(
+    id: string,
+    userId: string,
+    lines?: Array<{ itemId: string; quantity: number }>,
+    invoiceMeta?: { invoiceNumber?: string; controlNumber?: string; receiptUrl?: string; notes?: string },
+  ) {
     const purchaseOrder = await this.prisma.purchaseOrder.findUnique({
       where: { id },
       include: {
@@ -260,8 +265,19 @@ export class PurchaseOrdersService {
         });
         const dueDate = new Date();
         dueDate.setDate(dueDate.getDate() + ((purchaseOrder.supplier as any).creditDays || 0));
-        invoice = await tx.supplierInvoice.create({
-          data: { supplierId: purchaseOrder.supplierId, purchaseOrderId: purchaseOrder.id, total: amount, balance: amount, dueDate, status: 'PENDING' },
+        invoice = await (tx.supplierInvoice as any).create({
+          data: {
+            supplierId: purchaseOrder.supplierId,
+            purchaseOrderId: purchaseOrder.id,
+            invoiceNumber: invoiceMeta?.invoiceNumber ? String(invoiceMeta.invoiceNumber).trim().slice(0, 60) : null,
+            controlNumber: invoiceMeta?.controlNumber ? String(invoiceMeta.controlNumber).trim().slice(0, 60) : null,
+            receiptUrl: invoiceMeta?.receiptUrl ? String(invoiceMeta.receiptUrl).trim() : null,
+            notes: invoiceMeta?.notes ? String(invoiceMeta.notes).trim().slice(0, 300) : null,
+            total: amount,
+            balance: amount,
+            dueDate,
+            status: 'PENDING',
+          },
         });
       }
       return { updatedOrder, invoice, status, pending: stillPending, summary };
