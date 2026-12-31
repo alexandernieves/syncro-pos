@@ -4586,33 +4586,33 @@ export default function POSPage() {
 
       <Dialog open={isPaymentModalOpen} onOpenChange={setIsPaymentModalOpen}>
         <DialogContent data-kbd="custom" onKeyDown={handlePaymentModalKeyDown} className="sm:max-w-5xl lg:max-w-6xl gap-0 p-0 max-h-[92dvh] overflow-y-auto md:overflow-hidden border shadow-2xl rounded-lg">
-          <div className="grid grid-cols-1 md:grid-cols-12 md:h-full md:max-h-[90vh]">
+          <div className="grid grid-cols-1 md:grid-cols-[290px_1fr] lg:grid-cols-[320px_1fr] md:h-full md:max-h-[90vh]">
 
             {/* LEFT COLUMN: ORDER SUMMARY */}
-            <div className="md:col-span-5 bg-muted/20 border-b md:border-b-0 md:border-r flex flex-col md:overflow-hidden">
-              <div className="p-4 sm:p-5 border-b bg-background/50">
+            <div className="min-w-0 bg-muted/20 border-b md:border-b-0 md:border-r flex flex-col md:overflow-hidden">
+              <div className="p-4 border-b bg-background/50">
                 <DialogTitle className="text-base font-semibold tracking-tight text-foreground flex items-center gap-2">
                   <IconList className="size-4 text-primary" /> Resumen de compra
                 </DialogTitle>
                 <p className="text-[11px] text-muted-foreground font-medium mt-0.5">{cart.length} productos en el carrito</p>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
                 {cart.map((item, idx) => (
-                  <div key={idx} className="flex justify-between items-center p-3 rounded-md bg-background border border-border/50 shadow-sm transition-all hover:border-primary/20">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[13px] font-semibold text-foreground truncate max-w-[220px]">{item.product.name}</span>
+                  <div key={idx} className="flex justify-between items-center gap-2 p-2.5 rounded-md bg-background border border-border/50 shadow-sm transition-all hover:border-primary/20">
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <span className="text-xs font-semibold text-foreground truncate">{item.product.name}</span>
                       <span className="text-[11px] text-muted-foreground font-medium">{item.quantity} x ${item.product.price.toFixed(2)}</span>
                     </div>
-                    <div className="text-right flex flex-col">
-                      <span className="text-[13px] font-bold text-foreground">${(item.quantity * item.product.price).toFixed(2)}</span>
-                      <span className="text-[10px] text-muted-foreground font-medium">Bs {((item.quantity * item.product.price) * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                    <div className="text-right flex flex-col shrink-0">
+                      <span className="text-xs font-bold text-foreground tabular-nums">${(item.quantity * item.product.price).toFixed(2)}</span>
+                      <span className="text-[10px] text-muted-foreground font-medium tabular-nums">Bs {((item.quantity * item.product.price) * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div className="p-5 bg-background border-t space-y-2.5">
+              <div className="p-4 bg-background border-t space-y-2">
                 <div className="flex justify-between items-center text-muted-foreground">
                   <span className="text-xs font-medium">Subtotal</span>
                   <span className="text-sm font-semibold text-foreground/80 tabular-nums">${subtotal.toFixed(2)}</span>
@@ -4641,18 +4641,18 @@ export default function POSPage() {
                     <span className="text-sm font-semibold tabular-nums">-${walletDeduction.toFixed(2)}</span>
                   </div>
                 )}
-                <div className="p-4 rounded-xl bg-primary/5 border border-primary/20 space-y-1.5 mt-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-primary/90 tracking-tight">Monto total a pagar</span>
+                <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 space-y-1 mt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-primary/90 tracking-tight">Monto total a pagar</span>
                     {igtfAmount > 0 && (
                       <span className="text-[10px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
-                        + IGTF incluido
+                        + IGTF
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                    <span className="text-3xl font-black tracking-tight text-primary tabular-nums">${finalTotalWithIgtf.toFixed(2)}</span>
-                    <span className="text-xl font-bold tracking-tight text-primary/80 tabular-nums">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                    <span className="text-2xl font-black tracking-tight text-primary tabular-nums">${finalTotalWithIgtf.toFixed(2)}</span>
+                    <span className="text-base font-bold tracking-tight text-primary/80 tabular-nums">
                       Bs {(finalTotalWithIgtf * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
@@ -4661,7 +4661,7 @@ export default function POSPage() {
             </div>
 
             {/* RIGHT COLUMN: PAYMENT PROCESSING */}
-            <div className="md:col-span-7 flex flex-col md:overflow-hidden bg-background">
+            <div className="min-w-0 flex flex-col md:overflow-hidden bg-background">
               <div className="p-4 sm:p-5 border-b flex flex-wrap justify-between items-center gap-2 min-h-[64px]">
                 <div>
                   <DialogTitle className="text-base font-semibold tracking-tight text-foreground">Procesar pago</DialogTitle>
