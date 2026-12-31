@@ -4612,20 +4612,50 @@ export default function POSPage() {
                 ))}
               </div>
 
-              <div className="p-5 bg-background border-t space-y-2">
+              <div className="p-5 bg-background border-t space-y-2.5">
                 <div className="flex justify-between items-center text-muted-foreground">
                   <span className="text-xs font-medium">Subtotal</span>
-                  <span className="text-sm font-semibold text-foreground/80">${subtotal.toFixed(2)}</span>
+                  <span className="text-sm font-semibold text-foreground/80 tabular-nums">${subtotal.toFixed(2)}</span>
                 </div>
+                {totalDiscountAmt > 0 && (
+                  <div className="flex justify-between items-center text-emerald-600">
+                    <span className="text-xs font-medium">Descuento</span>
+                    <span className="text-sm font-semibold tabular-nums">-${totalDiscountAmt.toFixed(2)}</span>
+                  </div>
+                )}
                 {taxAmount > 0 && (
                   <div className="flex justify-between items-center text-muted-foreground">
                     <span className="text-xs font-medium">IVA ({taxRate}%)</span>
-                    <span className="text-sm font-semibold text-foreground/80">${taxAmount.toFixed(2)}</span>
+                    <span className="text-sm font-semibold text-foreground/80 tabular-nums">${taxAmount.toFixed(2)}</span>
                   </div>
                 )}
-                <div className="flex justify-between items-center pt-2 border-t">
-                  <span className="text-[13px] font-semibold text-foreground">Total bruto</span>
-                  <span className="text-lg font-bold text-foreground">${updatedTotal.toFixed(2)}</span>
+                {igtfAmount > 0 && (
+                  <div className="flex justify-between items-center text-muted-foreground">
+                    <span className="text-xs font-medium">IGTF ({igtfRateVal}%)</span>
+                    <span className="text-sm font-semibold text-foreground/80 tabular-nums">${igtfAmount.toFixed(2)}</span>
+                  </div>
+                )}
+                {walletDeduction > 0 && (
+                  <div className="flex justify-between items-center text-primary">
+                    <span className="text-xs font-medium">Saldo a favor aplicado</span>
+                    <span className="text-sm font-semibold tabular-nums">-${walletDeduction.toFixed(2)}</span>
+                  </div>
+                )}
+                <div className="p-4 rounded-xl bg-primary/5 border border-primary/20 space-y-1.5 mt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-primary/90 tracking-tight">Monto total a pagar</span>
+                    {igtfAmount > 0 && (
+                      <span className="text-[10px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+                        + IGTF incluido
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <span className="text-3xl font-black tracking-tight text-primary tabular-nums">${finalTotalWithIgtf.toFixed(2)}</span>
+                    <span className="text-xl font-bold tracking-tight text-primary/80 tabular-nums">
+                      Bs {(finalTotalWithIgtf * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -4645,17 +4675,7 @@ export default function POSPage() {
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
-
-                {/* Total Display */}
-                <div className="p-6 rounded-lg bg-primary/5 border border-primary/20 flex flex-col gap-3">
-                  <p className="text-xs font-semibold text-primary/90 tracking-tight">Monto total a pagar</p>
-                  <div className="flex flex-wrap items-baseline gap-x-8 gap-y-1">
-                    <p className="text-4xl font-bold tracking-tight text-primary">${finalTotalWithIgtf.toFixed(2)}</p>
-                    <p className="text-3xl font-bold tracking-tight text-primary/80 tabular-nums">Bs {(finalTotalWithIgtf * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-                  </div>
-                  {igtfAmount > 0 && <p className="text-[11px] font-semibold text-emerald-600 bg-emerald-500/10 self-start px-2 py-0.5 rounded">+ IGTF (3%) incluido</p>}
-                </div>
+              <div className="flex-1 overflow-y-auto p-5 space-y-5">
 
                 {/* Wallet Toggle */}
                 {selectedClientId !== "consumidor-final" && availableWallet > 0 && (
