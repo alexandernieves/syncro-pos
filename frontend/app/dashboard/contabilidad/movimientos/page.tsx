@@ -18,6 +18,7 @@ import { DateField } from "@/components/forms/date-field";
 import { MINUTES, OptionSelect } from "@/components/forms/option-select";
 import { MOVEMENT_LABELS, type Movement, categoryOf, methodOf } from "@/components/finance-widget";
 import { ReceiptPreview, ReceiptThumb } from "@/components/receipt-preview";
+import { enqueueOfflineAction, readLocalCache, saveLocalCache } from "@/lib/db";
 
 type Meta = { outCategories: string[]; inCategories: string[]; rules: { staffLimitUsd: number; receiptOverUsd: number; undoMinutes: number; protectedCategories: string[] }; isManager: boolean; hasSupervisorPin: boolean };
 type Filter = "pending" | "all" | "voided";
@@ -73,7 +74,30 @@ function RulesCard({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
         </div>
         {!meta.hasSupervisorPin && <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm">No hay PIN de supervisor configurado: el personal no podrá pasar del límite ni usar esas categorías. Créalo en la configuración del negocio, en el PIN de autorización.</p>}
         <div className="flex justify-end">
-          <Button disabled={!dirty || saving} onClick={async () => { setSaving(true); try { await api("/movements/settings", { method: "PUT", json: rules }); toast.success("Reglas guardadas"); onSaved(); } catch (e) { toast.error((e as Error).message); } finally { setSaving(false); } }}>
+          <Button disabled={!dirty || saving} onClick={async () => {
+            setSaving(true);
+            try {
+              if (!navigator.onLine) {
+                await enqueueOfflineAction("GENERIC_REQUEST", { path: "/movements/settings", method: "PUT", body: rules });
+                toast.success("Reglas guardadas en modo offline");
+                onSaved();
+                return;
+              }
+              await api("/movements/settings", { method: "PUT", json: rules });
+              toast.success("Reglas guardadas");
+              onSaved();
+            } catch (e) {
+              if (!navigator.onLine || e instanceof TypeError) {
+                await enqueueOfflineAction("GENERIC_REQUEST", { path: "/movements/settings", method: "PUT", body: rules });
+                toast.success("Reglas guardadas en modo offline");
+                onSaved();
+              } else {
+                toast.error((e as Error).message);
+              }
+            } finally {
+              setSaving(false);
+            }
+          }}>
             {saving && <IconLoader2 size={15} className="mr-1 animate-spin" />} Guardar reglas
           </Button>
         </div>
@@ -92,11 +116,37 @@ export default function MovementsPage() {
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
 
-  const loadMeta = useCallback(() => api<Meta>("/movements/meta").then(setMeta).catch(() => {}), []);
-  const load = useCallback(() => {
-    const params = new URLSearchParams({ branchId: localStorage.getItem("currentBranchId") || "", ...(day && { day }), ...(filter === "pending" ? { review: "pending" } : filter === "voided" ? { status: "VOIDED" } : {}) });
-    setRows(null);
-    api<Movement[]>(`/movements?${params}`).then(setRows).catch((e) => { toast.error(e.message); setRows([]); });
+  const loadMeta = useCallback(async () => {
+    const cached = await readLocalCache<Meta>("finance-meta");
+    if (cached) setMeta(cached);
+    if (!navigator.onLine) return;
+    try {
+      const m = await api<Meta>("/movements/meta");
+      setMeta(m);
+      await saveLocalCache("finance-meta", m);
+    } catch {}
+  }, []);
+  const load = useCallback(async () => {
+    const branchId = localStorage.getItem("currentBranchId") || "";
+    const cacheKey = `acc-movements:${branchId || "all"}:${day || "all"}:${filter}`;
+    const cached = await readLocalCache<Movement[]>(cacheKey);
+    if (cached) setRows(cached);
+    else setRows(null);
+    if (!navigator.onLine) {
+      if (!cached) setRows([]);
+      return;
+    }
+    const params = new URLSearchParams({ branchId, ...(day && { day }), ...(filter === "pending" ? { review: "pending" } : filter === "voided" ? { status: "VOIDED" } : {}) });
+    try {
+      const data = await api<Movement[]>(`/movements?${params}`);
+      setRows(data);
+      await saveLocalCache(cacheKey, data);
+    } catch (e) {
+      if (!cached) {
+        if (navigator.onLine) toast.error((e as Error).message);
+        setRows([]);
+      }
+    }
   }, [filter, day]);
   useEffect(() => { loadMeta(); }, [loadMeta]);
   useEffect(() => { load(); }, [load]);
@@ -109,13 +159,34 @@ export default function MovementsPage() {
   }), [rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const review = async (ids: string[]) => {
+    const branchId = localStorage.getItem("currentBranchId") || "";
+    const cacheKey = `acc-movements:${branchId || "all"}:${day || "all"}:${filter}`;
+    const markReviewedOffline = async () => {
+      const serverIds = ids.filter((id) => !String(id).startsWith("offline-"));
+      if (serverIds.length > 0) {
+        await enqueueOfflineAction("GENERIC_REQUEST", { path: "/movements/review", method: "POST", body: { ids: serverIds } });
+      }
+      const next = (rows ?? []).map((r) => (ids.includes(r.id) ? { ...r, reviewedAt: new Date().toISOString() } : r));
+      setRows(next);
+      await saveLocalCache(cacheKey, next);
+      toast.success(ids.length === 1 ? "Movimiento revisado en modo offline" : `${ids.length} movimientos revisados en modo offline`);
+    };
+
     setBusy(true);
     try {
+      if (!navigator.onLine) {
+        await markReviewedOffline();
+        return;
+      }
       const r = await api<{ reviewed: number }>("/movements/review", { method: "POST", json: { ids } });
       toast.success(r.reviewed === 1 ? "Movimiento revisado" : `${r.reviewed} movimientos revisados`);
       load();
     } catch (e) {
-      toast.error((e as Error).message);
+      if (!navigator.onLine || e instanceof TypeError) {
+        await markReviewedOffline();
+      } else {
+        toast.error((e as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -231,11 +302,30 @@ export default function MovementsPage() {
         reason={{ label: "Motivo", suggestions: ["Monto equivocado", "Categoría equivocada", "Se registró dos veces", "No ocurrió"], required: true }}
         onConfirm={async (reason) => {
           if (!voiding) return;
+          const branchId = localStorage.getItem("currentBranchId") || "";
+          const cacheKey = `acc-movements:${branchId || "all"}:${day || "all"}:${filter}`;
+          const voidOffline = async () => {
+            if (!String(voiding.id).startsWith("offline-")) {
+              await enqueueOfflineAction("GENERIC_REQUEST", { path: `/movements/${voiding.id}/void`, method: "POST", body: { reason } });
+            }
+            const next = (rows ?? []).map((r) => (r.id === voiding.id ? { ...r, status: "VOIDED" as const, voidReason: reason } : r));
+            setRows(next);
+            await saveLocalCache(cacheKey, next);
+            toast.success("Movimiento anulado en modo offline");
+          };
           try {
+            if (!navigator.onLine || String(voiding.id).startsWith("offline-")) {
+              await voidOffline();
+              return;
+            }
             await api(`/movements/${voiding.id}/void`, { method: "POST", json: { reason } });
             toast.success("Movimiento anulado");
             load();
           } catch (e) {
+            if (!navigator.onLine || e instanceof TypeError) {
+              await voidOffline();
+              return;
+            }
             toast.error((e as Error).message);
             throw e;
           }

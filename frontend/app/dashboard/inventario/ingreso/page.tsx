@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { IconAlertTriangle, IconArrowRight, IconBarcode, IconCircleCheck, IconFileInvoice, IconLoader2, IconMinus, IconPackageImport, IconPlus, IconTrash, IconTruckDelivery, IconX } from "@tabler/icons-react";
 import { fmtQty, unitInfo } from "@/lib/purchase-units";
 import { API_URL } from "@/lib/constants";
+import { db, readLocalCache, saveLocalCache, enqueueOfflineAction, applyLocalStockChanges } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -65,6 +66,27 @@ export default function IngresoPage() {
   const headers = () => ({ Authorization: `Bearer ${localStorage.getItem("token") || ""}`, "Content-Type": "application/json" });
 
   const load = async (branch: string) => {
+    let hasLocal = false;
+    try {
+      const [localProducts, cachedBranches, cachedOrders] = await Promise.all([
+        db.products.toArray(),
+        readLocalCache<{ id: string; name: string }[]>("inv-branches-list"),
+        readLocalCache<Order[]>(`inv-orders:${branch}`),
+      ]);
+      if (localProducts.length > 0) {
+        setProducts(localProducts as any);
+        setLoading(false);
+        hasLocal = true;
+      }
+      if (cachedBranches) setBranches(cachedBranches);
+      if (cachedOrders) setOrders(cachedOrders);
+    } catch {}
+
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
     try {
       const [pRes, bRes, oRes] = await Promise.all([
         fetch(`${API_URL}/products${branch ? `?branchId=${branch}` : ""}`, { headers: headers() }),
@@ -72,13 +94,19 @@ export default function IngresoPage() {
         fetch(`${API_URL}/purchase-orders`, { headers: headers() }),
       ]);
       if (pRes.ok) setProducts(await pRes.json());
-      if (bRes.ok) setBranches(await bRes.json());
+      if (bRes.ok) {
+        const bList = await bRes.json();
+        setBranches(bList);
+        void saveLocalCache("inv-branches-list", bList);
+      }
       if (oRes.ok) {
         const all: Order[] = await oRes.json();
-        setOrders(all.filter((o) => ["DRAFT", "SENT", "PARTIAL"].includes(o.status)));
+        const pendingOrders = all.filter((o) => ["DRAFT", "SENT", "PARTIAL"].includes(o.status));
+        setOrders(pendingOrders);
+        void saveLocalCache(`inv-orders:${branch}`, pendingOrders);
       }
     } catch {
-      toast.error("No se pudieron cargar los productos");
+      if (!hasLocal) toast.error("No se pudieron cargar los productos");
     } finally {
       setLoading(false);
     }
@@ -212,8 +240,37 @@ export default function IngresoPage() {
     const ocArrives = ocLines.some((l) => l.quantity > 0);
     if (!extra.length && !ocArrives) return toast.warning("Agrega al menos un producto con cantidad");
     if (!branchId) return toast.warning("Elige la sucursal");
+    const saveOffline = async () => {
+      if (order && ocArrives) {
+        await enqueueOfflineAction("GENERIC_REQUEST", {
+          path: `/purchase-orders/${order.id}/receive`,
+          method: "POST",
+          body: { lines: ocLines },
+        });
+      }
+      if (extra.length) {
+        await enqueueOfflineAction("INVENTORY_RESTOCK_BULK", { branchId, items: extra });
+      }
+      const stockDeltas = lines
+        .map((l) => ({ variantId: l.variantId, mode: "delta" as const, quantity: unitsOf(l) }))
+        .filter((d) => d.quantity > 0);
+      if (stockDeltas.length) await applyLocalStockChanges(stockDeltas);
+
+      toast.success("Ingreso guardado en modo offline", {
+        description: "Stock actualizado localmente; se sincronizará al volver el internet.",
+      });
+      setLines([]);
+      setOrderId("");
+      await load(branchId);
+      inputRef.current?.focus();
+    };
+
     setSaving(true);
     try {
+      if (!navigator.onLine) {
+        await saveOffline();
+        return;
+      }
       // 1. The purchase order: what arrived goes in, what didn't stays pending
       if (order && ocArrives) {
         const res = await fetch(`${API_URL}/purchase-orders/${order.id}/receive`, { method: "POST", headers: headers(), body: JSON.stringify({ lines: ocLines }) });
@@ -237,7 +294,11 @@ export default function IngresoPage() {
       await load(branchId);
       inputRef.current?.focus();
     } catch (e: any) {
-      toast.error(e?.message || "No se pudo registrar la entrada");
+      if (!navigator.onLine || e?.message === "Failed to fetch") {
+        await saveOffline();
+      } else {
+        toast.error(e?.message || "No se pudo registrar la entrada");
+      }
     } finally {
       setSaving(false);
     }

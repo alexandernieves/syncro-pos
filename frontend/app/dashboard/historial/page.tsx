@@ -43,6 +43,7 @@ import {
 import { DatePickerWithRange } from "./date-range-picker";
 import { DateRange } from "react-day-picker";
 import { subDays } from "date-fns";
+import { enqueueOfflineAction, readLocalCache, saveLocalCache } from "@/lib/db";
 
 const API = API_URL;
 
@@ -84,7 +85,22 @@ export default function HistorialPage() {
   const [showDelete, setShowDelete] = useState(false);
 
   const fetchData = useCallback(async () => {
-    setLoading(true);
+    const fromKey = date?.from ? date.from.toISOString().split("T")[0] : "all";
+    const toKey = date?.to ? date.to.toISOString().split("T")[0] : "all";
+    const logsCacheKey = `audit-logs:${fromKey}:${toKey}`;
+    const [cachedLogs, cachedStats] = await Promise.all([
+      readLocalCache<AuditLog[]>(logsCacheKey),
+      readLocalCache<any>("audit-stats"),
+    ]);
+    if (cachedLogs) setLogs(cachedLogs);
+    if (cachedStats) setStats(cachedStats);
+    if (cachedLogs || cachedStats) setLoading(false);
+    else setLoading(true);
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
     try {
       const token = localStorage.getItem("token");
       
@@ -101,10 +117,18 @@ export default function HistorialPage() {
         })
       ]);
 
-      if (logsRes.ok) setLogs(await logsRes.json());
-      if (statsRes.ok) setStats(await statsRes.json());
+      if (logsRes.ok) {
+        const logsData = await logsRes.json();
+        setLogs(logsData);
+        await saveLocalCache(logsCacheKey, logsData);
+      }
+      if (statsRes.ok) {
+        const statsData = await statsRes.json();
+        setStats(statsData);
+        await saveLocalCache("audit-stats", statsData);
+      }
     } catch {
-      toast.error("Error al cargar el historial de acciones");
+      if (!cachedLogs && !cachedStats) toast.error("Error al cargar el historial de acciones");
     } finally {
       setLoading(false);
     }
@@ -114,7 +138,19 @@ export default function HistorialPage() {
 
   const handleDeleteLog = async () => {
       if (!selectedLog) return;
+      const removeLocal = async () => {
+          await enqueueOfflineAction("GENERIC_REQUEST", {
+              path: `/history/${selectedLog.id}`,
+              method: "DELETE",
+          });
+          setLogs(prev => prev.filter(l => l.id !== selectedLog.id));
+          toast.success("Registro eliminado en modo offline");
+      };
       try {
+          if (!navigator.onLine) {
+              await removeLocal();
+              return;
+          }
           const token = localStorage.getItem("token");
           const res = await fetch(`${API}/history/${selectedLog.id}`, {
               method: 'DELETE',
@@ -126,8 +162,12 @@ export default function HistorialPage() {
           } else {
               throw new Error();
           }
-      } catch {
-          toast.error("No se pudo eliminar el registro");
+      } catch (e) {
+          if (!navigator.onLine || e instanceof TypeError) {
+              await removeLocal();
+          } else {
+              toast.error("No se pudo eliminar el registro");
+          }
       } finally {
           setShowDelete(false);
           setSelectedLog(null);

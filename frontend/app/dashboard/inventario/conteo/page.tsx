@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { movementsColumns } from "@/components/movements-columns";
+import { db, readLocalCache, saveLocalCache, enqueueOfflineAction, applyLocalStockChanges } from "@/lib/db";
 
 const API = API_URL;
 
@@ -39,10 +40,47 @@ export default function ConteoPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [categories, setCategories] = useState<any[]>([]);
 
+  const buildAuditRows = (data: any[]) =>
+    data.flatMap((p: any) =>
+      (p.variants || []).map((v: any) => ({
+        id: v.id,
+        header: p.name + (v.name !== 'Default' ? ` - ${v.name}` : ''),
+        type: v.sku || "N/A",
+        status: v.stock === 0 ? "Agotado" : v.stock <= (v.minStock || 5) ? "Stock Bajo" : "En Stock",
+        target: v.stock,
+        limit: v.stock,
+        reviewer: "0",
+        categoryId: p.categoryId
+      }))
+    );
+
   const fetchProducts = useCallback(async () => {
-    setLoading(true);
+    const branchId = localStorage.getItem("currentBranchId") || "";
+    let hasLocal = false;
+
     try {
-      const branchId = localStorage.getItem("currentBranchId") || "";
+      const [localProducts, cachedCats, cachedMovs] = await Promise.all([
+        db.products.toArray(),
+        readLocalCache<any[]>("select-categories"),
+        readLocalCache<any[]>(`inv-movements:${branchId}`),
+      ]);
+      if (localProducts.length > 0) {
+        setProducts(localProducts as any);
+        setAuditData(buildAuditRows(localProducts));
+        setLoading(false);
+        hasLocal = true;
+      }
+      if (cachedCats) setCategories(cachedCats);
+      if (cachedMovs) setMovements(cachedMovs);
+    } catch {}
+
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
+    if (!hasLocal) setLoading(true);
+    try {
       const token = localStorage.getItem("token");
       const headers = { Authorization: `Bearer ${token}` };
       const [prodRes, catRes, movRes] = await Promise.all([
@@ -54,30 +92,22 @@ export default function ConteoPage() {
       if (prodRes.ok) {
         const data = await prodRes.json();
         setProducts(data);
-        
-        // Initialize audit data
-        const variants = data.flatMap((p: any) => p.variants.map((v: any) => ({
-          id: v.id,
-          header: p.name + (v.name !== 'Default' ? ` - ${v.name}` : ''),
-          type: v.sku || "N/A",
-          status: v.stock === 0 ? "Agotado" : v.stock <= (v.minStock || 5) ? "Stock Bajo" : "En Stock",
-          target: v.stock,
-          limit: v.stock, 
-          reviewer: "0",
-          categoryId: p.categoryId
-        })));
-        setAuditData(variants);
+        setAuditData(buildAuditRows(data));
       }
 
       if (catRes.ok) {
-        setCategories(await catRes.json());
+        const cats = await catRes.json();
+        setCategories(cats);
+        void saveLocalCache("select-categories", cats);
       }
 
       if (movRes.ok) {
-        setMovements(await movRes.json());
+        const movs = await movRes.json();
+        setMovements(movs);
+        void saveLocalCache(`inv-movements:${branchId}`, movs);
       }
     } catch (error) {
-      toast.error("Error al cargar datos");
+      if (!hasLocal) toast.error("Error al cargar datos");
     } finally {
       setLoading(false);
     }
@@ -118,8 +148,23 @@ export default function ConteoPage() {
       return;
     }
 
+    const saveAuditOffline = async () => {
+      await enqueueOfflineAction("INVENTORY_RECONCILE", { branchId, items: adjustments });
+      await applyLocalStockChanges(
+        adjustments.map((a) => ({ variantId: a.variantId, mode: "set" as const, quantity: a.quantity })),
+      );
+      toast.success("Auditoría guardada en modo offline", {
+        description: "Stock actualizado localmente; se sincronizará al volver el internet.",
+      });
+      await fetchProducts();
+    };
+
     setIsSubmitting(true);
     try {
+      if (!navigator.onLine) {
+        await saveAuditOffline();
+        return;
+      }
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/inventory/reconcile`, {
         method: "POST",
@@ -140,7 +185,7 @@ export default function ConteoPage() {
         toast.error("Error al finalizar la auditoría");
       }
     } catch (error) {
-      toast.error("Error de conexión");
+      await saveAuditOffline();
     } finally {
       setIsSubmitting(false);
     }

@@ -6,6 +6,7 @@ import { IconArrowDownLeft, IconArrowUpRight, IconArrowsExchange, IconCamera, Ic
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { API_URL } from "@/lib/constants";
+import { enqueueOfflineAction, readLocalCache, saveLocalCache } from "@/lib/db";
 import { useCurrency } from "@/context/CurrencyContext";
 import { type Currency, CURRENCY_META, formatMoney, toUsd } from "@/lib/currency";
 import { Button } from "@/components/ui/button";
@@ -96,14 +97,36 @@ export function FinanceWidget({ placement = "right" }: { placement?: "right" | "
   useEffect(() => { setDock(readDock(scope, { side: placement, top: 62 })); }, [scope, placement]);
 
   const branchId = () => localStorage.getItem("currentBranchId") || "";
-  const loadToday = useCallback(() => {
-    api<Movement[]>(`/movements?${new URLSearchParams({ branchId: branchId(), day: toDay(new Date()) })}`).then(setToday).catch(() => {});
+  const loadToday = useCallback(async () => {
+    const dayKey = toDay(new Date());
+    const cacheKey = `finance-today:${branchId()}:${dayKey}`;
+    try {
+      const cached = await readLocalCache<Movement[]>(cacheKey);
+      if (Array.isArray(cached)) setToday(cached);
+    } catch {}
+    if (!navigator.onLine) return;
+    try {
+      const list = await api<Movement[]>(`/movements?${new URLSearchParams({ branchId: branchId(), day: dayKey })}`);
+      setToday(list);
+      void saveLocalCache(cacheKey, list);
+    } catch {}
   }, []);
 
   useEffect(() => {
     if (!open) return;
-    if (!meta) api<Meta>("/movements/meta").then(setMeta).catch(() => {});
-    loadToday();
+    void (async () => {
+      if (!meta) {
+        const cachedMeta = await readLocalCache<Meta>("finance-meta");
+        if (cachedMeta) setMeta(cachedMeta);
+        if (navigator.onLine) {
+          api<Meta>("/movements/meta").then((m) => {
+            setMeta(m);
+            void saveLocalCache("finance-meta", m);
+          }).catch(() => {});
+        }
+      }
+      void loadToday();
+    })();
     setTimeout(() => panelRef.current?.querySelector<HTMLElement>("[data-type-tab][aria-selected=true]")?.focus(), 80);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -190,22 +213,66 @@ export function FinanceWidget({ placement = "right" }: { placement?: "right" | "
       toast.error(!categoryOk ? "Elige una categoría" : !amountOk ? "Escribe un monto válido" : !methodOk ? (type === "OUT" ? "Elige con qué se pagó" : "Elige cómo entró") : needsReceipt && !receipt ? `Sube la foto de la factura: es obligatoria en egresos de más de $${meta!.rules.receiptOverUsd}` : "Falta el PIN del supervisor");
       return;
     }
+    const isToday = day === toDay(new Date());
+    const payload = {
+      type, category, amount: parsed, currency, method, description, receiptUrl: receipt, branchId: branchId(), source, supervisorPin: pin || undefined,
+      ...(category === "CUSTOM" && { categoryLabel }), ...(method === "CUSTOM" && { methodLabel }),
+      ...(!isToday && { occurredAt: new Date(`${day}T12:00:00`).toISOString() }),
+    };
+
+    const saveOffline = async () => {
+      await enqueueOfflineAction("GENERIC_REQUEST", { path: "/movements", method: "POST", body: payload });
+      const localMov: Movement = {
+        id: `offline-mov-${Date.now()}`,
+        type,
+        category,
+        categoryLabel: category === "CUSTOM" ? categoryLabel : null,
+        amount: usd || parsed,
+        currency,
+        amountCurrency: parsed,
+        method,
+        methodLabel: method === "CUSTOM" ? methodLabel : null,
+        description: description || null,
+        receiptUrl: receipt,
+        occurredAt: (payload as any).occurredAt || new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        userId: userId() || "",
+        userName: "Local (pendiente)",
+        status: "ACTIVE",
+        voidReason: null,
+        reviewedAt: null,
+        authorizedBy: null,
+      };
+      setToday((prev) => {
+        const next = [localMov, ...prev];
+        void saveLocalCache(`finance-today:${branchId()}:${toDay(new Date())}`, next);
+        return next;
+      });
+      toast.success(`${type === "OUT" ? "Egreso" : "Ingreso"} guardado offline`, {
+        description: "Se sincronizará automáticamente al volver el internet.",
+      });
+      reset();
+    };
+
     setSaving(true);
     try {
-      const isToday = day === toDay(new Date());
+      if (!navigator.onLine) {
+        await saveOffline();
+        return;
+      }
       await api("/movements", {
         method: "POST",
-        json: {
-          type, category, amount: parsed, currency, method, description, receiptUrl: receipt, branchId: branchId(), source, supervisorPin: pin || undefined,
-          ...(category === "CUSTOM" && { categoryLabel }), ...(method === "CUSTOM" && { methodLabel }),
-          ...(!isToday && { occurredAt: new Date(`${day}T12:00:00`).toISOString() }),
-        },
+        json: payload,
       });
       toast.success(`${type === "OUT" ? "Egreso" : "Ingreso"} registrado: ${category === "CUSTOM" ? categoryLabel : label(category)} · ${formatMoney(parsed, currency)}`, { description: method === "CASH_DRAWER" ? "Quedó en tu caja: el cierre lo tiene en cuenta." : undefined });
       reset();
       loadToday();
     } catch (e: any) {
-      toast.error(e.message);
+      if (!navigator.onLine || e?.message === "Failed to fetch") {
+        await saveOffline();
+      } else {
+        toast.error(e.message);
+      }
     } finally {
       setSaving(false);
     }

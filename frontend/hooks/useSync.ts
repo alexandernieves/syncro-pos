@@ -142,6 +142,20 @@ export function useSync() {
       return "retry";
     }
 
+    if (kind === "CREATE_CATEGORY") {
+      const res = await fetch(`${API}/categories`, { method: "POST", headers, body: JSON.stringify(payload) });
+      if (res.ok) return "ok";
+      if (res.status >= 400 && res.status < 500) return "drop";
+      return "retry";
+    }
+
+    if (kind === "CREATE_SUPPLIER") {
+      const res = await fetch(`${API}/suppliers`, { method: "POST", headers, body: JSON.stringify(payload) });
+      if (res.ok) return "ok";
+      if (res.status >= 400 && res.status < 500) return "drop";
+      return "retry";
+    }
+
     if (kind === "LINK_BARCODE") {
       const res = await fetch(`${API}/products/variants/${payload.variantId}/barcodes`, {
         method: "POST",

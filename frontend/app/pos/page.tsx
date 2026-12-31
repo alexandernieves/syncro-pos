@@ -1703,28 +1703,56 @@ export default function POSPage() {
     if (!waitlistData.name || !waitlistData.price) {
       return toast.error("Nombre y precio son obligatorios");
     }
+    const currentBranchId = localStorage.getItem("currentBranchId");
+    const payload = {
+      ...waitlistData,
+      price: Number(waitlistData.price),
+      stock: Number(waitlistData.stock),
+      branchId: currentBranchId
+    };
+
+    const saveWaitlistOffline = async () => {
+      const tempId = `offline-waitlist-${Date.now()}`;
+      const created = { id: tempId, ...payload };
+      await enqueueOfflineAction("GENERIC_REQUEST", { path: "/products/waitlist", method: "POST", body: payload });
+      void refreshPendingCount();
+      const waitlistProduct: CartProduct = {
+        id: `waitlist-${tempId}`,
+        variantId: "",
+        name: `(ESPERA) ${created.name}`,
+        price: created.price,
+        stock: created.stock,
+      };
+      setCart(prev => [...prev, { product: waitlistProduct, quantity: 1, waitlistId: tempId } as any]);
+      setWaitlist(prev => {
+        const next = [created as any, ...prev];
+        void saveLocalCache("pos-waitlist", next);
+        return next;
+      });
+      setWaitlistOpen(false);
+      setWaitlistData({ name: "", price: "", stock: "1", barcode: "" });
+      toast.success("Agregado a espera y carrito (offline)");
+    };
+
     setSavingWaitlist(true);
     try {
-      const currentBranchId = localStorage.getItem("currentBranchId");
+      if (!navigator.onLine) {
+        await saveWaitlistOffline();
+        return;
+      }
       const res = await fetch(`${API}/products/waitlist`, {
         method: "POST",
         headers,
-        body: JSON.stringify({
-          ...waitlistData,
-          price: Number(waitlistData.price),
-          stock: Number(waitlistData.stock),
-          branchId: currentBranchId
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (res.ok) {
         const created = await res.json();
         toast.success("Producto agregado a lista de espera y carrito");
 
-        // Add to cart as a "Ghost/Waitlist" product
         const waitlistProduct: CartProduct = {
           id: `waitlist-${created.id}`,
-          variantId: "", // Empty for waitlist
+          variantId: "",
           name: `(ESPERA) ${created.name}`,
           price: created.price,
           stock: created.stock,
@@ -1738,7 +1766,7 @@ export default function POSPage() {
         toast.error(err.message || "Error al guardar en lista de espera");
       }
     } catch {
-      toast.error("Error de conexión");
+      await saveWaitlistOffline();
     } finally {
       setSavingWaitlist(false);
     }
@@ -1767,11 +1795,36 @@ export default function POSPage() {
         return;
       }
 
-      console.log("Opening shift with:", {
+      const payload = {
         openingBalance: Number(openingBalance),
-        branchId: currentBranchId,
-        token: currentToken.substring(0, 20) + "..."
-      });
+        openingCash: Object.fromEntries(initialCashRows.filter((r) => (parseFloat(r.amount) || 0) > 0).map((r) => [r.currency, parseFloat(r.amount)])),
+        branchId: currentBranchId
+      };
+
+      const openOfflineShift = async () => {
+        const localShift = {
+          id: `offline-shift-${Date.now()}`,
+          status: "OPEN",
+          openingBalance: payload.openingBalance,
+          openingCash: payload.openingCash,
+          branchId: currentBranchId,
+          openedAt: new Date().toISOString(),
+          currencies: branchCurrencyList,
+          rates: cashRates,
+        };
+        setActiveShift(localShift as any);
+        void saveLocalCache("active-shift", localShift);
+        await enqueueOfflineAction("GENERIC_REQUEST", { path: "/shifts/open", method: "POST", body: payload });
+        void refreshPendingCount();
+        toast.success("Caja abierta en modo offline", {
+          description: "Se sincronizará automáticamente al volver el internet.",
+        });
+      };
+
+      if (!navigator.onLine) {
+        await openOfflineShift();
+        return;
+      }
 
       const res = await fetch(`${API}/shifts/open`, {
         method: "POST",
@@ -1779,15 +1832,8 @@ export default function POSPage() {
           Authorization: `Bearer ${currentToken}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({
-          openingBalance: Number(openingBalance),
-          // What's in the drawer, per currency
-          openingCash: Object.fromEntries(initialCashRows.filter((r) => (parseFloat(r.amount) || 0) > 0).map((r) => [r.currency, parseFloat(r.amount)])),
-          branchId: currentBranchId
-        }),
+        body: JSON.stringify(payload),
       });
-
-      console.log("Shift open response status:", res.status);
 
       if (res.ok) {
         const data = await res.json();
@@ -1796,8 +1842,6 @@ export default function POSPage() {
         toast.success("Caja abierta correctamente");
       } else {
         const err = await res.json();
-        console.error("Shift open error:", err);
-
         if (res.status === 401) {
           toast.error("Sesión expirada. Por favor inicie sesión nuevamente.");
           router.push("/login");
@@ -1807,7 +1851,29 @@ export default function POSPage() {
       }
     } catch (error) {
       console.error("Shift open error:", error);
-      toast.error("Error de conexión");
+      const currentBranchId = localStorage.getItem("currentBranchId") || "";
+      if (currentBranchId) {
+        const payload = {
+          openingBalance: Number(openingBalance),
+          openingCash: Object.fromEntries(initialCashRows.filter((r) => (parseFloat(r.amount) || 0) > 0).map((r) => [r.currency, parseFloat(r.amount)])),
+          branchId: currentBranchId
+        };
+        const localShift = {
+          id: `offline-shift-${Date.now()}`,
+          status: "OPEN",
+          ...payload,
+          openedAt: new Date().toISOString(),
+          currencies: branchCurrencyList,
+          rates: cashRates,
+        };
+        setActiveShift(localShift as any);
+        void saveLocalCache("active-shift", localShift);
+        await enqueueOfflineAction("GENERIC_REQUEST", { path: "/shifts/open", method: "POST", body: payload });
+        void refreshPendingCount();
+        toast.success("Caja abierta en modo offline");
+      } else {
+        toast.error("Error de conexión");
+      }
     }
   };
 
@@ -1834,21 +1900,52 @@ export default function POSPage() {
       const isCashier = isPosOnlyUser(user);
       const isBlindClose = isCashier && (settings?.blindShiftClose !== false);
 
+      const closeBody = {
+        closingBalance: countedUsd,
+        countedCash: counted,
+        cashBreakdown: countBills ? cashBreakdown : undefined,
+        declaredDetails: {
+          cashUsd: countedValue("USD"),
+          cashBs: countedValue("VES"),
+          posBatch: Number(posBatch) || 0,
+          pagoMovilBatch: Number(pagoMovilBatch) || 0,
+          isBlindClose,
+        }
+      };
+
+      const closeOffline = async () => {
+        if (!String(activeShift.id).startsWith("offline-shift-")) {
+          await enqueueOfflineAction("GENERIC_REQUEST", {
+            path: `/shifts/close/${activeShift.id}`,
+            method: "POST",
+            body: closeBody,
+          });
+          void refreshPendingCount();
+        }
+        setCloseSummary({
+          expected: Number((activeShift as any).expectedBalance ?? countedUsd),
+          reported: countedUsd,
+          difference: 0,
+          isBlind: isBlindClose,
+          rows: shiftCurrencies.map((c) => ({ currency: c, expected: Number(expectedCash[c] ?? countedValue(c)), counted: countedValue(c) })),
+        });
+        setIsCloseSummaryOpen(true);
+        setIsClosingShift(false);
+        setCountedCash({});
+        setCountBills(false);
+        void saveLocalCache("active-shift", null);
+        toast.success("Caja cerrada en modo offline · se sincronizará al volver el internet");
+      };
+
+      if (!navigator.onLine) {
+        await closeOffline();
+        return;
+      }
+
       const res = await fetch(`${API}/shifts/close/${activeShift.id}`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ 
-          closingBalance: countedUsd,
-          countedCash: counted,
-          cashBreakdown: countBills ? cashBreakdown : undefined,
-          declaredDetails: {
-            cashUsd: countedValue("USD"),
-            cashBs: countedValue("VES"),
-            posBatch: Number(posBatch) || 0,
-            pagoMovilBatch: Number(pagoMovilBatch) || 0,
-            isBlindClose,
-          }
-        }),
+        body: JSON.stringify(closeBody),
       });
       if (res.ok) {
         const closed = await res.json();
@@ -1870,7 +1967,42 @@ export default function POSPage() {
         toast.error(err.message || "Error al cerrar caja");
       }
     } catch {
-      toast.error("Error de conexión");
+      const counted = Object.fromEntries(shiftCurrencies.map((c) => [c, countedValue(c)]));
+      const expectedCash = ((activeShift as any).expectedCash || {}) as Partial<Record<CashCurrency, number>>;
+      const isCashier = isPosOnlyUser(user);
+      const isBlindClose = isCashier && (settings?.blindShiftClose !== false);
+      if (!String(activeShift.id).startsWith("offline-shift-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", {
+          path: `/shifts/close/${activeShift.id}`,
+          method: "POST",
+          body: {
+            closingBalance: countedUsd,
+            countedCash: counted,
+            cashBreakdown: countBills ? cashBreakdown : undefined,
+            declaredDetails: {
+              cashUsd: countedValue("USD"),
+              cashBs: countedValue("VES"),
+              posBatch: Number(posBatch) || 0,
+              pagoMovilBatch: Number(pagoMovilBatch) || 0,
+              isBlindClose,
+            }
+          },
+        });
+        void refreshPendingCount();
+      }
+      setCloseSummary({
+        expected: Number((activeShift as any).expectedBalance ?? countedUsd),
+        reported: countedUsd,
+        difference: 0,
+        isBlind: isBlindClose,
+        rows: shiftCurrencies.map((c) => ({ currency: c, expected: Number(expectedCash[c] ?? countedValue(c)), counted: countedValue(c) })),
+      });
+      setIsCloseSummaryOpen(true);
+      setIsClosingShift(false);
+      setCountedCash({});
+      setCountBills(false);
+      void saveLocalCache("active-shift", null);
+      toast.success("Caja cerrada en modo offline");
     }
   };
 
@@ -2048,8 +2180,34 @@ export default function POSPage() {
       return;
     }
 
+    const amountVal = parseFloat(abonoAmount);
+    const notesVal = abonoNotes || `Abono en ${abonoPaymentMethod}`;
+    const registerAbonoOffline = async () => {
+      await enqueueOfflineAction("GENERIC_REQUEST", {
+        path: `/clients/${selectedClientId}/payment`,
+        method: "POST",
+        body: { amount: amountVal, notes: notesVal },
+      });
+      void refreshPendingCount();
+      setClients(prev => prev.map(c => c.id === selectedClientId ? { ...c, currentDebt: Math.max(0, Number(c.currentDebt || 0) - amountVal) } : c));
+      const existing = await db.clients.get(selectedClientId);
+      if (existing) {
+        await db.clients.update(selectedClientId, { currentDebt: Math.max(0, Number(existing.currentDebt || 0) - amountVal) });
+      }
+      setIsPaymentModalAbonoOpen(false);
+      setAbonoNotes("");
+      setAbonoAmount("");
+      toast.success("Abono registrado en modo offline", {
+        description: "Se sincronizará automáticamente al volver el internet.",
+      });
+    };
+
     setIsSubmittingAbono(true);
     try {
+      if (!navigator.onLine) {
+        await registerAbonoOffline();
+        return;
+      }
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/clients/${selectedClientId}/payment`, {
         method: "POST",
@@ -2058,8 +2216,8 @@ export default function POSPage() {
           Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({
-          amount: parseFloat(abonoAmount),
-          notes: abonoNotes || `Abono en ${abonoPaymentMethod}`
+          amount: amountVal,
+          notes: notesVal
         })
       });
 
@@ -2069,7 +2227,6 @@ export default function POSPage() {
         setAbonoNotes("");
         setAbonoAmount("");
 
-        // Reload clients to update debt visually
         const updatedRes = await fetch(`${API}/clients`, { headers: { Authorization: `Bearer ${token}` } });
         if (updatedRes.ok) {
           const data = await updatedRes.json();
@@ -2080,8 +2237,8 @@ export default function POSPage() {
       } else {
         toast.error("Error al registrar pago");
       }
-    } catch (error) {
-      toast.error("Error de conexión");
+    } catch {
+      await registerAbonoOffline();
     } finally {
       setIsSubmittingAbono(false);
     }
@@ -2827,8 +2984,40 @@ export default function POSPage() {
       return toast.error("Debe seleccionar al menos un artículo para devolver");
     }
 
+    const processReturnOffline = async () => {
+      if (String(selectedSaleForReturn.id).startsWith("OFFLINE-")) {
+        toast.info("Esta venta aún está pendiente de sincronizar; espera a que suba para devolverla.");
+        return;
+      }
+      await enqueueOfflineAction("GENERIC_REQUEST", {
+        path: `/sales/${selectedSaleForReturn.id}/return`,
+        method: "POST",
+        body: { items: itemsToReturn, reason: returnReason },
+      });
+      await applyLocalStockChanges(
+        itemsToReturn.map((it) => ({ variantId: it.variantId, mode: "delta" as const, quantity: it.quantity })),
+      );
+      setProducts(prev => prev.map((p) => {
+        let delta = 0;
+        const nextVars = (p.variants || []).map((v: any) => {
+          const ret = itemsToReturn.find((it) => it.variantId === v.id);
+          if (!ret) return v;
+          delta += ret.quantity;
+          return { ...v, stock: Number(v.stock || 0) + ret.quantity };
+        });
+        return delta ? { ...p, totalStock: Number(p.totalStock || 0) + delta, variants: nextVars } : p;
+      }));
+      void refreshPendingCount();
+      setIsReturnModalOpen(false);
+      toast.success("Devolución guardada offline · stock reintegrado");
+    };
+
     setProcessingReturn(true);
     try {
+      if (!navigator.onLine) {
+        await processReturnOffline();
+        return;
+      }
       const res = await fetch(`${API}/sales/${selectedSaleForReturn.id}/return`, {
         method: "POST",
         headers,
@@ -2844,28 +3033,40 @@ export default function POSPage() {
         // Refresh history
         const hRes = await fetch(`${API}/sales`, { headers });
         const hData = await hRes.json();
-        setSalesHistory(Array.isArray(hData) ? hData : []);
+        if (Array.isArray(hData)) {
+          setSalesHistory(hData);
+          void saveLocalCache("pos-sales-history", hData.slice(0, 80));
+        }
       } else {
         const err = await res.json();
         toast.error(err.message || "Error al procesar la devolución");
       }
+    } catch {
+      await processReturnOffline();
     } finally {
       setProcessingReturn(false);
     }
   };
 
   const fetchWaitlist = async () => {
+    const cached = await readLocalCache<ProductWaitlist[]>("pos-waitlist");
+    if (Array.isArray(cached) && cached.length > 0) setWaitlist(cached);
+    if (!navigator.onLine) {
+      setLoadingWaitlist(false);
+      return;
+    }
     setLoadingWaitlist(true);
     try {
       const res = await fetch(`${API}/products/waitlist/all`, { headers });
       if (res.ok) {
         const data = await res.json();
         setWaitlist(data);
-      } else {
+        void saveLocalCache("pos-waitlist", data);
+      } else if (!cached) {
         toast.error("Error al obtener lista de espera");
       }
     } catch (error) {
-      toast.error("Error de conexión");
+      if (!cached) toast.error("Error de conexión");
     } finally {
       setLoadingWaitlist(false);
     }
@@ -2873,6 +3074,23 @@ export default function POSPage() {
 
   const rejectWaitlistItem = async (item: ProductWaitlist, e: React.MouseEvent) => {
     e.stopPropagation();
+    const removeOffline = async () => {
+      if (!String(item.id).startsWith("offline-waitlist-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", { path: `/products/waitlist/${item.id}`, method: "DELETE" });
+        void refreshPendingCount();
+      }
+      setWaitlist(prev => {
+        const next = prev.filter(w => w.id !== item.id);
+        void saveLocalCache("pos-waitlist", next);
+        return next;
+      });
+      toast.success(`"${item.name}" eliminado de lista de espera (offline)`);
+    };
+
+    if (!navigator.onLine || String(item.id).startsWith("offline-waitlist-")) {
+      await removeOffline();
+      return;
+    }
     try {
       const res = await fetch(`${API}/products/waitlist/${item.id}`, {
         method: "DELETE",
@@ -2880,12 +3098,17 @@ export default function POSPage() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err?.message || "No se pudo eliminar de la lista de espera");
+        toast.error(err?.message || "No se pudo eliminar de la lista de espera");
+        return;
       }
-      setWaitlist(prev => prev.filter(w => w.id !== item.id));
+      setWaitlist(prev => {
+        const next = prev.filter(w => w.id !== item.id);
+        void saveLocalCache("pos-waitlist", next);
+        return next;
+      });
       toast.success(`"${item.name}" rechazado y eliminado`);
-    } catch (err: any) {
-      toast.error(err?.message || "Error al eliminar de lista de espera");
+    } catch {
+      await removeOffline();
     }
   };
 

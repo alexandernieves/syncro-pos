@@ -44,6 +44,8 @@ export interface PendingSale {
 export type OfflineActionKind =
   | 'CREATE_CLIENT'
   | 'CREATE_PRODUCT'
+  | 'CREATE_CATEGORY'
+  | 'CREATE_SUPPLIER'
   | 'LINK_BARCODE'
   | 'INVENTORY_RESTOCK_BULK'
   | 'INVENTORY_RECONCILE'

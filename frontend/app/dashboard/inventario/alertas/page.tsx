@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { UniversalTable } from "@/components/universal-table";
 import { alertsColumns, AlertData } from "@/components/alerts-columns";
 import { Skeleton } from "@/components/ui/skeleton";
+import { db } from "@/lib/db";
 
 const API = API_URL;
 
@@ -21,7 +22,26 @@ export default function AlertasPage() {
   const [loading, setLoading] = useState(true);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    let hasLocal = false;
+    try {
+      const localProducts = await db.products.toArray();
+      if (localProducts.length > 0) {
+        const low = localProducts.filter((p: any) => {
+          const min = p.variants?.[0]?.minStock ?? 5;
+          return p.totalStock <= min;
+        }).map((p: any) => ({ ...p, status: p.totalStock <= 0 ? 'CRITICAL' : 'LOW' }));
+        setAlerts(low);
+        setLoading(false);
+        hasLocal = true;
+      }
+    } catch {}
+
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
+    if (!hasLocal) setLoading(true);
     try {
       const currentBranchId = localStorage.getItem("currentBranchId") || "";
       const token = localStorage.getItem("token");
@@ -34,7 +54,7 @@ export default function AlertasPage() {
         setAlerts(lowStock);
       }
     } catch (error) {
-      toast.error("Error al cargar alertas");
+      if (!hasLocal) toast.error("Error al cargar alertas");
     } finally {
       setLoading(false);
     }

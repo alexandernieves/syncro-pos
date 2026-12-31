@@ -30,6 +30,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger 
 } from "@/components/ui/dropdown-menu";
 import { ChartAreaInteractive } from "@/components/chart-area-interactive";
+import { readLocalCache, saveLocalCache, enqueueOfflineAction } from "@/lib/db";
 
 const API = API_URL;
 
@@ -164,7 +165,16 @@ export default function AccountingPage() {
 
   const fetchFinancialStatements = async () => {
     if (!startDate || !endDate) return;
-    setLoadingFS(true);
+    const branchKey = selectedBranchId || "all";
+    const fsCacheKey = `accounting-fs:${branchKey}:${startDate}:${endDate}`;
+    const cachedFs = await readLocalCache(fsCacheKey);
+    if (cachedFs) setFinancialData(cachedFs);
+    if (!navigator.onLine) {
+      setLoadingFS(false);
+      return;
+    }
+
+    setLoadingFS(!cachedFs);
     try {
       const token = localStorage.getItem("token");
       const headers = { 'Authorization': `Bearer ${token}` };
@@ -178,18 +188,34 @@ export default function AccountingPage() {
       if (res.ok) {
         const data = await res.json();
         setFinancialData(data);
-      } else {
+        await saveLocalCache(fsCacheKey, data);
+      } else if (!cachedFs) {
         toast.error("Error al cargar estados financieros");
       }
     } catch (error) {
-      toast.error("Error de conexión al cargar estados financieros");
+      if (!cachedFs) toast.error("Error de conexión al cargar estados financieros");
     } finally {
       setLoadingFS(false);
     }
   };
 
   const fetchData = async () => {
-    setLoading(true);
+    const branchKey = selectedBranchId || "all";
+    const entriesKey = `accounting-entries:${branchKey}`;
+    const statsKey = `accounting-stats:${branchKey}:${startDate}:${endDate}`;
+    const [cachedEntries, cachedStats] = await Promise.all([
+      readLocalCache<any[]>(entriesKey),
+      readLocalCache<any>(statsKey),
+    ]);
+    if (cachedEntries) setEntries(cachedEntries);
+    if (cachedStats) setStats(cachedStats);
+    if (cachedEntries || cachedStats) setLoading(false);
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(!cachedEntries && !cachedStats);
     try {
       const token = localStorage.getItem("token");
       const headers = { 'Authorization': `Bearer ${token}` };
@@ -207,15 +233,18 @@ export default function AccountingPage() {
       
       if (entriesRes.ok) {
         const data = await entriesRes.json();
-        setEntries(data.map((item: any) => ({ ...item, origin: item.origin || "MANUAL" })));
+        const mapped = data.map((item: any) => ({ ...item, origin: item.origin || "MANUAL" }));
+        setEntries(mapped);
+        await saveLocalCache(entriesKey, mapped);
       }
       
       if (statsRes.ok) {
         const statsData = await statsRes.json();
         setStats(statsData);
+        await saveLocalCache(statsKey, statsData);
       }
     } catch (error) {
-      toast.error("Error al cargar datos contables");
+      if (!cachedEntries && !cachedStats) toast.error("Error al cargar datos contables");
     } finally {
       setLoading(false);
     }
@@ -228,22 +257,52 @@ export default function AccountingPage() {
           return;
       }
 
+      const branchId = localStorage.getItem("currentBranchId") || "";
+      const payload = {
+          ...formData,
+          amount: parseFloat(formData.amount),
+          branchId
+      };
+
+      const saveOffline = async () => {
+          const tempId = `offline-acc-${Date.now()}`;
+          await enqueueOfflineAction("GENERIC_REQUEST", {
+              path: "/accounting",
+              method: "POST",
+              body: payload,
+          }, tempId);
+          const localEntry: AccountingEntry = {
+              id: tempId,
+              description: payload.description,
+              type: payload.type as "INCOME" | "EXPENSE",
+              amount: payload.amount,
+              category: payload.category,
+              origin: (payload.origin || "MANUAL") as AccountingEntry["origin"],
+              createdAt: new Date().toISOString(),
+          };
+          const branchKey = selectedBranchId || "all";
+          const nextEntries = [localEntry, ...entries];
+          setEntries(nextEntries);
+          await saveLocalCache(`accounting-entries:${branchKey}`, nextEntries);
+          toast.success("Movimiento guardado en modo offline · se sincronizará al volver el internet");
+          setIsModalOpen(false);
+          setFormData({ description: "", type: "EXPENSE", amount: "", category: "OPERATIVO" , origin: "MANUAL" });
+      };
+
       setSubmitting(true);
       try {
+          if (!navigator.onLine) {
+              await saveOffline();
+              return;
+          }
           const token = localStorage.getItem("token");
-          const branchId = localStorage.getItem("currentBranchId") || "";
-          
           const res = await fetch(`${API}/accounting`, {
               method: 'POST',
               headers: { 
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token}` 
               },
-              body: JSON.stringify({
-                  ...formData,
-                  amount: parseFloat(formData.amount),
-                  branchId
-              })
+              body: JSON.stringify(payload)
           });
 
           if (res.ok) {
@@ -255,6 +314,10 @@ export default function AccountingPage() {
               toast.error("Error al registrar movimiento");
           }
       } catch (err) {
+          if (!navigator.onLine || err instanceof TypeError) {
+              await saveOffline();
+              return;
+          }
           toast.error("Error de conexión");
       } finally {
           setSubmitting(false);

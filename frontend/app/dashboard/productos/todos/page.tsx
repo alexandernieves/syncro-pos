@@ -548,36 +548,73 @@ export default function ProductosPage() {
     if (editVariants.some(v => !v.price || isNaN(Number(v.price)) || Number(v.price) < 0)) return toast.error("Todas las variantes deben tener un precio válido");
     
     setSaving(true);
+    const branchId = localStorage.getItem("currentBranchId") || undefined;
+    const payload = {
+      name: editName,
+      description: editDescription,
+      categoryId: editCategoryId || null,
+      supplierId: editSupplierId || null,
+      isWeighable: editIsWeighable,
+      isPublishedOnSyncroShop: isSyncroVendor ? editIsPublishedOnSyncroShop : false,
+      isFeaturedOnSyncroShop: isSyncroVendor && editIsPublishedOnSyncroShop ? editIsFeatured : false,
+      branchId,
+      specifications: editSpecifications.filter(s => s.label.trim() && s.value.trim()),
+      landingBlocks: editLandingBlocks,
+      variants: editVariants.map(v => ({
+        id: v.id,
+        name: v.name,
+        sku: v.sku,
+        barcode: v.barcode || "",
+        secondaryBarcodes: v.secondaryBarcodes || [],
+        price: Number(v.price),
+        cost: v.cost ? Number(v.cost) : null,
+        stock: Number(v.stock),
+        minStock: Number(v.minStock),
+        promoPrice: v.promoPrice ? Number(v.promoPrice) : null,
+        bulkPrice: v.bulkPrice ? Number(v.bulkPrice) : null,
+        showOnSyncroShop: v.showOnSyncroShop !== false,
+      }))
+    };
+
+    const saveEditOffline = async () => {
+      if (!String(selectedProduct.id).startsWith("offline-prod-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", {
+          path: `/products/${selectedProduct.id}`,
+          method: "PUT",
+          body: payload,
+        });
+      }
+      const totalStock = payload.variants.reduce((acc, v) => acc + Number(v.stock || 0), 0);
+      await db.products.update(selectedProduct.id, {
+        name: editName,
+        description: editDescription,
+        image: editImage,
+        isWeighable: editIsWeighable,
+        totalStock,
+        variants: payload.variants as any,
+        lastUpdated: Date.now(),
+      });
+      setProducts(prev => prev.map(p => p.id === selectedProduct.id ? {
+        ...p,
+        name: editName,
+        description: editDescription,
+        image: editImage,
+        isWeighable: editIsWeighable,
+        totalStock,
+        variants: payload.variants as any,
+      } : p));
+      setDetailOpen(false);
+      toast.success("Cambios guardados en modo offline · se sincronizarán al volver el internet");
+    };
+
     try {
       const token = localStorage.getItem("token");
       const url = `${API}/products/${selectedProduct.id}`;
-      
-      const payload = {
-        name: editName,
-        description: editDescription,
-        categoryId: editCategoryId || null,
-        supplierId: editSupplierId || null,
-        isWeighable: editIsWeighable,
-        isPublishedOnSyncroShop: isSyncroVendor ? editIsPublishedOnSyncroShop : false,
-        isFeaturedOnSyncroShop: isSyncroVendor && editIsPublishedOnSyncroShop ? editIsFeatured : false,
-        branchId: localStorage.getItem("currentBranchId") || undefined,
-        specifications: editSpecifications.filter(s => s.label.trim() && s.value.trim()),
-        landingBlocks: editLandingBlocks,
-        variants: editVariants.map(v => ({
-          id: v.id,
-          name: v.name,
-          sku: v.sku,
-          barcode: v.barcode || "",
-          secondaryBarcodes: v.secondaryBarcodes || [],
-          price: Number(v.price),
-          cost: v.cost ? Number(v.cost) : null,
-          stock: Number(v.stock),
-          minStock: Number(v.minStock),
-          promoPrice: v.promoPrice ? Number(v.promoPrice) : null,
-          bulkPrice: v.bulkPrice ? Number(v.bulkPrice) : null,
-          showOnSyncroShop: v.showOnSyncroShop !== false,
-        }))
-      };
+
+      if (!navigator.onLine || String(selectedProduct.id).startsWith("offline-prod-")) {
+        await saveEditOffline();
+        return;
+      }
 
       const res = await fetch(url, {
         method: "PUT",
@@ -627,6 +664,12 @@ export default function ProductosPage() {
         toast.error(errData.message || "Error al actualizar producto");
       }
     } catch (e) {
+      if (!navigator.onLine || e instanceof TypeError) {
+        try {
+          await saveEditOffline();
+          return;
+        } catch {}
+      }
       toast.error("Error al guardar cambios");
     } finally {
       setSaving(false);

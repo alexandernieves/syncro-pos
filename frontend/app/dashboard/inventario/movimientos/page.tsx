@@ -22,6 +22,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { apiFetch } from "@/lib/api";
+import { readLocalCache, saveLocalCache } from "@/lib/db";
 
 const API = API_URL;
 
@@ -49,14 +50,33 @@ export default function MovimientosPage() {
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const branchId = localStorage.getItem("currentBranchId") || "";
+    const cacheKey = `inv-movements:${branchId}`;
+    let hasCached = false;
     try {
-      const branchId = localStorage.getItem("currentBranchId") || "";
+      const cached = await readLocalCache<Movement[]>(cacheKey);
+      if (Array.isArray(cached)) {
+        setMovements(cached);
+        setLoading(false);
+        hasCached = true;
+      }
+    } catch {}
+
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
+    if (!hasCached) setLoading(true);
+    try {
       const res = await apiFetch(`/inventory/movements${branchId ? `?branchId=${branchId}` : ""}`);
       const data = await res.json();
-      setMovements(Array.isArray(data) ? data : []);
+      if (Array.isArray(data)) {
+        setMovements(data);
+        void saveLocalCache(cacheKey, data);
+      }
     } catch {
-      toast.error("Error al cargar los movimientos de inventario");
+      if (!hasCached) toast.error("Error al cargar los movimientos de inventario");
     } finally {
       setLoading(false);
     }

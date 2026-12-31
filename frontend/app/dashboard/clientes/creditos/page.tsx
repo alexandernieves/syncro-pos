@@ -23,6 +23,7 @@ import {
   PolarGrid, PolarRadiusAxis, RadialBar, RadialBarChart, Label as RechartsLabel
 } from "recharts";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
+import { db, readLocalCache, saveLocalCache, enqueueOfflineAction } from "@/lib/db";
 
 const API = API_URL;
 
@@ -223,17 +224,45 @@ export default function CreditosPage() {
   useEffect(() => { setClientsPage(1); }, [searchTerm]);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const [cachedCreditClients, cachedDbClients, cachedSettings] = await Promise.all([
+      readLocalCache<any[]>("credit-clients-full"),
+      db.clients.toArray(),
+      readLocalCache("credit-settings"),
+    ]);
+    const initialClients = cachedCreditClients ?? cachedDbClients;
+    if (initialClients.length > 0) {
+      setClients(initialClients);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    if (cachedSettings) setSettings(cachedSettings);
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
     try {
       const token = localStorage.getItem("token");
       const [clientsRes, settingsRes] = await Promise.all([
         fetch(`${API}/clients`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${API}/settings`, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
-      if (clientsRes.ok) setClients(await clientsRes.json());
-      if (settingsRes.ok) setSettings(await settingsRes.json());
+      if (clientsRes.ok) {
+        const list = await clientsRes.json();
+        setClients(list);
+        await Promise.all([
+          saveLocalCache("credit-clients-full", list),
+          db.clients.bulkPut(list).catch(() => {}),
+        ]);
+      }
+      if (settingsRes.ok) {
+        const s = await settingsRes.json();
+        setSettings(s);
+        await saveLocalCache("credit-settings", s);
+      }
     } catch {
-      toast.error("Error al cargar créditos");
+      if (initialClients.length === 0) toast.error("Error al cargar créditos");
     } finally {
       setLoading(false);
     }
@@ -369,8 +398,30 @@ export default function CreditosPage() {
       return;
     }
 
+    const updateClientOffline = async (patch: Record<string, any>, msg: string) => {
+      if (!String(selectedClientForLimit.id).startsWith("offline-client-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", {
+          path: `/clients/${selectedClientForLimit.id}`,
+          method: "PATCH",
+          body: patch,
+        });
+      }
+      await db.clients.update(selectedClientForLimit.id, patch).catch(() => {});
+      setClients(prev => {
+        const next = prev.map(c => c.id === selectedClientForLimit.id ? { ...c, ...patch } : c);
+        void saveLocalCache("credit-clients-full", next);
+        return next;
+      });
+      toast.success(`${msg} (offline · se sincronizará al volver el internet)`);
+      setLimitOpen(false);
+    };
+
     setIsUpdatingLimit(true);
     try {
+      if (!navigator.onLine || String(selectedClientForLimit.id).startsWith("offline-client-")) {
+        await updateClientOffline({ creditLimit: finalLimit }, "Límite de crédito actualizado");
+        return;
+      }
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/clients/${selectedClientForLimit.id}`, {
         method: "PATCH",
@@ -390,8 +441,12 @@ export default function CreditosPage() {
         const err = await res.json().catch(() => ({}));
         toast.error(err.message || "Error al actualizar límite");
       }
-    } catch {
-      toast.error("Error de conexión");
+    } catch (e) {
+      if (!navigator.onLine || e instanceof TypeError) {
+        await updateClientOffline({ creditLimit: finalLimit }, "Límite de crédito actualizado");
+      } else {
+        toast.error("Error de conexión");
+      }
     } finally {
       setIsUpdatingLimit(false);
     }
@@ -405,9 +460,31 @@ export default function CreditosPage() {
     
     const finalType = isRemoval ? null : surchargeType;
     const finalValue = isRemoval ? 0 : val;
+    const surchargePatch = { surchargeType: finalType, surchargeValue: finalValue };
+
+    const updateSurchargeOffline = async () => {
+      if (!String(selectedClientForLimit.id).startsWith("offline-client-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", {
+          path: `/clients/${selectedClientForLimit.id}`,
+          method: "PATCH",
+          body: surchargePatch,
+        });
+      }
+      setClients(prev => {
+        const next = prev.map(c => c.id === selectedClientForLimit.id ? { ...c, ...surchargePatch } : c);
+        void saveLocalCache("credit-clients-full", next);
+        return next;
+      });
+      toast.success(`${isRemoval ? "Recargo de interés removido" : "Recargo de interés actualizado"} (offline)`);
+      setLimitOpen(false);
+    };
 
     setIsApplyingSurcharge(true);
     try {
+      if (!navigator.onLine || String(selectedClientForLimit.id).startsWith("offline-client-")) {
+        await updateSurchargeOffline();
+        return;
+      }
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/clients/${selectedClientForLimit.id}`, {
         method: "PATCH",
@@ -415,10 +492,7 @@ export default function CreditosPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({
-          surchargeType: finalType,
-          surchargeValue: finalValue
-        })
+        body: JSON.stringify(surchargePatch)
       });
       if (res.ok) {
         toast.success(isRemoval ? "Recargo de interés removido" : "Recargo de interés actualizado");
@@ -428,8 +502,12 @@ export default function CreditosPage() {
         const err = await res.json().catch(() => ({}));
         toast.error(err.message || "Error al actualizar recargo");
       }
-    } catch {
-      toast.error("Error de conexión");
+    } catch (e) {
+      if (!navigator.onLine || e instanceof TypeError) {
+        await updateSurchargeOffline();
+      } else {
+        toast.error("Error de conexión");
+      }
     } finally {
       setIsApplyingSurcharge(false);
     }
@@ -484,22 +562,46 @@ export default function CreditosPage() {
 
   const handleRegisterPayment = async () => {
     if (!paymentAmount || parseFloat(paymentAmount) <= 0) { toast.error("Monto inválido"); return; }
+    const calculatedRate = paymentCurrency !== "USD"
+      ? (parseFloat(customRate) || (paymentCurrency === "VES" ? settings?.exchangeRate : (Number(settings?.copRateManual) || Number(settings?.exchangeRateCop) || 4000)))
+      : undefined;
+    const body = {
+      amount: parseFloat(paymentAmount),
+      notes: paymentNotes || "Abono a deuda",
+      paidCurrency: paymentCurrency,
+      paidAmount: parseFloat(paidAmountRaw) || parseFloat(paymentAmount),
+      exchangeRate: calculatedRate,
+    };
+    const registerOffline = async () => {
+      if (!String(selectedClient.id).startsWith("offline-client-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", {
+          path: `/clients/${selectedClient.id}/payment`,
+          method: "POST",
+          body,
+        });
+      }
+      const nextDebt = Math.max(0, Number(selectedClient.currentDebt || 0) - body.amount);
+      await db.clients.update(selectedClient.id, { currentDebt: nextDebt }).catch(() => {});
+      setClients(prev => {
+        const next = prev.map(c => c.id === selectedClient.id ? { ...c, currentDebt: nextDebt } : c);
+        void saveLocalCache("credit-clients-full", next);
+        return next;
+      });
+      toast.success("Pago guardado en modo offline · se sincronizará al volver el internet");
+      setPaymentOpen(false);
+    };
+
     setIsSubmitting(true);
     try {
+      if (!navigator.onLine || String(selectedClient.id).startsWith("offline-client-")) {
+        await registerOffline();
+        return;
+      }
       const token = localStorage.getItem("token");
-      const calculatedRate = paymentCurrency !== "USD"
-        ? (parseFloat(customRate) || (paymentCurrency === "VES" ? settings?.exchangeRate : (Number(settings?.copRateManual) || Number(settings?.exchangeRateCop) || 4000)))
-        : undefined;
       const res = await fetch(`${API}/clients/${selectedClient.id}/payment`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          amount: parseFloat(paymentAmount),
-          notes: paymentNotes || "Abono a deuda",
-          paidCurrency: paymentCurrency,
-          paidAmount: parseFloat(paidAmountRaw) || parseFloat(paymentAmount),
-          exchangeRate: calculatedRate,
-        }),
+        body: JSON.stringify(body),
       });
       if (res.ok) {
         toast.success("Pago registrado y deuda actualizada");
@@ -508,8 +610,12 @@ export default function CreditosPage() {
       } else {
         toast.error("Error al registrar pago");
       }
-    } catch {
-      toast.error("Error de conexión");
+    } catch (e) {
+      if (!navigator.onLine || e instanceof TypeError) {
+        await registerOffline();
+      } else {
+        toast.error("Error de conexión");
+      }
     } finally {
       setIsSubmitting(false);
     }

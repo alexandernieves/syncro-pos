@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { UniversalTable } from "@/components/universal-table";
 import { inventoryColumns } from "@/components/inventory-columns";
 
-import { db } from "@/lib/db";
+import { db, readLocalCache, saveLocalCache } from "@/lib/db";
 import { useSync } from "@/hooks/useSync";
 import { useCurrency } from "@/context/CurrencyContext";
 
@@ -50,13 +50,21 @@ export default function AlmacenPage() {
   useEffect(() => {
     load();
     
-    // Check if current branch is main
+    // Check if current branch is main (cached for offline)
     const branchId = localStorage.getItem("currentBranchId");
     if (branchId) {
-      fetch(`${API}/branches/${branchId}`)
-        .then(res => res.json())
-        .then(data => setIsMainBranch(data.isMain))
-        .catch(() => setIsMainBranch(false));
+      void readLocalCache<boolean>(`branch-is-main:${branchId}`).then((v) => {
+        if (typeof v === "boolean") setIsMainBranch(v);
+      });
+      if (navigator.onLine) {
+        fetch(`${API}/branches/${branchId}`)
+          .then(res => res.json())
+          .then(data => {
+            setIsMainBranch(Boolean(data.isMain));
+            void saveLocalCache(`branch-is-main:${branchId}`, Boolean(data.isMain));
+          })
+          .catch(() => {});
+      }
     }
   }, [load]);
 

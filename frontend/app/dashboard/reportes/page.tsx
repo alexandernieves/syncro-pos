@@ -18,6 +18,7 @@ import { ChartRadialCategories } from "@/components/ChartRadialCategories";
 import { 
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger 
 } from "@/components/ui/dropdown-menu";
+import { db, readLocalCache, saveLocalCache } from "@/lib/db";
 
 const API = API_URL;
 
@@ -30,8 +31,41 @@ export default function ReportsPage() {
   }, []);
 
   const fetchSales = async () => {
+    const branchId = localStorage.getItem("currentBranchId") || "";
+    const cacheKey = `reports-sales:${branchId || "all"}`;
+    const mergePending = async (serverSales: any[]) => {
+      const pending = await db.pendingSales
+        .filter(s => s.status !== "syncing" && (!branchId || s.data?.branchId === branchId))
+        .toArray();
+      const existingIds = new Set(serverSales.map(s => s.clientSaleId || s.id));
+      const pendingAsSales = pending
+        .map(p => ({ row: p, payload: p.data || {} }))
+        .filter(({ row, payload }) => !existingIds.has(payload.clientSaleId || `offline-${row.id}`))
+        .map(({ row, payload }) => ({
+          id: payload.clientSaleId || `offline-sale-${row.id}`,
+          clientSaleId: payload.clientSaleId,
+          total: Number(payload.total || 0),
+          createdAt: new Date(row.createdAt).toISOString(),
+          items: (payload.items || []).map((it: any) => ({
+            quantity: Number(it.quantity || 1),
+            description: it.description || it.name || "Producto offline",
+          })),
+        }));
+      return [...pendingAsSales, ...serverSales];
+    };
+
+    const cached = await readLocalCache<any[]>(cacheKey);
+    if (cached) {
+      setSales(await mergePending(cached));
+      setLoading(false);
+    }
+    if (!navigator.onLine) {
+      if (!cached) setSales(await mergePending([]));
+      setLoading(false);
+      return;
+    }
+
     try {
-      const branchId = localStorage.getItem("currentBranchId") || "";
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/sales${branchId ? `?branchId=${branchId}` : ""}`, {
         headers: {
@@ -39,10 +73,12 @@ export default function ReportsPage() {
         }
       });
       if (res.ok) {
-        setSales(await res.json());
+        const data = await res.json();
+        await saveLocalCache(cacheKey, data);
+        setSales(await mergePending(data));
       }
     } catch (error) {
-      toast.error("Error al cargar reportes");
+      if (!cached) toast.error("Error al cargar reportes");
     } finally {
       setLoading(false);
     }

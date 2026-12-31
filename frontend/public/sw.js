@@ -8,9 +8,26 @@ const CORE_ROUTES = [
   '/pos-antd/',
   '/dashboard/',
   '/dashboard/productos/todos/',
+  '/dashboard/productos/nuevo/',
+  '/dashboard/productos/editar/',
+  '/dashboard/productos/categorias/',
   '/dashboard/clientes/',
+  '/dashboard/clientes/creditos/',
+  '/dashboard/inventario/',
   '/dashboard/inventario/almacen/',
+  '/dashboard/inventario/conteo/',
+  '/dashboard/inventario/ingreso/',
+  '/dashboard/inventario/alertas/',
+  '/dashboard/inventario/movimientos/',
+  '/dashboard/inventario/compras/',
+  '/dashboard/proveedores/',
+  '/dashboard/contabilidad/',
+  '/dashboard/contabilidad/movimientos/',
+  '/dashboard/contabilidad/turnos/',
+  '/dashboard/contabilidad/tasas/',
+  '/dashboard/reportes/',
   '/dashboard/historial/',
+  '/dashboard/configuracion/',
 ];
 
 const STATIC_EXT_RE = /\.(?:js|css|woff2?|ttf|png|jpg|jpeg|webp|svg|ico|mp3|wav)$/i;
@@ -62,7 +79,10 @@ async function precacheRoute(url) {
 }
 
 async function warmCoreShell() {
-  await Promise.allSettled(CORE_ROUTES.map((route) => precacheRoute(self.location.origin + route)));
+  // Batch in groups of 3 so slow connections never saturate during background warming
+  for (let i = 0; i < CORE_ROUTES.length; i += 3) {
+    await Promise.allSettled(CORE_ROUTES.slice(i, i + 3).map((route) => precacheRoute(self.location.origin + route)));
+  }
 }
 
 self.addEventListener('install', (event) => {

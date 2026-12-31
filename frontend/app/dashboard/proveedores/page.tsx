@@ -33,6 +33,7 @@ import { useRouter } from "next/navigation";
 import { UniversalTable } from "@/components/universal-table";
 import { getSuppliersColumns } from "@/components/suppliers-columns";
 import { useCurrency } from "@/context/CurrencyContext";
+import { readLocalCache, saveLocalCache, enqueueOfflineAction } from "@/lib/db";
 
 const API = API_URL;
 
@@ -71,6 +72,9 @@ export default function SuppliersPage() {
   }, []);
 
   const fetchAlerts = async () => {
+    const cached = await readLocalCache("suppliers-alerts");
+    if (cached) setAlertsSummary(cached);
+    if (!navigator.onLine) return;
     try {
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/suppliers/alerts/summary`, {
@@ -78,13 +82,26 @@ export default function SuppliersPage() {
           'Authorization': `Bearer ${token}`
         }
       });
-      if (res.ok) setAlertsSummary(await res.json());
+      if (res.ok) {
+        const data = await res.json();
+        setAlertsSummary(data);
+        await saveLocalCache("suppliers-alerts", data);
+      }
     } catch (error) {
-      console.error("Error fetching alerts", error);
+      if (!cached) console.error("Error fetching alerts", error);
     }
   };
 
   const fetchSuppliers = async () => {
+    const cached = await readLocalCache<any[]>("suppliers-list");
+    if (cached) {
+      setSuppliers(cached);
+      setLoading(false);
+    }
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
     try {
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/suppliers`, {
@@ -93,10 +110,12 @@ export default function SuppliersPage() {
         }
       });
       if (res.ok) {
-        setSuppliers(await res.json());
+        const data = await res.json();
+        setSuppliers(data);
+        await saveLocalCache("suppliers-list", data);
       }
     } catch (error) {
-      toast.error("Error al cargar proveedores");
+      if (!cached) toast.error("Error al cargar proveedores");
     } finally {
       setLoading(false);
     }
@@ -154,25 +173,63 @@ export default function SuppliersPage() {
         notes: `SENIAT: ${formData.taxType}, Pago Móvil: ${formData.bankPhone}, Banco: ${formData.bankName}`
       };
 
-      const token = localStorage.getItem("token");
-      const res = await fetch(url, {
-        method,
-        headers: { 
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      });
-
-      if (res.ok) {
-        toast.success(editingSupplierId ? "Proveedor actualizado" : "Proveedor creado");
+      const saveOffline = async () => {
+        if (editingSupplierId) {
+          if (!String(editingSupplierId).startsWith("offline-sup-")) {
+            await enqueueOfflineAction("GENERIC_REQUEST", {
+              path: `/suppliers/${editingSupplierId}`,
+              method: "PATCH",
+              body: payload,
+            });
+          }
+          const updated = suppliers.map((s) => (s.id === editingSupplierId ? { ...s, ...payload } : s));
+          setSuppliers(updated);
+          await saveLocalCache("suppliers-list", updated);
+        } else {
+          const tempId = `offline-sup-${Date.now()}`;
+          await enqueueOfflineAction("CREATE_SUPPLIER", payload, tempId);
+          const updated = [{ id: tempId, ...payload, productsCount: 0 }, ...suppliers];
+          setSuppliers(updated);
+          await saveLocalCache("suppliers-list", updated);
+        }
+        toast.success(editingSupplierId ? "Proveedor actualizado en modo offline" : "Proveedor guardado offline · se sincronizará al volver el internet");
         setIsDialogOpen(false);
         setFormData(FORM_INITIAL_STATE);
         setEditingSupplierId(null);
-        fetchSuppliers();
-      } else {
-        const errorData = await res.json();
-        toast.error(errorData.message || "Error al procesar la solicitud");
+      };
+
+      if (!navigator.onLine || (editingSupplierId && String(editingSupplierId).startsWith("offline-sup-"))) {
+        await saveOffline();
+        return;
+      }
+
+      const token = localStorage.getItem("token");
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: { 
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`
+          },
+          body: JSON.stringify(payload)
+        });
+
+        if (res.ok) {
+          toast.success(editingSupplierId ? "Proveedor actualizado" : "Proveedor creado");
+          setIsDialogOpen(false);
+          setFormData(FORM_INITIAL_STATE);
+          setEditingSupplierId(null);
+          fetchSuppliers();
+        } else {
+          const errorData = await res.json();
+          toast.error(errorData.message || "Error al procesar la solicitud");
+        }
+      } catch (err) {
+        if (!navigator.onLine || err instanceof TypeError) {
+          await saveOffline();
+          return;
+        }
+        throw err;
       }
     } catch (error) {
       console.error(error);
@@ -206,6 +263,22 @@ export default function SuppliersPage() {
 
   const handleDelete = async (id: string) => {
     if (!confirm("¿Está seguro de eliminar este proveedor?")) return;
+    const deleteOffline = async () => {
+      if (!String(id).startsWith("offline-sup-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", {
+          path: `/suppliers/${id}`,
+          method: "DELETE",
+        });
+      }
+      const updated = suppliers.filter((s) => s.id !== id);
+      setSuppliers(updated);
+      await saveLocalCache("suppliers-list", updated);
+      toast.success("Proveedor eliminado en modo offline");
+    };
+    if (!navigator.onLine || String(id).startsWith("offline-sup-")) {
+      await deleteOffline();
+      return;
+    }
     try {
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/suppliers/${id}`, { 
@@ -219,6 +292,10 @@ export default function SuppliersPage() {
         fetchSuppliers();
       }
     } catch (error) {
+      if (!navigator.onLine || error instanceof TypeError) {
+        await deleteOffline();
+        return;
+      }
       toast.error("Error al eliminar");
     }
   };

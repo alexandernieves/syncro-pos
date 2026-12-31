@@ -32,6 +32,7 @@ import {
 import { UniversalTable } from "@/components/universal-table";
 import { getPurchaseOrdersColumns } from "@/components/purchase-orders-columns";
 import { useCurrency } from "@/context/CurrencyContext";
+import { readLocalCache, saveLocalCache } from "@/lib/db";
 
 const API = API_URL;
 
@@ -61,19 +62,31 @@ export default function PurchaseOrdersPage() {
   }, []);
 
   const fetchOrders = async () => {
+    const branchId = localStorage.getItem("currentBranchId") || "";
+    const cacheKey = `inv-orders:${branchId || "all"}`;
+    const cached = await readLocalCache<any[]>(cacheKey);
+    if (cached) {
+      setOrders(cached);
+      setLoading(false);
+    }
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
     try {
       const token = localStorage.getItem("token");
-      const branchId = localStorage.getItem("currentBranchId") || "";
       const res = await fetch(`${API}/purchase-orders${branchId ? `?branchId=${branchId}` : ""}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
       });
       if (res.ok) {
-        setOrders(await res.json());
+        const data = await res.json();
+        setOrders(data);
+        await saveLocalCache(cacheKey, data);
       }
     } catch (error) {
-      toast.error("Error al cargar órdenes de compra");
+      if (!cached) toast.error("Error al cargar órdenes de compra");
     } finally {
       setLoading(false);
     }

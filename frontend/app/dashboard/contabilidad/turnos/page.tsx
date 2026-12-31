@@ -24,6 +24,7 @@ import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { readLocalCache, saveLocalCache } from "@/lib/db";
 
 const API = API_URL;
 
@@ -35,8 +36,38 @@ export default function TurnosPage() {
 
   const currentBranchId = typeof window !== 'undefined' ? localStorage.getItem("currentBranchId") : "";
 
+  const applyShifts = useCallback((allShifts: any[]) => {
+    const branchShifts = currentBranchId ? allShifts.filter((s: any) => s.branchId === currentBranchId) : allShifts;
+    setShifts(branchShifts);
+
+    let perfect = 0;
+    let missing = 0;
+    let surplus = 0;
+    branchShifts.forEach((s: any) => {
+      if (s.status === 'CLOSED') {
+        const diff = s.difference || 0;
+        if (Math.abs(diff) < 0.01) perfect++;
+        else if (diff < 0) missing++;
+        else surplus++;
+      }
+    });
+    setTotalAudits({ perfect, missing, surplus });
+  }, [currentBranchId]);
+
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = `acc-shifts:${currentBranchId || "all"}`;
+    const cached = await readLocalCache<any[]>(cacheKey);
+    if (cached) {
+      applyShifts(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
     try {
       const token = localStorage.getItem("token");
       const res = await fetch(`${API}/shifts`, {
@@ -45,32 +76,17 @@ export default function TurnosPage() {
 
       if (res.ok) {
         const allShifts = await res.json();
-        // Filter by current branch for clean organization
-        const branchShifts = allShifts.filter((s: any) => s.branchId === currentBranchId);
-        setShifts(branchShifts);
-
-        // Calculate audit summary stats
-        let perfect = 0;
-        let missing = 0;
-        let surplus = 0;
-        branchShifts.forEach((s: any) => {
-          if (s.status === 'CLOSED') {
-            const diff = s.difference || 0;
-            if (Math.abs(diff) < 0.01) perfect++;
-            else if (diff < 0) missing++;
-            else surplus++;
-          }
-        });
-        setTotalAudits({ perfect, missing, surplus });
-      } else {
+        applyShifts(allShifts);
+        await saveLocalCache(cacheKey, allShifts);
+      } else if (!cached) {
         toast.error("Error al cargar el historial de turnos");
       }
     } catch (error) {
-      toast.error("Error de conexión");
+      if (!cached) toast.error("Error de conexión");
     } finally {
       setLoading(false);
     }
-  }, [currentBranchId]);
+  }, [currentBranchId, applyShifts]);
 
   useEffect(() => {
     loadData();

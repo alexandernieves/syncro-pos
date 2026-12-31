@@ -22,6 +22,7 @@ import { PosTable } from "@/components/pos-table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { IconX, IconDownload } from "@tabler/icons-react";
 import * as XLSX from "xlsx";
+import { readLocalCache, saveLocalCache, enqueueOfflineAction } from "@/lib/db";
 
 const API = API_URL;
 
@@ -46,13 +47,31 @@ export default function CategoriasPage() {
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
 
   const load = useCallback(async () => {
-    setLoading(true);
+    let hasCached = false;
+    try {
+      const cached = await readLocalCache<Category[]>("select-categories");
+      if (Array.isArray(cached)) {
+        setCategories(cached);
+        setLoading(false);
+        hasCached = true;
+      }
+    } catch {}
+
+    if (!navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
+    if (!hasCached) setLoading(true);
     try {
       const res = await fetch(`${API}/categories`, { headers });
       const data = await res.json();
-      setCategories(Array.isArray(data) ? data : []);
+      if (Array.isArray(data)) {
+        setCategories(data);
+        void saveLocalCache("select-categories", data);
+      }
     } catch {
-      toast.error("Error al cargar las categorías");
+      if (!hasCached) toast.error("Error al cargar las categorías");
     } finally {
       setLoading(false);
     }
@@ -69,8 +88,36 @@ export default function CategoriasPage() {
 
   const handleSave = async () => {
     if (!form.name.trim()) { toast.error("El nombre de la categoría es obligatorio"); return; }
+
+    const saveOffline = async () => {
+      if (editId) {
+        if (!String(editId).startsWith("offline-cat-")) {
+          await enqueueOfflineAction("GENERIC_REQUEST", { path: `/categories/${editId}`, method: "PUT", body: form });
+        }
+        setCategories(prev => {
+          const next = prev.map(c => c._id === editId ? { ...c, ...form } : c);
+          void saveLocalCache("select-categories", next);
+          return next;
+        });
+      } else {
+        const tempId = `offline-cat-${Date.now()}`;
+        await enqueueOfflineAction("CREATE_CATEGORY", { ...form }, tempId);
+        setCategories(prev => {
+          const next = [{ _id: tempId, ...form }, ...prev];
+          void saveLocalCache("select-categories", next);
+          return next;
+        });
+      }
+      setOpen(false);
+      toast.success("Categoría guardada offline · se sincronizará al volver el internet");
+    };
+
     setSaving(true);
     try {
+      if (!navigator.onLine) {
+        await saveOffline();
+        return;
+      }
       const url = editId ? `${API}/categories/${editId}` : `${API}/categories`;
       const method = editId ? "PUT" : "POST";
       const res = await fetch(url, {
@@ -86,7 +133,7 @@ export default function CategoriasPage() {
         toast.error("Error al guardar la categoría");
       }
     } catch {
-      toast.error("Error de conexión");
+      await saveOffline();
     } finally {
       setSaving(false);
     }
@@ -120,6 +167,22 @@ export default function CategoriasPage() {
   };
 
   const handleDelete = async (id: string, name: string) => {
+    const deleteOffline = async () => {
+      if (!String(id).startsWith("offline-cat-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", { path: `/categories/${id}`, method: "DELETE" });
+      }
+      setCategories(prev => {
+        const next = prev.filter(c => c._id !== id);
+        void saveLocalCache("select-categories", next);
+        return next;
+      });
+      toast.success(`Categoría "${name}" eliminada (offline)`);
+    };
+
+    if (!navigator.onLine || String(id).startsWith("offline-cat-")) {
+      await deleteOffline();
+      return;
+    }
     try {
       const res = await fetch(`${API}/categories/${id}`, { method: "DELETE", headers });
       if (res.ok) {
@@ -129,7 +192,7 @@ export default function CategoriasPage() {
         toast.error("Error al eliminar la categoría");
       }
     } catch {
-      toast.error("Error de conexión");
+      await deleteOffline();
     }
   };
 
