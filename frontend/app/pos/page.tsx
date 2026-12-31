@@ -4881,7 +4881,7 @@ export default function POSPage() {
                                 </div>
                               </div>
 
-                              {/* Always-Visible Amount Input */}
+                              {/* Always-Visible Amount Input with inline Aceptar button */}
                               <div className="space-y-1.5">
                                 <div className="flex items-center justify-between">
                                   <label className="text-[11px] font-bold text-muted-foreground">Monto recibido</label>
@@ -4905,7 +4905,7 @@ export default function POSPage() {
                                   <Input
                                     type="number"
                                     className={cn(
-                                      "h-12 rounded-xl bg-card text-base font-bold border-border/80 tracking-tight tabular-nums",
+                                      "h-12 pr-24 rounded-xl bg-card text-base font-bold border-border/80 tracking-tight tabular-nums",
                                       tempCurrency === "COP" ? "pl-12" : tempCurrency === "VES" ? "pl-9" : "pl-7"
                                     )}
                                     value={tempAmount}
@@ -4916,6 +4916,47 @@ export default function POSPage() {
                                     placeholder="0.00"
                                     onFocus={(e) => e.target.select()}
                                   />
+                                  <button
+                                    ref={addPaymentBtnRef}
+                                    type="button"
+                                    disabled={!tempPaymentMethod || !(Number(tempAmount) > 0)}
+                                    title="Confirmar este monto como pago recibido"
+                                    onClick={() => {
+                                      if (!tempPaymentMethod) {
+                                        toast.warning("Elige primero un método de pago a la izquierda");
+                                        return;
+                                      }
+                                      const amountNum = Number(tempAmount);
+                                      if (isNaN(amountNum) || amountNum <= 0) {
+                                        toast.error("Ingresa un monto válido mayor a 0");
+                                        return;
+                                      }
+                                      if (!(cashRates[tempCurrency] > 0)) return toast.error("Falta la tasa del peso colombiano: configúrala en el panel, botón COP");
+                                      const usdAmount = Math.round(toUsd(amountNum, tempCurrency, cashRates) * 10000) / 10000;
+                                      const nextAdded = [...addedPayments, {
+                                        method: tempPaymentMethod,
+                                        amount: usdAmount,
+                                        amountLocal: Math.round(usdAmount * cashRates.VES * 100) / 100,
+                                        exchangeRate: cashRates.VES,
+                                        reference: tempReference,
+                                        currency: tempCurrency,
+                                        amountCurrency: amountNum,
+                                      } as any];
+                                      const { finalTotalWithIgtf: nextTarget } = computePaymentTotals(nextAdded);
+                                      const nextPaid = roundCents(nextAdded.reduce((acc, p) => acc + p.amount, 0));
+                                      const hasMoreToPay = roundCents(nextTarget - nextPaid) > 0.001;
+                                      setAddedPayments(nextAdded);
+                                      setTempPaymentMethod(null);
+                                      setIsCustomTempAmount(false);
+                                      setIsCustomTempCurrency(false);
+                                      setTempReference("");
+                                      setShowSplitPaymentForm(hasMoreToPay);
+                                      if (!hasMoreToPay) setTempAmount("0");
+                                    }}
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center rounded-lg bg-primary px-3.5 text-xs font-bold text-primary-foreground shadow-xs transition-all hover:bg-primary/90 active:scale-[0.97] disabled:pointer-events-none disabled:bg-muted disabled:text-muted-foreground"
+                                  >
+                                    Aceptar
+                                  </button>
                                 </div>
                                 {draftUsdAmount > 0 && (
                                   <p className="text-[11px] text-muted-foreground tabular-nums">
@@ -4943,44 +4984,15 @@ export default function POSPage() {
                                 </div>
                               )}
 
-                              <Button
-                                ref={addPaymentBtnRef}
-                                type="button"
-                                disabled={!tempPaymentMethod}
-                                variant={addedPayments.length === 0 ? "outline" : "default"}
-                                title="Añadir como pago parcial para combinar con otro método"
-                                className="w-full h-10 rounded-lg text-xs font-semibold"
-                                onClick={() => {
-                                  if (!tempPaymentMethod) return;
-                                  const amountNum = Number(tempAmount);
-                                  if (isNaN(amountNum) || amountNum <= 0) return;
-                                  if (!(cashRates[tempCurrency] > 0)) return toast.error("Falta la tasa del peso colombiano: configúrala en el panel, botón COP");
-                                  const usdAmount = Math.round(toUsd(amountNum, tempCurrency, cashRates) * 10000) / 10000;
-                                  setAddedPayments([...addedPayments, {
-                                    method: tempPaymentMethod,
-                                    amount: usdAmount,
-                                    amountLocal: Math.round(usdAmount * cashRates.VES * 100) / 100,
-                                    exchangeRate: cashRates.VES,
-                                    reference: tempReference,
-                                    currency: tempCurrency,
-                                    amountCurrency: amountNum,
-                                  } as any]);
-                                  setTempPaymentMethod(null);
-                                  setIsCustomTempAmount(false);
-                                  setIsCustomTempCurrency(false);
-                                  setTempAmount("0");
-                                  setTempReference("");
-                                  setShowSplitPaymentForm(false);
-                                }}
-                              >
-                                + Agregar pago parcial (mixto)
-                              </Button>
-
-                              {!tempPaymentMethod && (
+                              {!tempPaymentMethod ? (
                                 <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-center text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                                   Selecciona un método a la izquierda para continuar
                                 </div>
-                              )}
+                              ) : addedPayments.length === 0 ? (
+                                <p className="text-[11px] text-muted-foreground text-center">
+                                  ¿Pago mixto? Escribe el primer monto y pulsa <span className="font-bold text-foreground">Aceptar</span>
+                                </p>
+                              ) : null}
                             </>
                           )}
                         </div>
@@ -5060,9 +5072,18 @@ export default function POSPage() {
                     </>
                   )}
 
-                  {/* List of Added Payments (Locked Rows) */}
+                  {/* List of Added Payments ("Pago recibido") */}
                   {addedPayments.length > 0 && (
-                    <div className="space-y-3">
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                          <IconCheck size={14} className="text-primary" />
+                          {addedPayments.length > 1 ? "Pagos recibidos" : "Pago recibido"}
+                        </span>
+                        <span className="text-[11px] font-bold text-primary tabular-nums">
+                          ${addedPaidOnly.toFixed(2)} USD{addedRemainingToPay > 0.001 ? ` · Falta $${addedRemainingToPay.toFixed(2)}` : ""}
+                        </span>
+                      </div>
                       {addedPayments.map((p, i) => {
                         const isCash = p.method === "CASH";
                         const isCredit = p.method === "CREDIT";
@@ -5081,76 +5102,47 @@ export default function POSPage() {
                         };
 
                         return (
-                          <div key={i} className="grid grid-cols-12 gap-3 items-center p-3 rounded-lg border border-border/50 bg-muted/20 relative group transition-all duration-300">
-                            {/* Payment Method Select (Locked/Disabled) */}
-                            <div className={cn(isCash ? "col-span-4" : isCredit ? "col-span-6" : "col-span-4")}>
-                              <Select value={p.method} disabled>
-                                <SelectTrigger className="w-full min-w-0 h-10 rounded-md font-semibold text-[13px] border-border/60 bg-muted/30 text-foreground/80 opacity-95 cursor-not-allowed">
-                                  <div className="flex items-center gap-1.5 truncate">
-                                    <IconLock size={12} className="text-muted-foreground shrink-0" />
-                                    <SelectValue />
-                                  </div>
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value={p.method}>{methodNames[p.method] || p.method}</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-
-                            {/* Reference Input (Locked/Disabled) */}
-                            {hasRef && (
-                              <div className="col-span-3">
-                                <Input
-                                  className="h-10 rounded-md text-[13px] font-medium border-border/60 bg-muted/30 text-foreground/80 opacity-95 cursor-not-allowed"
-                                  value={p.reference || ""}
-                                  disabled
-                                  placeholder="Referencia"
-                                />
-                              </div>
-                            )}
-
-                            {/* Amount Input (Locked/Disabled) */}
-                            {!isCredit && (
-                              <div className={cn(isCash ? "col-span-6" : "col-span-3", "relative")}>
-                                {(p as any).currency && (p as any).currency !== "USD" ? (
-                                  <div className="flex h-10 items-center justify-between rounded-md border border-border/60 bg-muted/30 px-3 text-[13px] font-semibold tabular-nums text-foreground/80">
-                                    <span>{formatMoney((p as any).amountCurrency ?? 0, (p as any).currency)}</span>
-                                    <span className="text-[11px] font-medium text-muted-foreground">${p.amount.toFixed(2)}</span>
-                                  </div>
-                                ) : (
-                                  <>
-                                    <span className="absolute left-3 top-2.5 text-[11px] font-bold text-muted-foreground/80">$</span>
-                                    <Input
-                                      className="pl-6 h-10 rounded-md text-[13px] font-semibold border-border/60 bg-muted/30 text-foreground/80 opacity-95 cursor-not-allowed tracking-tight"
-                                      value={p.amount.toFixed(2)}
-                                      disabled
-                                    />
-                                  </>
-                                )}
-                              </div>
-                            )}
-
-                            {isCredit && (
-                              <div className="col-span-4 flex items-center justify-end px-2">
+                          <div key={i} className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border/70 bg-muted/20">
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <span className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-bold text-primary shrink-0">
+                                <IconLock size={12} />
+                                {methodNames[p.method] || p.method}
+                              </span>
+                              {hasRef && p.reference && (
+                                <span className="text-xs text-muted-foreground truncate">Ref: {p.reference}</span>
+                              )}
+                              {isCredit && (
                                 <span className="text-[11px] font-bold text-amber-600 bg-amber-500/10 px-2.5 py-1 rounded-full">
                                   Por cobrar en libreta
                                 </span>
-                              </div>
-                            )}
+                              )}
+                            </div>
 
-                            {/* Delete Button */}
-                            <div className="col-span-2 flex justify-end">
+                            <div className="flex items-center gap-2 shrink-0">
+                              {!isCredit && (
+                                <div className="text-right tabular-nums">
+                                  {(p as any).currency && (p as any).currency !== "USD" ? (
+                                    <div className="flex flex-col leading-tight">
+                                      <span className="text-sm font-bold text-foreground">{formatMoney((p as any).amountCurrency ?? 0, (p as any).currency)}</span>
+                                      <span className="text-[10px] font-medium text-muted-foreground">${p.amount.toFixed(2)} USD</span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-sm font-bold text-foreground">${p.amount.toFixed(2)} USD</span>
+                                  )}
+                                </div>
+                              )}
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-10 w-full rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors border border-dashed border-border/60 hover:border-destructive/30"
+                                className="h-9 w-9 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors border border-dashed border-border/60 hover:border-destructive/30"
                                 onClick={() => {
-                                  setAddedPayments(addedPayments.filter((_, idx) => idx !== i));
-                                  setShowSplitPaymentForm(false);
+                                  const next = addedPayments.filter((_, idx) => idx !== i);
+                                  setAddedPayments(next);
+                                  setShowSplitPaymentForm(next.length > 0);
                                 }}
-                                title="Eliminar este pago"
+                                title="Quitar este pago"
                               >
-                                <IconTrash size={16} />
+                                <IconTrash size={15} />
                               </Button>
                             </div>
                           </div>
