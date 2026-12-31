@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { IconBrandWhatsapp, IconCheck, IconChevronDown, IconId, IconLoader2, IconSearch } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
+import { enqueueOfflineAction } from "@/lib/db";
 import { cn } from "@/lib/utils";
 import {
   type PhoneCountry,
@@ -47,13 +48,13 @@ type ClientDataPromptProps = {
   className?: string;
 };
 
-export const clientIsMissingData = (client?: PromptClient | null) => !!client && (!client.phone?.trim() || !client.documentId?.trim());
+export const clientIsMissingData = (client?: PromptClient | null) => !!client && !client.documentId?.trim();
 
-/** Asks once for whatever the selected client is missing (WhatsApp and/or cédula) and saves it on the client. */
+/** Asks once when the selected client is missing its cédula/RIF (WhatsApp is optional) and saves it. */
 export function ClientDataPrompt({ client, country, knownClients, onSaved, className }: ClientDataPromptProps) {
   const accountCountry = useMemo(() => countryFromAccount(country), [country]);
   const venezuelan = accountCountry.iso === "VE";
-  const needsPhone = !client.phone?.trim();
+  const hasPhone = !!client.phone?.trim();
   const needsDocument = !client.documentId?.trim();
 
   const [dialCountry, setDialCountry] = useState<PhoneCountry>(accountCountry);
@@ -70,11 +71,12 @@ export function ClientDataPrompt({ client, country, knownClients, onSaved, class
     setDialCountry(accountCountry);
   }, [client.id, accountCountry]);
 
-  const whatsapp = needsPhone ? toWhatsAppNumber(phone, dialCountry) : null;
-  const phoneError = needsPhone && !whatsapp && phone.replace(/\D/g, "").length >= dialCountry.example.replace(/\D/g, "").length;
+  const phoneTyped = !!phone.trim();
+  const whatsapp = !hasPhone && phoneTyped ? toWhatsAppNumber(phone, dialCountry) : null;
+  const phoneError = !hasPhone && phoneTyped && !whatsapp && phone.replace(/\D/g, "").length >= dialCountry.example.replace(/\D/g, "").length;
   const documentId = needsDocument ? normalizeDocumentId(idPrefix, idValue, venezuelan) : null;
   const documentError = needsDocument && !documentId && idValue.replace(/\D/g, "").length >= 10;
-  const ready = (!needsPhone || !!whatsapp) && (!needsDocument || !!documentId);
+  const ready = (!needsDocument || !!documentId) && (!phoneTyped || !!whatsapp);
 
   const handlePhoneChange = (raw: string) => {
     const intl = splitInternational(raw, dialCountry);
@@ -99,16 +101,32 @@ export function ClientDataPrompt({ client, country, knownClients, onSaved, class
   };
 
   const save = async () => {
-    if (needsPhone && !whatsapp) return toast.error(`Escribe un WhatsApp válido de ${dialCountry.name}, por ejemplo ${dialCountry.example}`);
+    if (phoneTyped && !whatsapp) return toast.error(`Escribe un WhatsApp válido de ${dialCountry.name}, por ejemplo ${dialCountry.example}`);
     if (needsDocument && !documentId) return toast.error(venezuelan ? "Escribe una cédula o RIF válido, por ejemplo V-12345678" : "Escribe el documento de identidad");
     const owner = documentId && knownClients?.find((c) => c.id !== client.id && c.documentId?.replace(/\W/g, "").toUpperCase() === documentId.replace(/\W/g, ""));
     if (owner) return toast.error(`Esa cédula ya está registrada a nombre de ${owner.name || "otro cliente"}`);
 
     const patch: { phone?: string; documentId?: string } = {};
-    if (needsPhone && whatsapp) patch.phone = whatsapp;
+    if (whatsapp) patch.phone = whatsapp;
     if (needsDocument && documentId) patch.documentId = documentId;
+    const saveOffline = async () => {
+      if (!String(client.id).startsWith("offline-client-")) {
+        await enqueueOfflineAction("GENERIC_REQUEST", {
+          path: `/clients/${client.id}`,
+          method: "PATCH",
+          body: patch,
+        });
+      }
+      onSaved(patch, { ...client, ...patch });
+      toast.success(`Datos guardados en modo offline para ${client.name || "el cliente"}`);
+    };
+
     setSaving(true);
     try {
+      if (!navigator.onLine || String(client.id).startsWith("offline-client-")) {
+        await saveOffline();
+        return;
+      }
       const res = await fetch(`${API_URL}/clients/${client.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token")}` },
@@ -117,8 +135,12 @@ export function ClientDataPrompt({ client, country, knownClients, onSaved, class
       if (!res.ok) throw new Error();
       onSaved(patch, await res.json());
       toast.success(`Datos guardados para ${client.name || "el cliente"}`);
-    } catch {
-      toast.error("No se pudieron guardar los datos. Revisa la conexión e inténtalo de nuevo.");
+    } catch (e) {
+      if (!navigator.onLine || e instanceof TypeError) {
+        await saveOffline();
+      } else {
+        toast.error("No se pudieron guardar los datos. Revisa la conexión e inténtalo de nuevo.");
+      }
     } finally {
       setSaving(false);
     }
@@ -131,7 +153,7 @@ export function ClientDataPrompt({ client, country, knownClients, onSaved, class
     save();
   };
 
-  if (!needsPhone && !needsDocument) return null;
+  if (!needsDocument) return null;
 
   const fieldBox = (error: boolean) =>
     cn(
@@ -170,10 +192,10 @@ export function ClientDataPrompt({ client, country, knownClients, onSaved, class
         </div>
       )}
 
-      {needsPhone && (
+      {!hasPhone && (
         <div className="space-y-1.5">
           <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <IconBrandWhatsapp size={16} className="text-emerald-600" /> WhatsApp
+            <IconBrandWhatsapp size={16} className="text-emerald-600" /> WhatsApp <span className="font-normal text-muted-foreground">(opcional)</span>
           </p>
           <div className={fieldBox(phoneError)}>
             <CountryPicker

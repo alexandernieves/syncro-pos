@@ -1366,10 +1366,6 @@ export default function POSPage() {
   // Why the pay button is off, shown in a tooltip over it
   const payBlockedReason = (() => {
     if (cart.length === 0 || processing || !clientMissingData) return null;
-    const noPhone = !selectedClient?.phone?.trim();
-    const noDoc = !selectedClient?.documentId?.trim();
-    if (noPhone && noDoc) return "Agrega el WhatsApp y la cédula del cliente para procesar el pago";
-    if (noPhone) return "Agrega el número de WhatsApp del cliente para procesar el pago";
     return "Agrega la cédula o RIF del cliente para procesar el pago";
   })();
 
@@ -2784,21 +2780,29 @@ export default function POSPage() {
   };
 
   const handleCreateClient = async () => {
-    if (!newClient.name.trim()) return toast.error("El nombre es obligatorio");
     if (!newClientDocValid || !newClient.documentId.trim()) {
       return toast.error("Ingresa una cédula o RIF válido (ej. V-12345678)");
     }
-    if (!newClientPhoneValid) {
+    if (newClient.phone.trim() && !newClientPhoneValid) {
       return toast.error("Ingresa un número de WhatsApp válido");
     }
+
+    const doc = newClient.documentId.trim();
+    const clientName = newClient.name.trim() || "Cliente";
+    const clientPhone = newClient.phone.trim() || null;
+    const clientPayload = {
+      name: clientName,
+      documentId: doc,
+      phone: clientPhone ?? "",
+    };
 
     const createOffline = async () => {
       const tempId = `offline-client-${Date.now()}`;
       const localClient = {
         id: tempId,
-        name: newClient.name.trim(),
-        documentId: newClient.documentId.trim(),
-        phone: newClient.phone.trim() || null,
+        name: clientName,
+        documentId: doc,
+        phone: clientPhone,
         email: null,
         walletBalance: 0,
         creditLimit: 0,
@@ -2807,7 +2811,7 @@ export default function POSPage() {
         isSuspended: false,
       };
       await db.clients.put(localClient);
-      await enqueueOfflineAction("CREATE_CLIENT", { ...newClient }, tempId);
+      await enqueueOfflineAction("CREATE_CLIENT", clientPayload, tempId);
       void refreshPendingCount();
       setClients(prev => [...prev, localClient as any]);
       setSelectedClientId(tempId);
@@ -2816,7 +2820,7 @@ export default function POSPage() {
       setNewClientDocValid(true);
       setNewClientPhoneValid(true);
       setClientDocSearch("");
-      toast.success(`Cliente "${localClient.name}" guardado offline`, {
+      toast.success(`Cliente "${doc}" guardado offline`, {
         description: "Se sincronizará automáticamente al volver el internet.",
       });
     };
@@ -2830,11 +2834,11 @@ export default function POSPage() {
       const res = await fetch(`${API}/clients`, {
         method: "POST",
         headers,
-        body: JSON.stringify(newClient),
+        body: JSON.stringify(clientPayload),
       });
       if (res.ok) {
         const created = await res.json();
-        toast.success(`Cliente "${created.name}" registrado correctamente`);
+        toast.success(`Cliente registrado: ${created.name}${created.documentId ? ` (${created.documentId})` : ""}`);
         setClients(prev => [...prev, created]);
         void db.clients.put({ ...created, _id: created.id }).catch(() => {});
         setSelectedClientId(created.id || created._id);
@@ -2871,10 +2875,15 @@ export default function POSPage() {
         setClientDocSearch("");
         return true;
       }
-      toast.warning("Cliente no encontrado en memoria local. Complete el registro.");
-      const normalizedDoc = /^\d{6,9}$/.test(query) ? `V-${query}` : query;
-      setNewClient(prev => ({ ...prev, documentId: normalizedDoc }));
-      setNewClientDocValid(true);
+      toast.warning("Cliente no encontrado en memoria local. Confirma el registro rápido.");
+      const mDoc = /^([VEJCGP])[-\s]?(\d{6,9})$/i.exec(query);
+      const normalizedDoc = /^\d{6,9}$/.test(query)
+        ? `V-${query}`
+        : mDoc
+          ? `${mDoc[1].toUpperCase()}-${mDoc[2]}`
+          : query;
+      setNewClient({ name: "", documentId: normalizedDoc, phone: "" });
+      setNewClientDocValid(/^([VE]-\d{6,9}|[JCGP]-\d{8,9})$/i.test(normalizedDoc));
       setNewClientPhoneValid(true);
       setIsQuickClientOpen(true);
       return false;
@@ -2897,10 +2906,15 @@ export default function POSPage() {
         toast.success(`Cliente encontrado: ${found.name}`);
         setClientDocSearch("");
       } else {
-        toast.warning("Cliente no encontrado. Complete el registro.");
-        const normalizedDoc = /^\d{6,9}$/.test(query) ? `V-${query}` : query;
-        setNewClient(prev => ({ ...prev, documentId: normalizedDoc }));
-        setNewClientDocValid(true);
+        toast.warning("Cliente no encontrado. Puedes registrarlo solo con la cédula.");
+        const mDoc = /^([VEJCGP])[-\s]?(\d{6,9})$/i.exec(query);
+        const normalizedDoc = /^\d{6,9}$/.test(query)
+          ? `V-${query}`
+          : mDoc
+            ? `${mDoc[1].toUpperCase()}-${mDoc[2]}`
+            : query;
+        setNewClient({ name: "", documentId: normalizedDoc, phone: "" });
+        setNewClientDocValid(/^([VE]-\d{6,9}|[JCGP]-\d{8,9})$/i.test(normalizedDoc));
         setNewClientPhoneValid(true);
         setIsQuickClientOpen(true);
       }
@@ -5576,17 +5590,27 @@ export default function POSPage() {
         <DialogContent className="sm:max-w-[430px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <IconUserPlus size={18} className="text-primary" /> Nuevo cliente
+              <IconUserPlus size={18} className="text-primary" /> Nuevo cliente rápido
             </DialogTitle>
             <DialogDescription>
-              Completa los datos para registrar el cliente en el sistema.
+              Solo la cédula/RIF es obligatoria. Puedes presionar Enter para registrarlo al instante.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-2">
+          <div
+            className="space-y-4 py-2"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!savingClient) void handleCreateClient();
+              }
+            }}
+          >
             <div className="space-y-2">
-              <Label>Nombre completo <span className="text-destructive">*</span></Label>
+              <Label>Nombre completo <span className="text-xs font-normal text-muted-foreground">(opcional)</span></Label>
               <Input
-                placeholder="Juan Pérez"
+                autoFocus
+                placeholder="Juan Pérez (si lo dejas vacío se guarda rápido)"
                 value={newClient.name}
                 onChange={(e) => setNewClient({ ...newClient, name: e.target.value })}
               />
@@ -5604,7 +5628,7 @@ export default function POSPage() {
             <div className="space-y-2">
               <Label className="flex items-center gap-1.5">
                 <IconBrandWhatsapp size={15} className="text-emerald-600" />
-                WhatsApp
+                WhatsApp <span className="font-normal text-muted-foreground">(opcional)</span>
               </Label>
               <PhoneField
                 accountCountry={settings?.country}
