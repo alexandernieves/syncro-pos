@@ -52,6 +52,11 @@ export class SupplierPaymentsController {
     method: PaymentMethod;
     reference?: string;
     invoiceIds?: string[];
+    treasuryAccountId?: string;
+    branchId?: string;
+    currency?: string;
+    amountCurrency?: number;
+    exchangeRate?: number;
   }) {
     assertPrivilege(req.user, 'proveedores', 'contabilidad');
     if (!req.user || !req.user.id) {

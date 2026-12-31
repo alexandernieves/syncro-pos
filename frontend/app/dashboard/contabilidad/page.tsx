@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { API_URL } from "@/lib/constants"
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { 
-  IconPlus, IconReceipt, IconReportAnalytics, IconArrowRight, IconLoader2, IconDotsVertical, IconFilter, IconCash, IconArrowUpRight, IconArrowDownLeft, IconDeviceDesktop, IconPackage, IconUserCog, IconDatabase, IconTrendingUp, IconTrendingDown, IconCheck, IconTicket, IconShoppingCart, IconStack2, IconWallet, IconBuildingStore, IconPrinter, IconCalendar
+  IconPlus, IconReceipt, IconReportAnalytics, IconArrowRight, IconLoader2, IconDotsVertical, IconFilter, IconCash, IconArrowUpRight, IconArrowDownLeft, IconDeviceDesktop, IconPackage, IconUserCog, IconDatabase, IconTrendingUp, IconTrendingDown, IconCheck, IconTicket, IconShoppingCart, IconStack2, IconWallet, IconBuildingStore, IconPrinter, IconCalendar, IconBuildingBank, IconFileSpreadsheet, IconScale
 } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -614,11 +615,11 @@ export default function AccountingPage() {
           <div className="flex flex-col gap-6">
              <Card className="border-none shadow-sm bg-primary/5">
                 <CardHeader className="pb-2 text-center">
-                   <CardDescription className="text-[10px] font-black text-primary">Ganancia neta final</CardDescription>
+                   <CardDescription className="text-[10px] font-black text-primary">Ganancia neta final (utilidad)</CardDescription>
                    <CardTitle className="text-4xl font-black text-primary">${(stats?.profitability.netProfit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</CardTitle>
                 </CardHeader>
                 <CardContent className="pb-6">
-                   <div className="space-y-4">
+                   <div className="space-y-3">
                       <div className="flex justify-between items-center text-xs">
                          <span className="text-muted-foreground font-medium">Margen bruto</span>
                          <span className="font-bold text-emerald-600">+${(stats?.profitability.grossMargin || 0).toLocaleString()}</span>
@@ -627,6 +628,23 @@ export default function AccountingPage() {
                          <span className="text-muted-foreground font-medium">Gastos operativos</span>
                          <span className="font-bold text-rose-600">-${(stats?.profitability.operatingExpenses || 0).toLocaleString()}</span>
                       </div>
+                      {financialData?.cashFlow && (
+                        <>
+                          <div className="h-px bg-primary/10 w-full" />
+                          <div className="flex justify-between items-center text-xs">
+                            <span className="text-muted-foreground font-medium">Flujo de efectivo neto</span>
+                            <span className={`font-bold ${financialData.cashFlow.netCashFlow >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+                              {financialData.cashFlow.netCashFlow >= 0 ? "+" : ""}${financialData.cashFlow.netCashFlow.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center text-xs">
+                            <span className="text-muted-foreground font-medium">En cajas y bancos ahora</span>
+                            <span className="font-bold text-foreground">
+                              ${(financialData.balanceSheet?.assets?.current?.cashAndBanks || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                        </>
+                      )}
                       <div className="h-px bg-primary/10 w-full" />
                       <div className="flex justify-between items-center text-xs font-black">
                          <span>Salud del negocio</span>
@@ -705,20 +723,36 @@ export default function AccountingPage() {
       </div>
 
       {/* Tabs Layout with Table */}
-      <Tabs defaultValue="movimientos" className="w-full flex flex-col gap-6">
-        <div className="flex items-center justify-between px-4 lg:px-6 no-print">
-          <TabsList>
-            <TabsTrigger value="movimientos">Libro diario</TabsTrigger>
-            <TabsTrigger value="manual">Gestión de gastos</TabsTrigger>
+      <Tabs defaultValue="estado-resultados" className="w-full flex flex-col gap-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 lg:px-6 no-print">
+          <TabsList className="flex-wrap h-auto">
             <TabsTrigger value="estado-resultados">Estado de resultados</TabsTrigger>
+            <TabsTrigger value="flujo-efectivo">Flujo de efectivo</TabsTrigger>
             <TabsTrigger value="balance-general">Balance general</TabsTrigger>
+            <TabsTrigger value="movimientos">Libro diario</TabsTrigger>
           </TabsList>
           
-          <div className="flex items-center gap-2">
-            <Button size="sm" onClick={() => setIsModalOpen(true)} className="gap-2 h-9 shadow-sm font-medium">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" asChild className="gap-1.5 h-9 rounded-xl">
+              <Link href="/dashboard/contabilidad/tesoreria">
+                <IconBuildingBank size={15} /> Cajas y bancos
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" asChild className="gap-1.5 h-9 rounded-xl">
+              <Link href="/dashboard/contabilidad/cuentas">
+                <IconScale size={15} /> CxP y CxC
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" asChild className="gap-1.5 h-9 rounded-xl">
+              <Link href="/dashboard/contabilidad/exportar">
+                <IconFileSpreadsheet size={15} /> Centro fiscal
+              </Link>
+            </Button>
+            <Button size="sm" asChild className="gap-1.5 h-9 shadow-sm font-medium rounded-xl">
+              <Link href="/dashboard/contabilidad/movimientos">
                 <IconPlus size={16} />
-                <span className="hidden lg:inline">Registrar gasto / ingreso</span>
-                <span className="lg:hidden">Nuevo</span>
+                <span>Registrar ingreso / gasto</span>
+              </Link>
             </Button>
           </div>
         </div>
@@ -726,7 +760,7 @@ export default function AccountingPage() {
         <TabsContent value="movimientos" className="px-4 lg:px-6 space-y-4">
             <div className="flex flex-col gap-1 mb-2">
                 <h2 className="text-xl font-bold tracking-tight">Transacciones maestras</h2>
-                <p className="text-sm text-muted-foreground font-medium">Auditoría completa de toda la actividad financiera del sistema.</p>
+                <p className="text-sm text-muted-foreground font-medium">Auditoría completa de asientos contables (ventas, compras de mercancía, gastos y mermas).</p>
             </div>
             <div className="overflow-hidden">
                 <DataTable 
@@ -737,15 +771,88 @@ export default function AccountingPage() {
                 />
             </div>
         </TabsContent>
-        
-        <TabsContent value="manual" className="px-4 lg:px-6 no-print">
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <Card className="border-dashed flex flex-col items-center justify-center p-12 text-center text-muted-foreground">
-                 <IconBuildingStore size={40} className="mb-4 opacity-20" />
-                 <p className="text-sm font-medium underline cursor-pointer hover:text-primary transition-colors" onClick={() => setIsModalOpen(true)}> Haz clic aquí para registrar un gasto operativo </p>
-                 <p className="text-[10px] mt-2 italic">(Alquiler, sueldos, servicios, etc.)</p>
-              </Card>
-           </div>
+
+        <TabsContent value="flujo-efectivo" className="px-4 lg:px-6">
+          <Card className="border-none shadow-sm rounded-2xl bg-card p-6 print-report">
+            <div className="flex flex-col items-center text-center pb-6 border-b mb-6">
+              <h2 className="text-xl font-bold">Flujo de efectivo real</h2>
+              <p className="text-sm font-semibold text-primary mt-1">
+                {financialData?.branchName || "Consolidado - todas las sucursales"}
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Entradas y salidas reales de dinero en el período seleccionado (diferente a la utilidad contable).
+              </p>
+            </div>
+            {loadingFS ? (
+              <div className="py-16 flex justify-center"><IconLoader2 className="animate-spin text-primary" size={28} /></div>
+            ) : !financialData?.cashFlow ? (
+              <div className="py-16 text-center text-muted-foreground italic">No hay datos de flujo de efectivo.</div>
+            ) : (
+              <div className="space-y-6 max-w-3xl mx-auto text-sm">
+                <div>
+                  <h3 className="font-bold border-b pb-1 text-xs text-emerald-600">Entradas reales de dinero (+)</h3>
+                  <div className="mt-3 space-y-2">
+                    <div className="flex justify-between py-1.5 border-b border-muted/10">
+                      <span>Cobros de ventas al contado (efectivo, punto, pago móvil, transf.)</span>
+                      <span className="font-semibold text-emerald-600">+${(financialData.cashFlow.salesCashCollected || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between py-1.5 border-b border-muted/10">
+                      <span>Cobros de cuentas por cobrar (abonos de clientes a crédito)</span>
+                      <span className="font-semibold text-emerald-600">+${(financialData.cashFlow.creditPaymentsCollected || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between py-1.5 border-b border-muted/10">
+                      <span>Otros ingresos no operativos (reintegros, alquileres, etc.)</span>
+                      <span className="font-semibold text-emerald-600">+${(financialData.cashFlow.otherInflows || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between py-1.5 border-b border-muted/10">
+                      <span>Aportes de capital del dueño</span>
+                      <span className="font-semibold text-emerald-600">+${(financialData.cashFlow.ownerContributions || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between py-2 font-bold text-emerald-600 bg-emerald-500/5 px-2 rounded-lg">
+                      <span>Total dinero que entró</span>
+                      <span>+${(financialData.cashFlow.totalCashInflows || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="font-bold border-b pb-1 text-xs text-rose-600">Salidas reales de dinero (-)</h3>
+                  <div className="mt-3 space-y-2">
+                    <div className="flex justify-between py-1.5 border-b border-muted/10">
+                      <span>Pagos a proveedores (facturas de mercancía pagadas)</span>
+                      <span className="font-semibold text-rose-600">-${(financialData.cashFlow.supplierPaymentsPaid || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between py-1.5 border-b border-muted/10">
+                      <span>Gastos operativos pagados (alquiler, nómina, servicios, insumos)</span>
+                      <span className="font-semibold text-rose-600">-${(financialData.cashFlow.operatingExpensesPaid || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between py-1.5 border-b border-muted/10">
+                      <span>Devoluciones reembolsadas a clientes</span>
+                      <span className="font-semibold text-rose-600">-${(financialData.cashFlow.refundsPaid || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between py-1.5 border-b border-muted/10">
+                      <span>Retiros del dueño (no es gasto del negocio, es retiro de patrimonio)</span>
+                      <span className="font-semibold text-amber-600">-${(financialData.cashFlow.ownerWithdrawals || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between py-2 font-bold text-rose-600 bg-rose-500/5 px-2 rounded-lg">
+                      <span>Total dinero que salió</span>
+                      <span>-${(financialData.cashFlow.totalCashOutflows || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-between items-center p-4 border border-primary/20 bg-primary/5 rounded-2xl">
+                  <div className="flex flex-col">
+                    <span className="text-lg font-black text-primary">Flujo neto de caja del período</span>
+                    <span className="text-xs text-muted-foreground">Diferencia real entre lo que entró y lo que salió de cajas y bancos.</span>
+                  </div>
+                  <span className={`text-2xl font-black tabular-nums ${financialData.cashFlow.netCashFlow >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+                    {financialData.cashFlow.netCashFlow >= 0 ? "+" : ""}${(financialData.cashFlow.netCashFlow || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+            )}
+          </Card>
         </TabsContent>
 
         <TabsContent value="estado-resultados" className="px-4 lg:px-6">
@@ -788,6 +895,15 @@ export default function AccountingPage() {
                       </div>
                       <span className="font-semibold text-foreground">${(financialData.incomeStatement.grossRevenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                     </div>
+                    {(financialData.incomeStatement.returnsTotal || 0) > 0 && (
+                      <div className="flex justify-between items-start py-1.5 text-rose-500 border-b border-muted/10">
+                        <div className="flex flex-col">
+                          <span>(-) Devoluciones en ventas</span>
+                          <span className="text-[11px] text-rose-400/80">Mercancía devuelta por clientes descontada del ingreso bruto.</span>
+                        </div>
+                        <span className="font-semibold">-${(financialData.incomeStatement.returnsTotal || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    )}
                     {/* Only show tax deduction if there actually ARE taxes */}
                     {(financialData.incomeStatement.salesTax || 0) > 0 && (
                       <div className="flex justify-between items-start py-1.5 text-rose-500 border-b border-muted/10">
@@ -859,10 +975,28 @@ export default function AccountingPage() {
                     <div className="flex justify-between items-center py-2 border-t font-bold text-rose-600 bg-rose-500/5 px-2 rounded-lg">
                       <div className="flex flex-col">
                         <span>Total gastos</span>
-                        <span className="text-[10px] text-rose-600/70 font-medium">Suma de todos los gastos que registraste: alquiler, salarios de empleados, servicios, etc.</span>
+                        <span className="text-[10px] text-rose-600/70 font-medium">Suma de todos los gastos operativos reales (sin compras de inventario ni retiros de dueño).</span>
                       </div>
                       <span>-${(financialData.incomeStatement.operatingExpenses.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                     </div>
+                    {(financialData.incomeStatement.shrinkageLoss || 0) !== 0 && (
+                      <div className="flex justify-between items-center py-2 border-t font-semibold text-amber-600 bg-amber-500/5 px-2 rounded-lg">
+                        <div className="flex flex-col">
+                          <span>Mermas / ajustes por conteo físico de inventario</span>
+                          <span className="text-[10px] text-amber-600/80 font-normal">Diferencias detectadas en conteos físicos valoradas al costo.</span>
+                        </div>
+                        <span>{financialData.incomeStatement.shrinkageLoss > 0 ? "-" : "+"}${Math.abs(financialData.incomeStatement.shrinkageLoss || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    )}
+                    {(financialData.incomeStatement.otherIncome || 0) > 0 && (
+                      <div className="flex justify-between items-center py-2 border-t font-semibold text-emerald-600 bg-emerald-500/5 px-2 rounded-lg">
+                        <div className="flex flex-col">
+                          <span>(+) Otros ingresos operativos</span>
+                          <span className="text-[10px] text-emerald-600/80 font-normal">Alquileres de espacio, patrocinios o reintegros.</span>
+                        </div>
+                        <span>+${(financialData.incomeStatement.otherIncome || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -957,10 +1091,23 @@ export default function AccountingPage() {
                       <div className="pl-3 space-y-2">
                         <div className="flex justify-between items-start py-1 border-b border-muted/30 pb-2">
                           <div className="flex flex-col">
-                            <span className="font-semibold text-foreground">Efectivo en caja (ventas cash)</span>
-                            <span className="text-[11px] text-muted-foreground">Dinero físico disponible en caja por cobros de ventas en efectivo.</span>
+                            <span className="font-semibold text-foreground">Efectivo en cajas y bancos (Tesorería)</span>
+                            <span className="text-[11px] text-muted-foreground">Suma real actual de gavetas, bancos, puntos por liquidar y billeteras digitales.</span>
+                            {Array.isArray(financialData.balanceSheet.assets.current.cashAccounts) && financialData.balanceSheet.assets.current.cashAccounts.length > 0 && (
+                              <div className="mt-1.5 space-y-0.5 pl-2 border-l-2 border-primary/20">
+                                {financialData.balanceSheet.assets.current.cashAccounts.map((acc: any) => (
+                                  <div key={acc.id} className="text-[10px] text-muted-foreground flex gap-2">
+                                    <span>{acc.name}:</span>
+                                    <span className="font-semibold text-foreground">
+                                      ${Number(acc.balanceUsd || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                      {acc.currency !== "USD" ? ` (${Number(acc.balanceNative || 0).toLocaleString()} ${acc.currency})` : ""}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
-                          <span className="font-medium text-foreground">${(financialData.balanceSheet.assets.current.cash || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                          <span className="font-medium text-foreground">${(financialData.balanceSheet.assets.current.cashAndBanks ?? financialData.balanceSheet.assets.current.cash ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                         </div>
                         <div className="flex justify-between items-start py-1 border-b border-muted/30 pb-2">
                           <div className="flex flex-col">
@@ -1043,6 +1190,15 @@ export default function AccountingPage() {
                             </div>
                             <span className="font-medium text-foreground">${(financialData.balanceSheet.liabilities.current.accountsPayable || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                           </div>
+                          {(financialData.balanceSheet.liabilities.current.clientWallets || 0) > 0 && (
+                            <div className="flex justify-between items-start py-1 border-b border-muted/30 pb-2">
+                              <div className="flex flex-col">
+                                <span className="font-semibold text-foreground">Monederos / saldo a favor de clientes</span>
+                                <span className="text-[11px] text-muted-foreground">Vueltos o anticipos guardados que los clientes aún no han consumido.</span>
+                              </div>
+                              <span className="font-medium text-foreground">${(financialData.balanceSheet.liabilities.current.clientWallets || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                          )}
                         </div>
                         <div className="flex justify-between items-center font-semibold bg-muted/20 p-2 rounded-lg text-xs mt-2 pl-3">
                           <div className="flex flex-col">
@@ -1062,8 +1218,29 @@ export default function AccountingPage() {
                         <div className="pl-3 space-y-2">
                           <div className="flex justify-between items-start py-1 border-b border-muted/30 pb-2">
                             <div className="flex flex-col">
-                              <span className="font-semibold text-foreground">Utilidades retenidas / acumuladas</span>
-                              <span className="text-[11px] text-muted-foreground">Ganancias del negocio acumuladas y reinvertidas históricamente (activos - pasivos).</span>
+                              <span className="font-semibold text-foreground">Utilidad neta del período</span>
+                              <span className="text-[11px] text-muted-foreground">Ganancia o pérdida operativa obtenida en el rango consultado.</span>
+                            </div>
+                            <span className={`font-medium ${(financialData.balanceSheet.equity.periodNetProfit || 0) >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+                              ${(financialData.balanceSheet.equity.periodNetProfit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          {(financialData.balanceSheet.equity.ownerContributions || 0) > 0 && (
+                            <div className="flex justify-between items-start py-1 border-b border-muted/30 pb-2">
+                              <span className="font-medium text-muted-foreground">Aportes del dueño</span>
+                              <span className="font-medium text-emerald-600">+${(financialData.balanceSheet.equity.ownerContributions || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                          )}
+                          {(financialData.balanceSheet.equity.ownerWithdrawals || 0) > 0 && (
+                            <div className="flex justify-between items-start py-1 border-b border-muted/30 pb-2">
+                              <span className="font-medium text-muted-foreground">(-) Retiros del dueño</span>
+                              <span className="font-medium text-amber-600">-${(financialData.balanceSheet.equity.ownerWithdrawals || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                          )}
+                          <div className="flex justify-between items-start py-1 border-b border-muted/30 pb-2">
+                            <div className="flex flex-col">
+                              <span className="font-semibold text-foreground">Capital inicial / acumulado previo</span>
+                              <span className="text-[11px] text-muted-foreground">Base patrimonial acumulada antes del período y ajustes históricos.</span>
                             </div>
                             <span className="font-medium text-foreground">${(financialData.balanceSheet.equity.retainedEarnings || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                           </div>

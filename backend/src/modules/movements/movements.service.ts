@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Currency, branchCurrencies, isCurrency, ratesFrom, round2, toUsd } from '../../common/currency';
+import { assertPeriodOpen, recordTreasuryTx, resolveTreasuryAccount } from '../../common/treasury';
 
 /** Categories of money that isn't a sale. The protected ones need a supervisor PIN for the staff. */
 export const OUT_CATEGORIES = ['ALQUILER', 'SERVICIOS', 'NOMINA', 'MANTENIMIENTO', 'LIMPIEZA', 'INSUMOS', 'TRANSPORTE', 'PUBLICIDAD', 'IMPUESTOS', 'RETIRO_DUENO', 'OTRO_EGRESO'];
@@ -28,6 +29,12 @@ type MovementInput = {
   branchId?: string;
   source?: string;
   supervisorPin?: string;
+  treasuryAccountId?: string;
+  supplierId?: string;
+  invoiceNumber?: string;
+  controlNumber?: string;
+  taxBaseUsd?: number;
+  taxAmountUsd?: number;
 };
 
 /**
@@ -117,6 +124,7 @@ export class MovementsService {
 
     const occurredAt = data.occurredAt ? new Date(data.occurredAt) : new Date();
     if (Number.isNaN(occurredAt.getTime()) || occurredAt.getTime() > Date.now() + 60_000) throw new BadRequestException('La fecha no puede ser futura');
+    await assertPeriodOpen(this.prisma, user.businessId, occurredAt);
 
     // Cash from the drawer: it belongs to the cashier's open shift in this branch
     let shiftId: string | null = null;
@@ -126,19 +134,35 @@ export class MovementsService {
       shiftId = shift.id;
     }
 
+    const isEquityCat = category === 'RETIRO_DUENO' || category === 'APORTE_DUENO';
+    const nature = isEquityCat ? 'EQUITY' : 'OPERATING';
+    const exchangeRate = rates[currency] > 0 ? rates[currency] : 1;
+
     return this.prisma.$transaction(async (tx) => {
-      const entry = await tx.accountingEntry.create({
+      const account = await resolveTreasuryAccount(
+        tx,
+        user.businessId,
+        method,
+        currency,
+        data.treasuryAccountId,
+      );
+      const entry = await (tx.accountingEntry as any).create({
         data: {
           description: `${type === 'OUT' ? 'Egreso' : 'Ingreso'}: ${categoryLabel ?? label(category)}${description ? ` · ${description}` : ''}`,
           type: type === 'OUT' ? 'EXPENSE' : 'INCOME',
           amount,
           category: `MOV_${category}`,
+          nature,
+          businessId: user.businessId,
+          currency,
+          amountCurrency,
+          exchangeRate,
           branchId: branch.id,
           userId: user.id,
           createdAt: occurredAt,
         },
       });
-      return tx.financeMovement.create({
+      const movement = await (tx.financeMovement as any).create({
         data: {
           businessId: user.businessId,
           branchId: branch.id,
@@ -158,9 +182,37 @@ export class MovementsService {
           source: ['GYM', 'POS', 'DASHBOARD'].includes(String(data.source)) ? String(data.source) : 'DASHBOARD',
           shiftId,
           accountingEntryId: entry.id,
+          treasuryAccountId: account?.id ?? null,
+          supplierId: data.supplierId || null,
+          invoiceNumber: data.invoiceNumber ? String(data.invoiceNumber).trim().slice(0, 60) : null,
+          controlNumber: data.controlNumber ? String(data.controlNumber).trim().slice(0, 60) : null,
+          taxBaseUsd: Number.isFinite(Number(data.taxBaseUsd)) ? Number(data.taxBaseUsd) : null,
+          taxAmountUsd: Number.isFinite(Number(data.taxAmountUsd)) ? Number(data.taxAmountUsd) : null,
           authorizedBy,
         },
       });
+
+      if (account) {
+        await recordTreasuryTx(tx, {
+          businessId: user.businessId,
+          branchId: branch.id,
+          accountId: account.id,
+          type: type === 'IN' ? 'IN' : 'OUT',
+          amountUsd: amount,
+          currency,
+          amountCurrency,
+          exchangeRate,
+          source: 'FINANCE_MOVEMENT',
+          category: `MOV_${category}`,
+          referenceId: movement.id,
+          description: `${type === 'OUT' ? 'Egreso' : 'Ingreso'}: ${categoryLabel ?? label(category)}${description ? ` · ${description}` : ''}`,
+          userId: user.id,
+          occurredAt,
+          rates,
+        });
+      }
+
+      return movement;
     });
   }
 
@@ -182,6 +234,7 @@ export class MovementsService {
   /** Rule 2: the author undoes it within the minutes allowed, while nothing locked it. */
   async undo(user: User, id: string) {
     const m = await this.find(user.businessId, id);
+    await assertPeriodOpen(this.prisma, user.businessId, m.occurredAt);
     const rules = await this.getSettings(user.businessId);
     if (m.userId !== user.id) throw new ForbiddenException('Solo quien lo registró puede deshacerlo; un administrador puede anularlo');
     if (m.reviewedAt) throw new BadRequestException('Ya fue revisado: pídele a un administrador que lo anule');
@@ -193,6 +246,7 @@ export class MovementsService {
   /** Rule 1: voided with a reason, by a manager or with the supervisor PIN. */
   async void(user: User, id: string, data: { reason?: string; supervisorPin?: string }) {
     const m = await this.find(user.businessId, id);
+    await assertPeriodOpen(this.prisma, user.businessId, m.occurredAt);
     const reason = String(data?.reason ?? '').trim();
     if (!reason) throw new BadRequestException('Escribe por qué lo anulas');
     if (!isManager(user.role)) await this.checkPin(user.businessId, data.supervisorPin);
@@ -221,10 +275,26 @@ export class MovementsService {
     if (shift && shift.status !== ('OPEN' as any)) throw new BadRequestException('La caja de ese movimiento ya se cerró: registra un movimiento contrario en la caja de hoy');
   }
 
-  private async voidMovement(m: { id: string; accountingEntryId: string | null }, reason: string, by: string) {
+  private async voidMovement(m: any, reason: string, by: string) {
     return this.prisma.$transaction(async (tx) => {
       // It stops counting in the books; the movement stays as the record of what happened
       if (m.accountingEntryId) await tx.accountingEntry.deleteMany({ where: { id: m.accountingEntryId } });
+      if (m.treasuryAccountId) {
+        await recordTreasuryTx(tx, {
+          businessId: m.businessId,
+          branchId: m.branchId,
+          accountId: m.treasuryAccountId,
+          type: m.type === 'IN' ? 'OUT' : 'IN',
+          amountUsd: m.amount,
+          currency: m.currency,
+          amountCurrency: m.amountCurrency,
+          source: 'FINANCE_MOVEMENT_VOID',
+          category: `VOID_${m.category}`,
+          referenceId: m.id,
+          description: `Reverso por anulación: ${m.description || m.category} (${reason})`,
+          userId: m.userId,
+        });
+      }
       return tx.financeMovement.update({ where: { id: m.id }, data: { status: 'VOIDED', voidReason: reason, voidedAt: new Date(), voidedBy: by, accountingEntryId: null } });
     });
   }

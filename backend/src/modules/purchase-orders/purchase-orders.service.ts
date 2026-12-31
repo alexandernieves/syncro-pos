@@ -252,6 +252,9 @@ export class PurchaseOrdersService {
             type: 'EXPENSE',
             amount,
             category: 'COMPRA_INVENTARIO',
+            nature: 'INVENTORY_ASSET',
+            businessId: purchaseOrder.supplier.businessId ?? undefined,
+            branchId: purchaseOrder.branchId,
             userId,
           },
         });

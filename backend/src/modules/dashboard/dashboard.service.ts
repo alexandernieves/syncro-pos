@@ -2,6 +2,7 @@ import { Injectable, Inject } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { PrismaService } from '../prisma/prisma.service';
+import { NON_OPEX_CATEGORIES } from '../../common/treasury';
 
 @Injectable()
 export class DashboardService {
@@ -46,7 +47,9 @@ export class DashboardService {
       console.error('[Cache] Error reading dashboard stats cache:', err.message);
     }
 
-    const whereClause: any = {};
+    const whereClause: any = {
+      status: { not: 'CANCELLED' },
+    };
     if (branchId) {
       whereClause.branchId = branchId;
     }
@@ -88,6 +91,7 @@ export class DashboardService {
       this.prisma.accountingEntry.aggregate({
         where: {
           type: 'EXPENSE',
+          category: { notIn: Array.from(NON_OPEX_CATEGORIES) },
           branch: { businessId },
           ...(branchId ? { branchId } : {})
         },

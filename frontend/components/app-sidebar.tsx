@@ -146,10 +146,12 @@ const data = {
       icon: IconCash,
       moduleId: "accounting",
       items: [
-        { title: "Resumen", url: "/dashboard/contabilidad" },
+        { title: "Resumen financiero", url: "/dashboard/contabilidad" },
+        { title: "Cajas y bancos", url: "/dashboard/contabilidad/tesoreria" },
         { title: "Ingresos y egresos", url: "/dashboard/contabilidad/movimientos" },
+        { title: "Cuentas por pagar y cobrar", url: "/dashboard/contabilidad/cuentas" },
         { title: "Cierres de caja (turnos)", url: "/dashboard/contabilidad/turnos" },
-        { title: "Histórico de tasa", url: "/dashboard/contabilidad/tasas" },
+        { title: "Centro fiscal y tasas", url: "/dashboard/contabilidad/exportar" },
       ],
     },
     {

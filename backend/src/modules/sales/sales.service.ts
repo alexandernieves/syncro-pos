@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { Currency, cashChange, fromUsd, isCurrency, ratesFrom, round2, toUsd } from '../../common/currency';
+import { recordTreasuryTx, resolveTreasuryAccount } from '../../common/treasury';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaymentMethod, MovementType } from '@prisma/client';
 import { HistoryService } from '../history/history.service';
@@ -374,6 +375,7 @@ export class SalesService {
       }
 
       // 6. Create Accounting Entry
+      const saleBizId = saleBranch?.businessId || null;
       await (tx.accountingEntry as any).create({
         data: {
           description: data.channel === 'ONLINE'
@@ -382,11 +384,58 @@ export class SalesService {
           amount: total,
           type: 'INCOME',
           category: 'VENTA_POS',
-          saleId: sale.id,
+          nature: 'SALE_INCOME',
+          businessId: saleBizId ?? undefined,
           branchId,
           userId
         }
       });
+
+      // 6.5 Update Real-Time Treasury Accounts for cash/bank/digital inflows & cash change
+      if (saleBizId) {
+        for (const p of payments) {
+          if (p.method === 'CREDIT' || p.method === 'WALLET' || !(Number(p.amount) > 0)) continue;
+          const pCur = isCurrency(p.currency) ? p.currency : 'USD';
+          const account = await resolveTreasuryAccount(tx, saleBizId, p.method, pCur);
+          if (!account) continue;
+          await recordTreasuryTx(tx, {
+            businessId: saleBizId,
+            branchId,
+            accountId: account.id,
+            type: 'IN',
+            amountUsd: Number(p.amount),
+            currency: pCur,
+            amountCurrency: Number(p.amountCurrency) > 0 ? Number(p.amountCurrency) : null,
+            exchangeRate: Number(p.exchangeRate) > 0 ? Number(p.exchangeRate) : null,
+            source: 'POS_SALE',
+            category: 'VENTA_POS',
+            referenceId: sale.id,
+            description: `Venta ${data.channel === 'ONLINE' ? 'Online' : 'POS'} #${sale.id.slice(-4).toUpperCase()} (${p.method})`,
+            userId,
+            rates,
+          });
+        }
+        if (changeAmount > 0 && change.changeUsd && change.changeUsd > 0) {
+          const changeAccount = await resolveTreasuryAccount(tx, saleBizId, 'CASH', changeCurrency);
+          if (changeAccount) {
+            await recordTreasuryTx(tx, {
+              businessId: saleBizId,
+              branchId,
+              accountId: changeAccount.id,
+              type: 'OUT',
+              amountUsd: change.changeUsd,
+              currency: changeCurrency,
+              amountCurrency: changeAmount,
+              source: 'POS_CHANGE',
+              category: 'VUELTO_POS',
+              referenceId: sale.id,
+              description: `Vuelto entregado Venta #${sale.id.slice(-4).toUpperCase()}`,
+              userId,
+              rates,
+            });
+          }
+        }
+      }
 
         // 7. Get user and branch for notification
         const user = await tx.user.findUnique({ where: { id: userId } });
@@ -638,18 +687,39 @@ export class SalesService {
           include: { items: true }
         });
 
-        // Accounting Entry (EXPENSE/RETURN)
+        // Accounting Entry (RETURN — counted separately from OPEX)
         await (tx.accountingEntry as any).create({
           data: {
             description: `Devolución Venta #${saleId.slice(-4).toUpperCase()}`,
             amount: total,
             type: 'EXPENSE',
             category: 'DEVOLUCION_VENTA',
-            saleId: null, 
+            nature: 'SALE_RETURN',
+            businessId: sale.branch?.businessId ?? undefined,
+            saleId: null,
             branchId: sale.branchId,
             userId
           }
         });
+
+        if (sale.branch?.businessId && total > 0) {
+          const refundAccount = await resolveTreasuryAccount(tx, sale.branch.businessId, 'CASH', 'USD');
+          if (refundAccount) {
+            await recordTreasuryTx(tx, {
+              businessId: sale.branch.businessId,
+              branchId: sale.branchId,
+              accountId: refundAccount.id,
+              type: 'OUT',
+              amountUsd: total,
+              currency: 'USD',
+              source: 'SALE_RETURN',
+              category: 'DEVOLUCION_VENTA',
+              referenceId: saleReturn.id,
+              description: `Reembolso por devolución Venta #${saleId.slice(-4).toUpperCase()}`,
+              userId,
+            });
+          }
+        }
 
         this.logger.log(`Devolución procesada: ${saleReturn.id} para venta ${saleId}`);
 

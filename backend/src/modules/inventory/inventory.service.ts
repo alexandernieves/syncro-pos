@@ -189,6 +189,28 @@ export class InventoryService {
           data: { stock: { increment: diff } }
         });
 
+        // 5. Record shrinkage/surplus at cost for accurate Income Statement without touching P&L cash
+        const variantWithCost = await tx.productVariant.findUnique({
+          where: { id: item.variantId },
+          select: { cost: true, name: true, product: { select: { name: true, businessId: true } } },
+        });
+        const unitCost = Number(variantWithCost?.cost || 0);
+        const valueImpact = Math.round(Math.abs(diff) * unitCost * 100) / 100;
+        if (valueImpact > 0 && userId) {
+          await (tx.accountingEntry as any).create({
+            data: {
+              description: `${diff < 0 ? 'Merma por conteo' : 'Sobrante por conteo'}: ${variantWithCost?.product?.name || 'Producto'} (${diff > 0 ? '+' : ''}${diff})`,
+              type: diff < 0 ? 'EXPENSE' : 'INCOME',
+              amount: valueImpact,
+              category: diff < 0 ? 'MERMA_INVENTARIO' : 'EXCEDENTE_INVENTARIO',
+              nature: 'SHRINKAGE',
+              businessId: businessId ?? variantWithCost?.product?.businessId ?? undefined,
+              branchId,
+              userId,
+            },
+          });
+        }
+
         results.push(inventory);
       }
 

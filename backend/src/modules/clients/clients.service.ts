@@ -3,6 +3,8 @@ import { Injectable, NotFoundException, BadRequestException, Logger } from '@nes
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { recordTreasuryTx, resolveTreasuryAccount } from '../../common/treasury';
+import { isCurrency, ratesFrom } from '../../common/currency';
 
 @Injectable()
 export class ClientsService {
@@ -220,7 +222,7 @@ export class ClientsService {
     return this.sanitizeClient(updatedClient);
   }
 
-  async registerPayment(clientId: string, data: { amount: number; notes?: string; paidCurrency?: string; paidAmount?: number; exchangeRate?: number }, businessId?: string) {
+  async registerPayment(clientId: string, data: { amount: number; notes?: string; paidCurrency?: string; paidAmount?: number; exchangeRate?: number; method?: string; treasuryAccountId?: string; branchId?: string }, businessId?: string) {
     await this.findOne(clientId, businessId);
 
     // Deduplication check: check if identical payment was registered for client in last 5 seconds
@@ -377,6 +379,33 @@ export class ClientsService {
           notes: notes
         }
       });
+
+      // 5. Register Treasury inflow (CxC collected increases real cash/bank balance without touching sales revenue)
+      const bizId = updatedClientVal.businessId || businessId;
+      if (bizId && data.amount > 0) {
+        const payMethod = data.method || 'CASH';
+        const cur = isCurrency(data.paidCurrency) ? data.paidCurrency : 'USD';
+        const account = await resolveTreasuryAccount(tx, bizId, payMethod, cur, data.treasuryAccountId);
+        if (account) {
+          const settings = await tx.setting.findFirst({ where: { businessId: bizId } });
+          const rates = ratesFrom(settings);
+          await recordTreasuryTx(tx, {
+            businessId: bizId,
+            branchId: data.branchId ?? null,
+            accountId: account.id,
+            type: 'IN',
+            amountUsd: Number(data.amount),
+            currency: cur,
+            amountCurrency: data.paidAmount ? Number(data.paidAmount) : null,
+            exchangeRate: data.exchangeRate ? Number(data.exchangeRate) : null,
+            source: 'CLIENT_PAYMENT',
+            category: 'COBRO_CXC',
+            referenceId: clientId,
+            description: `Cobro deuda cliente ${updatedClientVal.name}`,
+            rates,
+          });
+        }
+      }
 
       return updatedClientVal;
     });

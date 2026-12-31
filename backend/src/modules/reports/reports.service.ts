@@ -6,9 +6,10 @@ export class ReportsService {
   constructor(private prisma: PrismaService) {}
 
   async getDashboardStats(businessId: string, branchId?: string, startDate?: string, endDate?: string) {
-    // Build where clause strictly scoped to this business
+    // Build where clause strictly scoped to this business (excluding cancelled sales)
     const queryWhere: any = {
-      branch: { businessId }
+      branch: { businessId },
+      status: { not: 'CANCELLED' },
     };
     if (branchId) queryWhere.branchId = branchId;
     if (startDate || endDate) {

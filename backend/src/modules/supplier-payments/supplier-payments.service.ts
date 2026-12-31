@@ -1,6 +1,8 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { InvoiceStatus, PaymentMethod } from '@prisma/client';
+import { assertPeriodOpen, recordTreasuryTx, resolveTreasuryAccount } from '../../common/treasury';
+import { isCurrency, ratesFrom, round2, toUsd } from '../../common/currency';
 
 @Injectable()
 export class SupplierPaymentsService {
@@ -92,9 +94,14 @@ export class SupplierPaymentsService {
     method: PaymentMethod;
     reference?: string;
     invoiceIds?: string[];
+    treasuryAccountId?: string;
+    branchId?: string;
+    currency?: string;
+    amountCurrency?: number;
+    exchangeRate?: number;
     userId: string;
   }) {
-    const { supplierId, amount, method, reference, invoiceIds, userId } = data;
+    const { supplierId, amount, method, reference, invoiceIds, treasuryAccountId, branchId, currency, amountCurrency, exchangeRate, userId } = data;
 
     // Validate supplier exists
     const supplier = await this.prisma.supplier.findUnique({
@@ -103,6 +110,10 @@ export class SupplierPaymentsService {
 
     if (!supplier) {
       throw new NotFoundException('Proveedor no encontrado');
+    }
+
+    if (supplier.businessId) {
+      await assertPeriodOpen(this.prisma, supplier.businessId, new Date());
     }
 
     // Get supplier's pending invoices if specific invoices not provided
@@ -133,28 +144,75 @@ export class SupplierPaymentsService {
 
     // Process payment (transaction)
     const result = await this.prisma.$transaction(async (tx) => {
+      const bizId = supplier.businessId;
+      const setting = bizId ? await tx.setting.findFirst({ where: { businessId: bizId } }) : null;
+      const rates = ratesFrom(setting);
+      const cur = isCurrency(currency) ? currency : 'USD';
+      const customRates =
+        cur !== 'USD' && Number(exchangeRate) > 0
+          ? { ...rates, [cur]: Number(exchangeRate) }
+          : rates;
+      const normalizedUsd =
+        Number(amountCurrency) > 0 && cur !== 'USD' && !(Number(amount) > 0)
+          ? round2(toUsd(Number(amountCurrency), cur, customRates))
+          : round2(Number(amount));
+
+      const account = bizId
+        ? await resolveTreasuryAccount(tx, bizId, method, cur, treasuryAccountId)
+        : null;
+
       // Create payment
-      const payment = await tx.supplierPayment.create({
+      const payment = await (tx.supplierPayment as any).create({
         data: {
           supplierId,
-          amount,
+          amount: normalizedUsd,
           method,
-          reference
+          reference,
+          treasuryAccountId: account?.id ?? null,
+          branchId: branchId ?? null,
+          currency: cur,
+          amountCurrency: Number(amountCurrency) > 0 ? round2(Number(amountCurrency)) : normalizedUsd,
+          exchangeRate: Number(exchangeRate) > 0 ? Number(exchangeRate) : customRates[cur] || 1,
         }
       });
 
-      // Create accounting entry for expense
-      await tx.accountingEntry.create({
+      // Create accounting entry tagged as DEBT_PAYMENT (never double-counted as P&L OPEX)
+      await (tx.accountingEntry as any).create({
         data: {
           description: `Pago a proveedor - ${supplier.name} (Ref: ${reference || 'S/N'})`,
           type: 'EXPENSE',
-          amount,
+          amount: normalizedUsd,
           category: 'PAGO_PROVEEDOR',
+          nature: 'DEBT_PAYMENT',
+          businessId: bizId ?? undefined,
+          branchId: branchId ?? undefined,
+          currency: cur,
+          amountCurrency: Number(amountCurrency) > 0 ? round2(Number(amountCurrency)) : normalizedUsd,
+          exchangeRate: Number(exchangeRate) > 0 ? Number(exchangeRate) : customRates[cur] || 1,
           userId
         }
       });
 
-      let remainingAmount = amount;
+      if (bizId && account) {
+        await recordTreasuryTx(tx, {
+          businessId: bizId,
+          branchId: branchId ?? null,
+          accountId: account.id,
+          type: 'OUT',
+          amountUsd: normalizedUsd,
+          currency: cur,
+          amountCurrency: Number(amountCurrency) > 0 ? Number(amountCurrency) : null,
+          exchangeRate: Number(exchangeRate) > 0 ? Number(exchangeRate) : null,
+          source: 'SUPPLIER_PAYMENT',
+          category: 'PAGO_PROVEEDOR',
+          referenceId: payment.id,
+          description: `Pago a proveedor ${supplier.name}${reference ? ` (Ref: ${reference})` : ''}`,
+          userId,
+          rates: customRates,
+        });
+      }
+
+      let remainingAmount = normalizedUsd;
       const paymentAllocations = [];
 
       // Allocate payment to invoices (FIFO - oldest due dates first)

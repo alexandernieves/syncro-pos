@@ -81,6 +81,7 @@ export function FinanceWidget({ placement = "right" }: { placement?: "right" | "
   const [method, setMethod] = useState("CASH_OTHER");
   const [methodLabel, setMethodLabel] = useState("");
   const [description, setDescription] = useState("");
+  const [invoiceNumber, setInvoiceNumber] = useState("");
   const [day, setDay] = useState(toDay(new Date()));
   const [receipt, setReceipt] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -189,7 +190,7 @@ export function FinanceWidget({ placement = "right" }: { placement?: "right" | "
   const ready = categoryOk && amountOk && methodOk && (!needsReceipt || !!receipt) && (!needsPin || /^\d{4,8}$/.test(pin));
   const label = (c: string) => (source === "GYM" && c === "MANTENIMIENTO" ? "Mantenimiento de equipos" : MOVEMENT_LABELS[c] ?? c);
 
-  const reset = () => { setCategory(""); setCategoryLabel(""); setAmount(""); setDescription(""); setReceipt(null); setPin(""); setDay(toDay(new Date())); };
+  const reset = () => { setCategory(""); setCategoryLabel(""); setAmount(""); setDescription(""); setInvoiceNumber(""); setReceipt(null); setPin(""); setDay(toDay(new Date())); };
   const switchType = (t: "OUT" | "IN") => { if (t === type) return; setType(t); setCategory(""); setCategoryLabel(""); };
 
   const upload = async (file: File) => {
@@ -217,6 +218,7 @@ export function FinanceWidget({ placement = "right" }: { placement?: "right" | "
     const payload = {
       type, category, amount: parsed, currency, method, description, receiptUrl: receipt, branchId: branchId(), source, supervisorPin: pin || undefined,
       ...(category === "CUSTOM" && { categoryLabel }), ...(method === "CUSTOM" && { methodLabel }),
+      ...(type === "OUT" && invoiceNumber.trim() && { invoiceNumber: invoiceNumber.trim() }),
       ...(!isToday && { occurredAt: new Date(`${day}T12:00:00`).toISOString() }),
     };
 
@@ -430,6 +432,13 @@ export function FinanceWidget({ placement = "right" }: { placement?: "right" | "
               <DateField value={day} onChange={(v) => setDay(v || toDay(new Date()))} max={toDay(new Date())} />
             </div>
           </div>
+
+          {type === "OUT" && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium">Nº de factura / recibo <span className="font-normal text-muted-foreground">(opcional para el contador)</span></p>
+              <Input value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value.slice(0, 60))} placeholder="Ej.: FAC-001245" />
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <p className="flex items-center gap-1.5 text-xs font-medium">Factura o recibo {needsReceipt ? <span className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-600">Obligatoria</span> : <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">Opcional</span>}</p>

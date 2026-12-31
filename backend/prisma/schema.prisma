@@ -83,6 +83,9 @@ model Business {
   features              BusinessFeature[]
   syncroCreditAds       SyncroCreditAd[]
   loanOffers            LoanOffer[]
+  treasuryAccounts      TreasuryAccount[]
+  treasuryTransactions  TreasuryTransaction[]
+  accountingPeriodCloses AccountingPeriodClose[]
 }
 
 model Conversation {
@@ -279,6 +282,8 @@ model Branch {
   syncroShopProducts    Product[]              @relation("SyncroShopBranch")
   shopOrderItems        ShopOrderItem[]
   financeMovements      FinanceMovement[]
+  treasuryAccounts      TreasuryAccount[]
+  treasuryTransactions  TreasuryTransaction[]
 
   @@unique([businessId, name])
 }
@@ -685,18 +690,24 @@ model Shift {
 }
 
 model AccountingEntry {
-  id          String    @id @default(uuid())
-  description String
-  type        EntryType
-  amount      Float
-  category    String?
-  saleId      String?   @unique
-  branchId    String?
-  userId      String
-  createdAt   DateTime  @default(now())
-  branch      Branch?   @relation(fields: [branchId], references: [id])
-  sale        Sale?     @relation(fields: [saleId], references: [id])
-  user        User      @relation(fields: [userId], references: [id])
+  id             String    @id @default(uuid())
+  description    String
+  type           EntryType
+  amount         Float
+  category       String?
+  saleId         String?   @unique
+  branchId       String?
+  userId         String
+  businessId     String?
+  currency       String?   @default("USD")
+  amountCurrency Float?
+  exchangeRate   Float?    @default(1)
+  /// OPERATING | SALE_INCOME | SALE_RETURN | INVENTORY_ASSET | SHRINKAGE | DEBT_PAYMENT | EQUITY | TAX
+  nature         String?
+  createdAt      DateTime  @default(now())
+  branch         Branch?   @relation(fields: [branchId], references: [id])
+  sale           Sale?     @relation(fields: [saleId], references: [id])
+  user           User      @relation(fields: [userId], references: [id])
 }
 
 model SupplierProduct {
@@ -764,6 +775,10 @@ model SupplierInvoice {
   id              String                   @id @default(uuid())
   supplierId      String
   purchaseOrderId String?
+  invoiceNumber   String?
+  controlNumber   String?
+  receiptUrl      String?
+  notes           String?
   total           Float
   balance         Float
   dueDate         DateTime
@@ -776,14 +791,19 @@ model SupplierInvoice {
 }
 
 model SupplierPayment {
-  id              String                   @id @default(uuid())
-  supplierId      String
-  amount          Float
-  method          PaymentMethod
-  reference       String?
-  createdAt       DateTime                 @default(now())
-  invoicePayments SupplierInvoicePayment[]
-  supplier        Supplier                 @relation(fields: [supplierId], references: [id])
+  id                String                   @id @default(uuid())
+  supplierId        String
+  amount            Float
+  method            PaymentMethod
+  reference         String?
+  treasuryAccountId String?
+  branchId          String?
+  currency          String?                  @default("USD")
+  amountCurrency    Float?
+  exchangeRate      Float?                   @default(1)
+  createdAt         DateTime                 @default(now())
+  invoicePayments   SupplierInvoicePayment[]
+  supplier          Supplier                 @relation(fields: [supplierId], references: [id])
 }
 
 model SupplierInvoicePayment {
@@ -2276,6 +2296,12 @@ model FinanceMovement {
   source            String    @default("DASHBOARD")
   shiftId           String?
   accountingEntryId String?
+  treasuryAccountId String?
+  supplierId        String?
+  invoiceNumber     String?
+  controlNumber     String?
+  taxBaseUsd        Float?
+  taxAmountUsd      Float?
   /// Supervisor who authorized it with the PIN (over the staff limit or a protected category)
   authorizedBy      String?
   /// ACTIVE or VOIDED
@@ -2292,6 +2318,85 @@ model FinanceMovement {
 
   @@index([businessId, branchId, occurredAt], map: "FinanceMovement_branch_day_idx")
   @@index([shiftId], map: "FinanceMovement_shift_idx")
+}
+
+/// Real cash drawers, bank accounts, POS clearing accounts and digital wallets
+model TreasuryAccount {
+  id               String                @id @default(uuid())
+  businessId       String
+  branchId         String?
+  name             String
+  /// CASH_DRAWER | BANK | POS_CARD | DIGITAL_WALLET | OTHER
+  type             String                @default("BANK")
+  /// USD | VES | EUR | COP
+  currency         String                @default("USD")
+  openingBalance   Float                 @default(0)
+  currentBalance   Float                 @default(0)
+  /// Auto-mapped POS PaymentMethod: CASH | CARD | TRANSFER | PAGO_MOVIL | BINANCE | ZINLI | PAYPAL
+  defaultForMethod String?
+  isActive         Boolean               @default(true)
+  notes            String?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  business         Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch           Branch?               @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  transactions     TreasuryTransaction[]
+
+  @@index([businessId, isActive], map: "TreasuryAccount_business_idx")
+}
+
+/// Ledger of inflows, outflows and internal transfers without double-counting revenue/expense
+model TreasuryTransaction {
+  id              String          @id @default(uuid())
+  businessId      String
+  branchId        String?
+  accountId       String
+  /// IN | OUT | TRANSFER_IN | TRANSFER_OUT | OPENING | ADJUSTMENT
+  type            String
+  amountUsd       Float
+  amountCurrency  Float
+  currency        String          @default("USD")
+  exchangeRate    Float           @default(1)
+  /// POS_SALE | SALE_RETURN | FINANCE_MOVEMENT | SUPPLIER_PAYMENT | CLIENT_PAYMENT | TRANSFER | OPENING | MANUAL
+  source          String          @default("MANUAL")
+  category        String?
+  referenceId     String?
+  transferGroupId String?
+  description     String
+  userId          String?
+  occurredAt      DateTime        @default(now())
+  createdAt       DateTime        @default(now())
+  business        Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch          Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  account         TreasuryAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, occurredAt], map: "TreasuryTx_business_date_idx")
+  @@index([accountId, occurredAt], map: "TreasuryTx_account_date_idx")
+  @@index([transferGroupId], map: "TreasuryTx_transfer_idx")
+}
+
+/// Monthly accounting close / lock preventing retroactive edits to closed fiscal periods
+model AccountingPeriodClose {
+  id           String    @id @default(uuid())
+  businessId   String
+  branchId     String?
+  year         Int
+  month        Int
+  periodKey    String
+  status       String    @default("CLOSED")
+  closedById   String
+  closedByName String?
+  notes        String?
+  reopenedBy   String?
+  reopenReason String?
+  reopenedAt   DateTime?
+  snapshot     Json?
+  closedAt     DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  business     Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, periodKey], map: "AccountingPeriodClose_biz_key")
 }
 
 /// A payment of the business's Syncro subscription, recorded by the Syncro team
