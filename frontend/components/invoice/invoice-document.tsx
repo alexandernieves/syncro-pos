@@ -22,15 +22,31 @@ type InvoiceDocumentProps = {
 const money = (n: number) => `$${n.toFixed(2)}`;
 const bs = (n: number) => `Bs ${n.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+function accentContrastVars(hex: string): { onAccent: string; accentInk: string } {
+  const m = String(hex || "").trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return { onAccent: "#fff", accentInk: hex };
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (lum > 0.62) {
+    // Bright golds / creams stay rich and legible on white invoice paper and dark-inked inside colored bands
+    const mix = (c: number) => Math.max(0, Math.round(c * 0.62)).toString(16).padStart(2, "0");
+    return { onAccent: "#16140F", accentInk: `#${mix(r)}${mix(g)}${mix(b)}` };
+  }
+  return { onAccent: "#fff", accentInk: hex };
+}
+
 const CSS = `
-.syi { --a: var(--syi-accent, #E4572E); color: #111; background: #fff; font-size: 11px; line-height: 1.4; width: 100%; text-align: left; }
+.syi { --a: var(--syi-accent, #E4572E); --oa: var(--syi-on-accent, #fff); --ai: var(--syi-accent-ink, var(--a)); color: #111; background: #fff; font-size: 11px; line-height: 1.4; width: 100%; text-align: left; }
 .syi * { box-sizing: border-box; margin: 0; padding: 0; }
 .syi.syi-f-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .syi.syi-f-sans { font-family: Inter, "Helvetica Neue", Arial, sans-serif; }
 .syi.syi-f-serif { font-family: Georgia, "Times New Roman", serif; }
 .syi.syi-p-58 { font-size: 10px; }
 .syi.syi-p-a4 { font-size: 12px; }
-.syi.syi-ink-thermal { --a: #000; }
+.syi.syi-ink-thermal { --a: #000; --oa: #fff; --ai: #000; }
 .syi.syi-ink-thermal img { filter: grayscale(1) contrast(1.2); }
 .syi section + section { margin-top: 8px; }
 .syi .c { text-align: center; }
@@ -57,10 +73,10 @@ const CSS = `
 
 /* Moderna */
 .syi-t-modern .name { font-size: 1.45em; }
-.syi-t-modern .band { background: var(--a); color: #fff; border-radius: 6px; padding: 4px 8px; text-align: center; font-weight: 800; margin-top: 6px; }
+.syi-t-modern .band { background: var(--a); color: var(--oa); border-radius: 6px; padding: 4px 8px; text-align: center; font-weight: 800; margin-top: 6px; }
 .syi-t-modern .hr { border-top: 1px solid #ddd; }
 .syi-t-modern .totalbox { border: 2px solid var(--a); border-radius: 8px; padding: 6px 8px; margin-top: 6px; }
-.syi-t-modern .totalbox .total { color: var(--a); }
+.syi-t-modern .totalbox .total { color: var(--ai); }
 
 /* Minimalista */
 .syi-t-minimal .hr { border-top: 1px solid #ccc; }
@@ -76,10 +92,10 @@ const CSS = `
 .syi-t-letter .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .syi-t-letter .head .logo { margin: 0 0 6px; }
 .syi-t-letter .docbox { text-align: right; }
-.syi-t-letter .docbox .title { font-size: 1.6em; color: var(--a); }
+.syi-t-letter .docbox .title { font-size: 1.6em; color: var(--ai); }
 .syi-t-letter .card { border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; }
-.syi-t-letter .label { font-size: .8em; font-weight: 700; color: var(--a); text-transform: none; margin-bottom: 2px; }
-.syi-t-letter table thead th { background: var(--a); color: #fff; }
+.syi-t-letter .label { font-size: .8em; font-weight: 700; color: var(--ai); text-transform: none; margin-bottom: 2px; }
+.syi-t-letter table thead th { background: var(--a); color: var(--oa); }
 .syi-t-letter table tbody tr:nth-child(even) td { background: #f6f6f6; }
 .syi-t-letter .totals { margin-left: auto; width: 45%; min-width: 220px; }
 .syi-t-letter .totals .total { border-top: 2px solid var(--a); padding-top: 4px; margin-top: 4px; }
@@ -329,11 +345,17 @@ export function InvoiceDocument({ data, design, business, ink = "color" }: Invoi
     },
   };
 
+  const { onAccent, accentInk } = accentContrastVars(design.accentColor);
+
   return (
     <div
       data-paper
       className={`syi syi-t-${tpl} syi-p-${design.paper} syi-f-${design.font} syi-ink-${ink}`}
-      style={{ ["--syi-accent" as string]: design.accentColor }}
+      style={{
+        ["--syi-accent" as string]: design.accentColor,
+        ["--syi-on-accent" as string]: onAccent,
+        ["--syi-accent-ink" as string]: accentInk,
+      }}
     >
       <style>{CSS}</style>
       {design.sections

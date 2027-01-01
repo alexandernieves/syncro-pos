@@ -27,6 +27,7 @@ import {
 import { printInvoice, resolveInvoiceBusiness } from "@/lib/invoice/render";
 import { sampleInvoice } from "@/lib/invoice/sample";
 import { InvoiceDocument, qrValue, type InvoiceInk } from "@/components/invoice/invoice-document";
+import { useSyncroTheme } from "@/components/theme-sync";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -100,6 +101,7 @@ function Block({ title, description, children }: { title: string; description?: 
 
 /** Configuración → Factura: pick a template and customize the invoice, with a live preview. */
 export function InvoiceDesigner() {
+  const { theme: activeTheme } = useSyncroTheme();
   const [settings, setSettings] = useState<any>(null);
   const [design, setDesign] = useState<InvoiceDesign | null>(null);
   const [savedJson, setSavedJson] = useState("");
@@ -262,7 +264,7 @@ export function InvoiceDesigner() {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label className="text-xs">Color principal</Label>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {COLORS.map((c) => (
                     <button
                       key={c}
@@ -278,6 +280,26 @@ export function InvoiceDesigner() {
                   </label>
                 </div>
               </div>
+              {!!activeTheme.invoiceColors?.length && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
+                  <Label className="text-xs text-muted-foreground">Colores del tema ({activeTheme.name})</Label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeTheme.invoiceColors.map(({ label, color }) => (
+                      <button
+                        key={color}
+                        type="button"
+                        onClick={() => set({ accentColor: color })}
+                        className={cn(
+                          "size-6 rounded-full border-2 border-background shadow-sm ring-1 ring-white/15 transition-transform hover:scale-105",
+                          design.accentColor.toLowerCase() === color.toLowerCase() && "ring-2 ring-primary",
+                        )}
+                        style={{ background: color }}
+                        title={`${label} (${color})`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </Block>
 
