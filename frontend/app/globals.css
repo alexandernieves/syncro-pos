@@ -22,7 +22,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-sans-ui: var(--font-quicksand), system-ui, -apple-system, sans-serif;
   --font-mono: var(--font-geist-mono);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -97,6 +97,12 @@
   --input: #E5E1D9;
   --ring: #F26B3A;
 
+  /* Jerarquía visual global (3 escalones de superficie + elevación por tema) */
+  --surface-elevated: color-mix(in oklab, var(--primary) 4.5%, var(--card));
+  --surface-inset: color-mix(in oklab, var(--muted) 72%, var(--background));
+  --card-shadow: 0 1px 2px rgba(26, 24, 21, 0.04), 0 4px 12px rgba(26, 24, 21, 0.025);
+  --card-shadow-hero: 0 2px 6px rgba(26, 24, 21, 0.05), 0 10px 26px color-mix(in oklab, var(--primary) 8%, transparent);
+
   --chart-1: #F26B3A;
   --chart-2: #3B9AE8;
   --chart-3: #2FB36D;
@@ -142,6 +148,10 @@ html[data-syncro-theme="oscuro"] {
   --border: #35322D;
   --input: #3A3631;
   --ring: #F26B3A;
+  --surface-elevated: color-mix(in oklab, var(--primary) 7%, #252320);
+  --surface-inset: #1C1A18;
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --card-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 22px rgba(0, 0, 0, 0.42);
 
   --chart-1: #F26B3A;
   --chart-2: #4FA7EE;
@@ -166,22 +176,26 @@ html[data-syncro-theme="atardecer"] {
   --shell: #25221F;
   --background: #2D2A26;
   --foreground: #F2EEE7;
-  --card: #35312D;
+  --card: #37332F;
   --card-foreground: #F2EEE7;
-  --popover: #3A3631;
+  --popover: #3E3934;
   --popover-foreground: #F2EEE7;
   --primary: #EA6838;
   --primary-foreground: #FFFFFF;
-  --secondary: #3D3934;
+  --secondary: #3F3B36;
   --secondary-foreground: #F2EEE7;
-  --muted: #3D3934;
-  --muted-foreground: #B5AEA2;
-  --accent: #443F39;
+  --muted: #3F3B36;
+  --muted-foreground: #BCB5A8;
+  --accent: #47423C;
   --accent-foreground: #F2EEE7;
   --destructive: #E5574A;
-  --border: #4A453F;
-  --input: #504A43;
+  --border: #524C45;
+  --input: #575049;
   --ring: #EA6838;
+  --surface-elevated: color-mix(in oklab, var(--primary) 7%, #3B3732);
+  --surface-inset: #292622;
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 2px 8px rgba(0, 0, 0, 0.22);
+  --card-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 6px 22px rgba(0, 0, 0, 0.34);
 
   --chart-1: #EA6838;
   --chart-2: #5BAEF0;
@@ -388,7 +402,8 @@ html[data-mode="dark"] img[src="/syncro.png"] {
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
   /* Hide number input spinners/arrows */
   input[type="number"]::-webkit-inner-spin-button,
@@ -402,6 +417,18 @@ html[data-mode="dark"] img[src="/syncro.png"] {
 }
 
 @layer utilities {
+  .ui-page-title {
+    @apply text-2xl font-bold tracking-[-0.02em] text-foreground leading-tight;
+  }
+  .ui-section-title {
+    @apply text-base font-semibold tracking-[-0.01em] text-foreground leading-snug;
+  }
+  .ui-kpi-value {
+    @apply text-2xl sm:text-3xl font-bold tracking-[-0.025em] tabular-nums leading-none;
+  }
+  .ui-meta {
+    @apply text-xs font-medium text-muted-foreground leading-normal;
+  }
   [data-slot="collapsible-content"] {
     overflow: hidden;
   }
@@ -440,7 +467,7 @@ body {
 }
 
 :root {
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --header-height: calc(var(--spacing) * 12 + 1px);
 }
 

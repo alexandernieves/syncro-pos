@@ -508,24 +508,24 @@ export default function AccountingPage() {
         </div>
       </div>
       
-      {/* 💰 MÉTRICAS CLAVE (Modo CEO) */}
+      {/* KPIs Contables con jerarquía clara por tema (protagonista en primary, métricas operativas neutras) */}
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
           
-          {/* 1. VENTAS TOTALES */}
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          {/* 1. VENTAS TOTALES (Hero KPI) */}
+          <Card tier="hero" className="@container/card">
             <CardHeader>
-              <CardDescription>Ventas brutas</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl text-emerald-600">
+              <CardDescription className="text-xs font-medium text-primary">Ventas brutas</CardDescription>
+              <CardTitle className="ui-kpi-value text-primary mt-1">
                 ${(stats?.revenue.totalSales || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-emerald-500/20 text-emerald-600 bg-emerald-500/5">
+                <Badge variant="outline" className="gap-1 border-primary/25 text-primary bg-primary/10">
                   <IconCash size={12} /> Ventas
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-               <div className="line-clamp-1 flex gap-2 font-medium">
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+               <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
                  Total de {stats?.revenue.totalTickets || 0} transacciones
                </div>
                <div className="text-muted-foreground">
@@ -535,66 +535,66 @@ export default function AccountingPage() {
           </Card>
 
           {/* 2. MARGEN BRUTO */}
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription>Margen bruto (utilidad)</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl text-blue-600">
+              <CardDescription className="text-xs font-medium">Margen bruto (utilidad)</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 ${(stats?.profitability.grossMargin || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-blue-500/20 text-blue-600 bg-blue-500/5">
+                <Badge variant="outline" className="gap-1 text-muted-foreground">
                   <IconTrendingUp size={12} /> Rentabilidad
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-               <div className="line-clamp-1 flex gap-2 font-medium text-blue-600">
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+               <div className="line-clamp-1 flex gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
                  {(stats?.profitability.grossMarginPercentage || 0).toFixed(1)}% de rendimiento
                </div>
                <div className="text-muted-foreground">
-                 Beneficio por producto
+                 Beneficio sobre costo
                </div>
             </CardFooter>
           </Card>
 
           {/* 3. TICKET PROMEDIO / UPT */}
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription>Ticket promedio</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl text-purple-600">
+              <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 ${(stats?.revenue.ticketPromedio || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-purple-500/20 text-purple-600 bg-purple-500/5">
+                <Badge variant="outline" className="gap-1 text-muted-foreground">
                   <IconTicket size={12} /> Eficacia
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-               <div className="line-clamp-1 flex gap-2 font-medium">
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+               <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
                  {(stats?.revenue.upt || 0).toFixed(1)} productos por compra
                </div>
                <div className="text-muted-foreground">
-                 Métrica upt actual
+                 Métrica UPT actual
                </div>
             </CardFooter>
           </Card>
 
           {/* 4. INVENTARIO VALORIZADO */}
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription>Valor de inventario (costo)</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl text-amber-600">
+              <CardDescription className="text-xs font-medium">Valor de inventario (costo)</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 ${(stats?.inventory.totalValue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-amber-500/20 text-amber-600 bg-amber-500/5">
+                <Badge variant="outline" className="gap-1 text-muted-foreground">
                   <IconStack2 size={12} /> Patrimonio
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-               <div className="line-clamp-1 flex gap-2 font-medium">
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+               <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
                  Inversión en mercancía
                </div>
                <div className="text-muted-foreground">
@@ -614,10 +614,10 @@ export default function AccountingPage() {
 
           {/* Margen Operativo & Cash Flow */}
           <div className="flex flex-col gap-6">
-             <Card className="border-none shadow-sm bg-primary/5">
+             <Card tier="hero">
                 <CardHeader className="pb-2 text-center">
-                   <CardDescription className="text-[10px] font-black text-primary">Ganancia neta final (utilidad)</CardDescription>
-                   <CardTitle className="text-4xl font-black text-primary">${(stats?.profitability.netProfit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</CardTitle>
+                   <CardDescription className="text-xs font-semibold text-primary">Ganancia neta final (utilidad)</CardDescription>
+                   <CardTitle className="text-3xl sm:text-4xl font-bold tracking-[-0.03em] tabular-nums text-primary mt-1">${(stats?.profitability.netProfit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</CardTitle>
                 </CardHeader>
                 <CardContent className="pb-6">
                    <div className="space-y-3">

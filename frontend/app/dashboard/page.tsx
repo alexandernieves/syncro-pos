@@ -378,52 +378,52 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
               )}
             </div>
             <div className="space-y-1 text-right">
-              <span className="text-zinc-500 text-[10px] font-bold">Fecha y hora</span>
-              <div className="font-semibold text-zinc-300">
+              <span className="text-muted-foreground text-xs font-medium">Fecha y hora</span>
+              <div className="font-semibold text-foreground">
                 {selectedSale && format(new Date(selectedSale.date), "dd 'de' MMMM 'de' yyyy, hh:mm a", { locale: es })}
               </div>
-              <div className="text-zinc-500 text-[10px] font-bold">Sucursal: {selectedSale?.branch || "N/A"}</div>
+              <div className="text-muted-foreground text-xs">Sucursal: {selectedSale?.branch || "N/A"}</div>
             </div>
           </div>
 
           {/* Products List */}
           <div className="py-4 space-y-3">
-            <span className="text-zinc-500 text-[10px] font-bold">Productos comprados</span>
-            <div className="rounded-xl border border-[#79716b]/10 overflow-hidden max-h-48 overflow-y-auto">
+            <span className="text-muted-foreground text-xs font-semibold">Productos comprados</span>
+            <div className="rounded-xl border border-border overflow-hidden max-h-48 overflow-y-auto">
               <Table>
-                <TableHeader className="bg-muted/30">
-                  <TableRow className="hover:bg-transparent border-[#79716b]/10">
-                    <TableHead className="h-8 text-[9px] font-bold text-zinc-400">Producto</TableHead>
-                    <TableHead className="h-8 text-center text-[9px] font-bold text-zinc-400 w-[60px]">Cant.</TableHead>
-                    <TableHead className="h-8 text-right text-[9px] font-bold text-zinc-400 w-[85px]">P. Unit</TableHead>
-                    <TableHead className="h-8 text-right text-[9px] font-bold text-zinc-400 w-[90px]">Subtotal</TableHead>
+                <TableHeader className="bg-muted/40">
+                  <TableRow className="hover:bg-transparent border-border">
+                    <TableHead className="h-9 text-xs font-semibold text-muted-foreground">Producto</TableHead>
+                    <TableHead className="h-9 text-center text-xs font-semibold text-muted-foreground w-[65px]">Cant.</TableHead>
+                    <TableHead className="h-9 text-right text-xs font-semibold text-muted-foreground w-[90px]">P. Unit</TableHead>
+                    <TableHead className="h-9 text-right text-xs font-semibold text-muted-foreground w-[95px]">Subtotal</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {!selectedSale?.items || selectedSale.items.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-16 text-center text-xs text-zinc-500 italic">
+                      <TableCell colSpan={4} className="h-16 text-center text-xs text-muted-foreground italic">
                         No hay productos registrados en esta venta
                       </TableCell>
                     </TableRow>
                   ) : (
                     selectedSale.items.map((item: any, idx: number) => (
-                      <TableRow key={idx} className="hover:bg-muted/10 border-[#79716b]/5">
-                        <TableCell className="py-2 text-xs font-semibold text-zinc-200">
+                      <TableRow key={idx} className="hover:bg-muted/20 border-border/60">
+                        <TableCell className="py-2 text-xs font-semibold text-foreground">
                           {item.name}
                           {item.variantName && (
-                            <span className="block text-[9px] font-normal text-zinc-500">
+                            <span className="block text-[11px] font-normal text-muted-foreground">
                               Variante: {item.variantName}
                             </span>
                           )}
                         </TableCell>
-                        <TableCell className="py-2 text-center text-xs text-zinc-300 font-mono">
+                        <TableCell className="py-2 text-center text-xs text-muted-foreground font-mono tabular-nums">
                           {item.quantity}
                         </TableCell>
-                        <TableCell className="py-2 text-right text-xs text-zinc-300 font-mono">
+                        <TableCell className="py-2 text-right text-xs text-muted-foreground font-mono tabular-nums">
                           {formatPrice(item.price)}
                         </TableCell>
-                        <TableCell className="py-2 text-right text-xs font-bold text-white font-mono">
+                        <TableCell className="py-2 text-right text-xs font-bold text-foreground font-mono tabular-nums">
                           {formatPrice(item.subtotal)}
                         </TableCell>
                       </TableRow>
@@ -435,14 +435,14 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
           </div>
 
           {/* Payment & Totals */}
-          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[#79716b]/10">
+          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-border">
             <div className="space-y-2">
-              <span className="text-zinc-500 text-[10px] font-bold block">Método de pago</span>
+              <span className="text-muted-foreground text-xs font-semibold block">Método de pago</span>
               <div className="space-y-1">
                 {selectedSale?.payments && selectedSale.payments.length > 0 ? (
                   selectedSale.payments.map((p: any, idx: number) => (
-                    <div key={idx} className="flex items-center justify-between text-xs p-1.5 rounded-lg bg-muted/20 border border-[#79716b]/5">
-                      <span className="text-zinc-400 font-medium">
+                    <div key={idx} className="flex items-center justify-between text-xs p-2 rounded-lg bg-muted/40 border border-border/60">
+                      <span className="text-muted-foreground font-medium">
                         {p.method === "CASH" ? "Efectivo" :
                          p.method === "CARD" ? "Tarjeta / punto" :
                          p.method === "TRANSFER" ? "Transferencia" :
@@ -453,49 +453,49 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
                          p.method === "ZINLI" ? "Zinli" :
                          p.method === "PAYPAL" ? "PayPal" : p.method}
                       </span>
-                      <span className="font-bold text-white font-mono">{formatPrice(p.amount)}</span>
+                      <span className="font-bold text-foreground font-mono tabular-nums">{formatPrice(p.amount)}</span>
                     </div>
                   ))
                 ) : (
-                  <span className="text-xs text-zinc-500 italic">No especificado</span>
+                  <span className="text-xs text-muted-foreground italic">No especificado</span>
                 )}
               </div>
             </div>
 
             <div className="space-y-1.5 text-right text-xs">
-              <div className="flex justify-between text-zinc-500">
+              <div className="flex justify-between text-muted-foreground">
                 <span>Subtotal:</span>
-                <span className="font-mono text-zinc-300">{formatPrice(selectedSale?.subtotal || 0)}</span>
+                <span className="font-mono text-foreground tabular-nums">{formatPrice(selectedSale?.subtotal || 0)}</span>
               </div>
-              <div className="flex justify-between text-zinc-500">
+              <div className="flex justify-between text-muted-foreground">
                 <span>IVA:</span>
-                <span className="font-mono text-zinc-300">{formatPrice(selectedSale?.taxAmount || 0)}</span>
+                <span className="font-mono text-foreground tabular-nums">{formatPrice(selectedSale?.taxAmount || 0)}</span>
               </div>
               {selectedSale?.discountAmt > 0 && (
-                <div className="flex justify-between text-rose-400">
+                <div className="flex justify-between text-rose-500">
                   <span>Descuento:</span>
-                  <span className="font-mono">-{formatPrice(selectedSale.discountAmt)}</span>
+                  <span className="font-mono tabular-nums">-{formatPrice(selectedSale.discountAmt)}</span>
                 </div>
               )}
-              <div className="flex justify-between border-t border-[#79716b]/10 pt-2 text-sm font-black">
-                <span className="text-zinc-300">TOTAL:</span>
-                <span className="text-emerald-400 font-mono text-lg">{formatPrice(selectedSale?.total || 0)}</span>
+              <div className="flex justify-between border-t border-border pt-2 text-sm font-bold">
+                <span className="text-foreground">TOTAL:</span>
+                <span className="text-primary font-mono text-lg tabular-nums">{formatPrice(selectedSale?.total || 0)}</span>
               </div>
             </div>
           </div>
 
           {/* Other Purchases Section */}
           {selectedSale?.clientId && (
-            <div className="py-4 border-t border-[#79716b]/10 space-y-2.5">
-              <span className="text-zinc-500 text-[10px] font-bold block">
+            <div className="py-4 border-t border-border space-y-2.5">
+              <span className="text-muted-foreground text-xs font-semibold block">
                 Historial de compras del cliente ({clientHistory.length})
               </span>
               {loadingHistory ? (
-                <div className="text-[11px] text-zinc-500 animate-pulse">Cargando historial...</div>
+                <div className="text-xs text-muted-foreground animate-pulse">Cargando historial...</div>
               ) : clientHistory.length <= 1 ? (
-                <div className="text-[11px] text-zinc-500 italic">No se registran otras compras para este cliente.</div>
+                <div className="text-xs text-muted-foreground italic">No se registran otras compras para este cliente.</div>
               ) : (
-                <div className="flex flex-col gap-2 max-h-44 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent">
+                <div className="flex flex-col gap-2 max-h-44 overflow-y-auto pr-1">
                   {clientHistory.map((histSale) => {
                     const isCurrent = histSale.id === selectedSale.id;
                     const dateFormatted = format(new Date(histSale.date), "dd 'de' MMMM 'de' yyyy, hh:mm a", { locale: es });
@@ -504,14 +504,14 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
                         key={histSale.id}
                         onClick={() => setSelectedSale(histSale)}
                         className={cn(
-                          "w-full text-left px-3.5 py-2.5 rounded-xl border text-[11px] font-bold transition-all tracking-tight cursor-pointer flex items-center justify-between",
+                          "w-full text-left px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all tracking-tight cursor-pointer flex items-center justify-between",
                           isCurrent
-                            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
-                            : "bg-[#121110]/60 border-[#79716b]/20 hover:border-zinc-500 text-zinc-400 hover:text-white"
+                            ? "bg-primary/10 border-primary/40 text-primary"
+                            : "bg-card border-border hover:border-primary/40 text-muted-foreground hover:text-foreground"
                         )}
                       >
                         <span className="truncate font-semibold">{dateFormatted}</span>
-                        <span className="font-black text-right min-w-[75px]">{formatPrice(histSale.total)}</span>
+                        <span className="font-bold text-right min-w-[75px] tabular-nums">{formatPrice(histSale.total)}</span>
                       </button>
                     );
                   })}
@@ -524,12 +524,12 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
 
       {/* Reusable Platform Pagination Footer */}
       {filteredSales.length > 0 && (
-        <div className="flex items-center justify-between px-4 py-3 text-xs text-muted-foreground bg-card/40 border border-[#79716b]/10 rounded-xl shadow-xs font-sans">
-          <span>{filteredSales.length} venta{filteredSales.length !== 1 ? 's' : ''} en total</span>
-          <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs text-muted-foreground bg-card border border-border rounded-xl shadow-[var(--card-shadow)] font-sans">
+          <span className="font-medium">{filteredSales.length} venta{filteredSales.length !== 1 ? 's' : ''} en total</span>
+          <div className="flex items-center gap-4 sm:gap-6">
             {/* Rows per page selector */}
             <div className="flex items-center gap-2">
-              <span className="text-[11px] text-muted-foreground">Filas por página</span>
+              <span className="text-xs text-muted-foreground">Filas por página</span>
               <Select
                 value={`${pageSize}`}
                 onValueChange={(value) => {
@@ -537,12 +537,12 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
                   setCurrentPage(1);
                 }}
               >
-                <SelectTrigger size="sm" className="w-16 h-8 bg-card border-[#79716b]/20 text-white font-medium text-xs rounded-lg" id="rows-per-page">
+                <SelectTrigger size="sm" className="w-16 h-8 bg-card border-border text-foreground font-medium text-xs rounded-lg" id="rows-per-page">
                   <SelectValue placeholder={pageSize} />
                 </SelectTrigger>
-                <SelectContent side="top" className="bg-[#121110] border-[#79716b]/20 text-white">
+                <SelectContent side="top" className="bg-popover border-border text-popover-foreground">
                   {[5, 10, 20, 50].map((size) => (
-                    <SelectItem key={size} value={`${size}`} className="hover:bg-emerald-500/20 focus:bg-emerald-500/20 text-xs">
+                    <SelectItem key={size} value={`${size}`} className="text-xs">
                       {size}
                     </SelectItem>
                   ))}
@@ -550,12 +550,12 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
               </Select>
             </div>
             {/* Page info */}
-            <span className="font-semibold text-white/90 text-xs">Página {currentPage} de {totalPages}</span>
+            <span className="font-semibold text-foreground text-xs">Página {currentPage} de {totalPages}</span>
             {/* Nav buttons */}
             <div className="flex items-center gap-1.5">
               <Button
                 variant="outline"
-                className="size-8 p-0 border-[#79716b]/20 bg-muted/20 hover:bg-muted/60 text-white disabled:opacity-30 rounded-lg transition-all"
+                className="size-8 p-0 rounded-lg"
                 onClick={() => setCurrentPage(1)}
                 disabled={currentPage === 1}
                 title="Primera página"
@@ -564,7 +564,7 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
               </Button>
               <Button
                 variant="outline"
-                className="size-8 p-0 border-[#79716b]/20 bg-muted/20 hover:bg-muted/60 text-white disabled:opacity-30 rounded-lg transition-all"
+                className="size-8 p-0 rounded-lg"
                 onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                 disabled={currentPage === 1}
                 title="Anterior"
@@ -573,7 +573,7 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
               </Button>
               <Button
                 variant="outline"
-                className="size-8 p-0 border-[#79716b]/20 bg-muted/20 hover:bg-muted/60 text-white disabled:opacity-30 rounded-lg transition-all"
+                className="size-8 p-0 rounded-lg"
                 onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                 disabled={currentPage === totalPages}
                 title="Siguiente"
@@ -582,7 +582,7 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
               </Button>
               <Button
                 variant="outline"
-                className="size-8 p-0 border-[#79716b]/20 bg-muted/20 hover:bg-muted/60 text-white disabled:opacity-30 rounded-lg transition-all"
+                className="size-8 p-0 rounded-lg"
                 onClick={() => setCurrentPage(totalPages)}
                 disabled={currentPage === totalPages}
                 title="Última página"
@@ -719,28 +719,27 @@ export default function Page() {
   return (
     <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 font-sans">
       
-      {/* Premium Dashboard Metrics */}
+      {/* Hero + Operational Dashboard Metrics (uniform hierarchy across all themes) */}
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+        <Card tier="hero" className="@container/card">
           <CardHeader>
-            <CardDescription>Ingresos totales</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+            <CardDescription className="text-xs font-medium text-primary">Ingresos totales</CardDescription>
+            <CardTitle className="ui-kpi-value text-primary mt-1">
               {formatPrice(stats?.revenue || 0)}
               {currency === "USD" && (
-                <div className="text-xs text-muted-foreground font-medium mt-0.5">
-                  Bs {( (stats?.revenue || 0) * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2 })}
+                <div className="text-xs text-muted-foreground font-medium mt-1.5">
+                  Bs {((stats?.revenue || 0) * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2 })}
                 </div>
               )}
             </CardTitle>
             <CardAction>
-              <Badge variant="outline" className="gap-1 opacity-0">
-                <IconTrendingUp className="size-3 text-muted-foreground" />
-                +0%
-              </Badge>
+              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                <IconCash size={18} />
+              </span>
             </CardAction>
           </CardHeader>
-          <CardFooter className="flex-col items-start gap-1.5 text-sm">
-            <div className="line-clamp-1 flex gap-2 font-medium">
+          <CardFooter className="flex-col items-start gap-1 text-xs">
+            <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
               Actividad del negocio
             </div>
             <div className="text-muted-foreground">
@@ -749,18 +748,20 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+        <Card className="@container/card">
           <CardHeader>
-            <CardDescription>Ventas (órdenes)</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+            <CardDescription className="text-xs font-medium">Ventas (órdenes)</CardDescription>
+            <CardTitle className="ui-kpi-value text-foreground mt-1">
               {stats?.salesCount}
             </CardTitle>
             <CardAction>
-              <IconShoppingCart size={20} className="text-foreground/30" />
+              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <IconShoppingCart size={18} />
+              </span>
             </CardAction>
           </CardHeader>
-          <CardFooter className="flex-col items-start gap-1.5 text-sm">
-            <div className="line-clamp-1 flex gap-2 font-medium">
+          <CardFooter className="flex-col items-start gap-1 text-xs">
+            <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
               Procesamiento de órdenes
             </div>
             <div className="text-muted-foreground">
@@ -769,18 +770,20 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+        <Card className="@container/card">
           <CardHeader>
-            <CardDescription>Total clientes</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl text-primary font-black">
+            <CardDescription className="text-xs font-medium">Total clientes</CardDescription>
+            <CardTitle className="ui-kpi-value text-foreground mt-1">
               {stats?.clientsCount}
             </CardTitle>
             <CardAction>
-              <IconUsers size={20} className="text-primary/30" />
+              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <IconUsers size={18} />
+              </span>
             </CardAction>
           </CardHeader>
-          <CardFooter className="flex-col items-start gap-1.5 text-sm">
-            <div className="line-clamp-1 flex gap-2 font-medium">
+          <CardFooter className="flex-col items-start gap-1 text-xs">
+            <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
               Base de datos de clientes
             </div>
             <div className="text-muted-foreground">
@@ -789,18 +792,20 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+        <Card className="@container/card">
           <CardHeader>
-            <CardDescription>Productos en almacén</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl text-orange-600">
+            <CardDescription className="text-xs font-medium">Productos en almacén</CardDescription>
+            <CardTitle className="ui-kpi-value text-foreground mt-1">
               {stats?.productsCount}
             </CardTitle>
             <CardAction>
-               <IconPackage size={20} className="text-orange-500/30" />
+              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <IconPackage size={18} />
+              </span>
             </CardAction>
           </CardHeader>
-          <CardFooter className="flex-col items-start gap-1.5 text-sm">
-            <div className="line-clamp-1 flex gap-2 font-medium text-orange-600">
+          <CardFooter className="flex-col items-start gap-1 text-xs">
+            <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
               Monitoreo de stock activo
             </div>
             <div className="text-muted-foreground">
@@ -814,27 +819,27 @@ export default function Page() {
       {(stats?.settings?.showSalesGoal || stats?.settings?.showNetMargin) && (
         <div className="px-4 lg:px-6">
           <div className="flex items-center gap-2 mb-4">
-            <IconTarget size={18} className="text-blue-500" />
-            <h2 className="text-sm font-bold tracking-tight text-blue-500">Métricas clave de tu negocio</h2>
+            <IconTarget size={18} className="text-primary" />
+            <h2 className="ui-section-title">Métricas clave de tu negocio</h2>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {/* Sales Goal */}
             {stats?.settings?.showSalesGoal && (
-              <Card className="bg-gradient-to-br from-blue-500/5 to-transparent border-blue-500/20">
+              <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm font-semibold flex items-center justify-between">
                     Meta de ventas del mes
-                    <span className="text-xs font-mono text-blue-500 bg-blue-500/10 px-2 py-0.5 rounded-full">
+                    <span className="text-xs font-mono text-primary bg-primary/10 px-2.5 py-0.5 rounded-full font-bold tabular-nums">
                       {Math.min(Math.round(((stats?.monthRevenue ?? stats?.revenue ?? 0) / (stats?.settings?.salesGoal || 10000)) * 100), 100)}%
                     </span>
                   </CardTitle>
                   <CardDescription className="text-xs">Progreso hacia el objetivo de {formatPrice(stats?.settings?.salesGoal || 10000)}</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  <Progress value={Math.min(((stats?.monthRevenue ?? stats?.revenue ?? 0) / (stats?.settings?.salesGoal || 10000)) * 100, 100)} className="h-2 bg-blue-500/10" indicatorColor="bg-blue-500" />
+                  <Progress value={Math.min(((stats?.monthRevenue ?? stats?.revenue ?? 0) / (stats?.settings?.salesGoal || 10000)) * 100, 100)} className="h-2 bg-primary/10" indicatorColor="bg-primary" />
                   <div className="flex justify-between text-xs font-medium tabular-nums">
                     <span className="text-muted-foreground">{formatPrice(stats?.monthRevenue ?? stats?.revenue ?? 0)}</span>
-                    <span className="text-blue-600 font-bold">{formatPrice(stats?.settings?.salesGoal || 10000)}</span>
+                    <span className="text-primary font-bold">{formatPrice(stats?.settings?.salesGoal || 10000)}</span>
                   </div>
                 </CardContent>
               </Card>
@@ -842,11 +847,11 @@ export default function Page() {
 
             {/* Net Margin & Real Profit */}
             {stats?.settings?.showNetMargin && (
-              <Card className="bg-gradient-to-t from-primary/5 to-card border border-[#79716b]/10 shadow-xs">
+              <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm font-semibold flex items-center justify-between">
                     Margen y ganancia real (neto)
-                    <span className="text-xs font-mono text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-full font-bold">
+                    <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full font-bold tabular-nums">
                       {stats?.netMarginPercentage !== undefined ? `${stats.netMarginPercentage.toFixed(1)}%` : "0.0%"}
                     </span>
                   </CardTitle>
@@ -854,8 +859,8 @@ export default function Page() {
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="flex flex-col gap-1">
-                    <span className="text-[10px] text-muted-foreground font-semibold">Valor neto estimado</span>
-                    <span className="text-2xl font-semibold tabular-nums text-foreground tracking-tight">
+                    <span className="text-xs text-muted-foreground font-medium">Valor neto estimado</span>
+                    <span className="ui-kpi-value text-foreground">
                       {formatPrice(stats?.netProfit || 0)}
                     </span>
                     {currency === "USD" && (

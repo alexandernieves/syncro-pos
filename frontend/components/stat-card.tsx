@@ -27,17 +27,18 @@ const TONE: Record<NonNullable<StatCardProps["tone"]>, string> = {
 export function StatCard({ label, value, title, hint, icon, tone = "default", onClick, className }: StatCardProps) {
   return (
     <Card
+      tier={tone === "primary" ? "hero" : "default"}
       onClick={onClick}
-      className={cn("@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs", onClick && "cursor-pointer transition-colors hover:border-primary/40", className)}
+      className={cn("@container/card", onClick && "cursor-pointer hover:border-primary/40", className)}
     >
       <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className={cn("text-2xl font-semibold tabular-nums @[250px]/card:text-3xl", TONE[tone])}>{value}</CardTitle>
+        <CardDescription className="text-xs font-medium">{label}</CardDescription>
+        <CardTitle className={cn("text-2xl font-bold tracking-[-0.025em] tabular-nums @[250px]/card:text-3xl leading-none mt-1", TONE[tone])}>{value}</CardTitle>
         {icon && <CardAction className={cn("text-muted-foreground/60", tone !== "default" && TONE[tone])}>{icon}</CardAction>}
       </CardHeader>
       {(title || hint) && (
-        <CardFooter className="flex-col items-start gap-1.5 text-sm">
-          {title && <div className={cn("line-clamp-1 flex gap-2 font-medium", TONE[tone])}>{title}</div>}
+        <CardFooter className="flex-col items-start gap-1 text-xs">
+          {title && <div className={cn("line-clamp-1 flex gap-2 font-semibold", TONE[tone])}>{title}</div>}
           {hint && <div className="text-muted-foreground">{hint}</div>}
         </CardFooter>
       )}

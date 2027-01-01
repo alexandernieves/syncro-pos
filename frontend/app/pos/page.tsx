@@ -4449,16 +4449,16 @@ export default function POSPage() {
 
         {/* SECCIÓN DERECHA: CARRITO Y PAGO */}
         <div className={cn(
-          "w-full lg:w-[390px] xl:w-[410px] min-h-0 flex-1 lg:flex-none flex-col lg:h-full bg-[#FAF7F2] border border-[#E8E4DC] rounded-2xl overflow-hidden shadow-xs shrink-0",
+          "w-full lg:w-[390px] xl:w-[410px] min-h-0 flex-1 lg:flex-none flex-col lg:h-full bg-[var(--surface-inset)] border border-border rounded-2xl overflow-hidden shadow-[var(--card-shadow)] shrink-0",
           mobilePosTab === "cart" ? "flex" : "hidden lg:flex"
         )}>
-          <div className="p-4 border-b border-[#E8E4DC] bg-[#FAF7F2] shrink-0">
+          <div className="p-4 border-b border-border bg-card/60 shrink-0">
             <div className="flex justify-between items-start">
               <div>
-                <h2 className="text-sm font-bold text-[#16140F] flex items-center gap-2">
+                <h2 className="text-sm font-bold text-foreground flex items-center gap-2 tracking-[-0.01em]">
                   <IconShoppingCart className="text-primary size-4" /> Ticket actual
                 </h2>
-                <p className="text-xs text-[#6B665B] mt-0.5 font-medium">
+                <p className="text-xs text-muted-foreground mt-0.5 font-medium">
                   {cart.length} productos • {new Date().toLocaleDateString()}
                 </p>
               </div>
@@ -4484,12 +4484,12 @@ export default function POSPage() {
               </div>
             </div>
 
-            <Separator className="mt-3 mb-3 bg-[#E8E4DC]" />
+            <Separator className="mt-3 mb-3 bg-border" />
 
             <div className="space-y-2">
               <div className="flex justify-between items-center px-0.5">
-                <Label className="text-[10px] font-bold text-[#6B665B]">Identificación cliente</Label>
-                <button className="text-primary text-[10px] font-bold hover:underline" onClick={() => setIsQuickClientOpen(true)}>
+                <Label className="text-xs font-semibold text-muted-foreground">Identificación cliente</Label>
+                <button className="text-primary text-xs font-semibold hover:underline" onClick={() => setIsQuickClientOpen(true)}>
                   + Nuevo
                 </button>
               </div>
@@ -4499,7 +4499,7 @@ export default function POSPage() {
                   value={clientDocSearch}
                   onChange={e => setClientDocSearch(e.target.value)}
                   onKeyDown={handleClientDocSearch}
-                  className="h-9 text-xs font-semibold pr-[72px] bg-white border-[#DAD5CC] rounded-xl focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="h-9 text-xs font-semibold pr-[72px] bg-card border-border rounded-xl focus:border-primary focus:ring-2 focus:ring-primary/20"
                   disabled={searchingClient}
                 />
                 <button
@@ -4507,7 +4507,7 @@ export default function POSPage() {
                   onClick={() => void submitClientDocSearch()}
                   disabled={searchingClient || !clientDocSearch.trim()}
                   title="Buscar o añadir cliente (Enter)"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-7 items-center justify-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-bold text-primary-foreground shadow-xs transition-all hover:bg-primary/90 active:scale-[0.97] disabled:pointer-events-none disabled:bg-[#EFECE6] disabled:text-[#9A9488]"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-7 items-center justify-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground shadow-xs transition-all hover:bg-primary/90 active:scale-[0.97] disabled:pointer-events-none disabled:bg-muted disabled:text-muted-foreground"
                 >
                   {searchingClient ? (
                     <IconRefresh size={12} className="animate-spin" />
@@ -4516,22 +4516,22 @@ export default function POSPage() {
                   )}
                 </button>
               </div>
-              <div className="flex h-9.5 w-full items-center gap-1.5 rounded-xl border border-[#DAD5CC] bg-white pl-3 pr-2 text-xs font-semibold text-[#16140F] transition-colors hover:border-primary/40">
+              <div className="flex h-9.5 w-full items-center gap-1.5 rounded-xl border border-border bg-card pl-3 pr-2 text-xs font-semibold text-foreground transition-colors hover:border-primary/40">
                 <button
                   type="button"
                   onClick={() => setClientPickerOpen(true)}
                   className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 text-left"
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <IconUser size={14} className="shrink-0 text-[#9A9488]" />
+                    <IconUser size={14} className="shrink-0 text-muted-foreground" />
                     <span className="truncate">
                       {selectedClientId === "consumidor-final" ? "Consumidor final" : selectedClient?.name ?? "Cliente seleccionado"}
                     </span>
                     {selectedClientId !== "consumidor-final" && selectedClient?.documentId && (
-                      <span className="shrink-0 font-mono text-[10px] font-normal text-[#9A9488]">{selectedClient.documentId}</span>
+                      <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">{selectedClient.documentId}</span>
                     )}
                   </span>
-                  <span className="shrink-0 text-[10px] font-medium text-primary">
+                  <span className="shrink-0 text-[11px] font-semibold text-primary">
                     {selectedClientId === "consumidor-final" ? "Buscar" : "Cambiar"}
                   </span>
                 </button>
@@ -4541,7 +4541,7 @@ export default function POSPage() {
                     onClick={clearSelectedClient}
                     title="Quitar cliente y volver a Consumidor final"
                     aria-label="Quitar cliente y volver a Consumidor final"
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[#9A9488] transition-colors hover:bg-rose-50 hover:text-rose-600 active:scale-95"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-600 active:scale-95"
                   >
                     <IconX size={13} />
                   </button>
@@ -4660,41 +4660,41 @@ export default function POSPage() {
               cart.map(item => (
                 <div
                   key={item.product.variantId || item.product.id}
-                  className="p-3.5 rounded-xl border border-[#E8E4DC] bg-white flex flex-col gap-2.5 relative group hover:border-primary/50 transition-colors shadow-2xs"
+                  className="p-3.5 rounded-xl border border-border/80 bg-card flex flex-col gap-2.5 relative group hover:border-primary/50 transition-colors shadow-[var(--card-shadow)]"
                 >
                   <div className="flex justify-between items-start gap-2">
-                    <p className="font-bold text-xs text-[#16140F] leading-tight flex-1 group-hover:text-primary transition-colors">{item.product.name}</p>
+                    <p className="font-semibold text-[13px] text-foreground leading-snug flex-1 group-hover:text-primary transition-colors">{item.product.name}</p>
                     <div className="flex flex-col items-end gap-0.5 shrink-0">
-                      <div className="flex flex-col items-end">
+                      <div className="flex flex-col items-end tabular-nums">
                         {item.discount ? (
                           <>
-                            <p className="font-bold text-xs text-rose-500 line-through opacity-70">${(item.product.price * item.quantity).toFixed(2)}</p>
-                            <p className="font-extrabold text-sm text-emerald-600">
+                            <p className="font-semibold text-xs text-rose-500 line-through opacity-75">${(item.product.price * item.quantity).toFixed(2)}</p>
+                            <p className="font-bold text-sm text-emerald-600 dark:text-emerald-400">
                               ${(Math.max(0, (item.product.price * item.quantity) - (item.discount.type === 'pct' ? (item.product.price * item.quantity) * (item.discount.value / 100) : item.discount.value))).toFixed(2)}
                             </p>
                           </>
                         ) : (
-                          <p className="font-extrabold text-sm text-[#16140F]">${(item.product.price * item.quantity).toFixed(2)}</p>
+                          <p className="font-bold text-sm text-foreground">${(item.product.price * item.quantity).toFixed(2)}</p>
                         )}
                       </div>
-                      <p className="text-[9.5px] font-mono text-[#6B665B] leading-none font-semibold">
+                      <p className="text-[11px] font-mono text-muted-foreground leading-none font-medium">
                         {item.product.sku || 'S/SKU'}
                       </p>
                       {item.product.barcode && (
-                        <p className="text-[9px] font-mono text-[#6B665B]/70 flex items-center gap-1 leading-none">
-                          <IconBarcode size={10} stroke={1.5} />
+                        <p className="text-[11px] font-mono text-muted-foreground/80 flex items-center gap-1 leading-none">
+                          <IconBarcode size={11} stroke={1.5} />
                           {item.product.barcode}
                         </p>
                       )}
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center border border-[#DAD5CC] rounded-lg h-8 bg-[#FAF7F2]">
-                      <Button variant="ghost" size="icon" className="h-7 w-7 rounded-none border-r border-[#DAD5CC] hover:bg-[#F5F1E8]" onClick={(e) => { e.stopPropagation(); updateQuantity(item.product.id, -1); }}>
+                    <div className="flex items-center border border-border rounded-lg h-8 bg-[var(--surface-inset)]">
+                      <Button variant="ghost" size="icon" className="h-7 w-7 rounded-none border-r border-border hover:bg-muted" onClick={(e) => { e.stopPropagation(); updateQuantity(item.product.id, -1); }}>
                         <IconMinus size={12} />
                       </Button>
-                      <span className="w-9 text-center text-xs font-bold text-[#16140F]">{item.quantity}</span>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 rounded-none border-l border-[#DAD5CC] hover:bg-[#F5F1E8]" onClick={(e) => { e.stopPropagation(); updateQuantity(item.product.id, 1); }}>
+                      <span className="w-9 text-center text-xs font-bold text-foreground tabular-nums">{item.quantity}</span>
+                      <Button variant="ghost" size="icon" className="h-7 w-7 rounded-none border-l border-border hover:bg-muted" onClick={(e) => { e.stopPropagation(); updateQuantity(item.product.id, 1); }}>
                         <IconPlus size={12} />
                       </Button>
                     </div>
@@ -4743,9 +4743,9 @@ export default function POSPage() {
             )}
           </div>
 
-          <div className="p-4 border-t border-[#E8E4DC] bg-[#FAF7F2] shrink-0 space-y-3">
+          <div className="p-4 border-t border-border bg-card/70 shrink-0 space-y-3">
             <div className="space-y-1.5 px-1">
-              <div className="flex justify-between text-xs font-semibold text-[#6B665B] group relative cursor-pointer" onClick={() => {
+              <div className="flex justify-between text-xs font-semibold text-muted-foreground group relative cursor-pointer" onClick={() => {
                 openPinVerification(() => {
                   setTargetDiscountId('GLOBAL');
                   setDiscountType('pct');
@@ -4753,7 +4753,7 @@ export default function POSPage() {
                   setIsDiscountModalOpen(true);
                 });
               }}>
-                <span className="flex items-center gap-1 border-b border-dashed border-[#6B665B]/30 hover:border-emerald-600 hover:text-emerald-600 transition-colors">
+                <span className="flex items-center gap-1 border-b border-dashed border-muted-foreground/30 hover:border-emerald-600 hover:text-emerald-600 transition-colors">
                   <IconDiscount size={13} /> Descuento global
                 </span>
                 <span className={cn("tabular-nums font-bold", totalDiscountAmt > 0 ? "text-emerald-600" : "")}>

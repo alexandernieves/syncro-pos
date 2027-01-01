@@ -12,8 +12,8 @@ export function GymPageHeader({ title, description, actions }: { title: string; 
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
-        {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        <h1 className="ui-page-title">{title}</h1>
+        {description && <p className="mt-1 text-sm text-muted-foreground leading-relaxed">{description}</p>}
       </div>
       {/* Arrows left/right move through these; Enter runs the selected one, or the last (main) one */}
       {actions && <div data-kbd-actions className="flex flex-wrap gap-2">{actions}</div>}
