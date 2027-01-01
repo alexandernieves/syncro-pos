@@ -1,4 +1,4 @@
-import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { GlazedKpiCard, type GlazedAccent } from "@/components/ui/glazed-card";
 import { cn } from "@/lib/utils";
 
 type StatCardProps = {
@@ -15,33 +15,27 @@ type StatCardProps = {
   className?: string;
 };
 
-const TONE: Record<NonNullable<StatCardProps["tone"]>, string> = {
-  default: "",
-  primary: "text-primary",
-  good: "text-emerald-600",
-  warn: "text-amber-600",
-  bad: "text-rose-600",
+const TONE_MAP: Record<NonNullable<StatCardProps["tone"]>, GlazedAccent> = {
+  default: "neutral",
+  primary: "primary",
+  good: "good",
+  warn: "warn",
+  bad: "bad",
 };
 
-/** KPI card with the dashboard look: gradient, big number and a two-line footer. */
+/** KPI card with Nubi's glazed porcelain look, folded corner & floating outer icon. */
 export function StatCard({ label, value, title, hint, icon, tone = "default", onClick, className }: StatCardProps) {
   return (
-    <Card
+    <GlazedKpiCard
+      label={label}
+      value={value}
+      footerTitle={title}
+      footerHint={hint}
+      icon={icon}
+      accent={TONE_MAP[tone]}
       onClick={onClick}
-      className={cn("@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs", onClick && "cursor-pointer hover:border-primary/40", className)}
-    >
-      <CardHeader>
-        <CardDescription className="text-xs font-medium">{label}</CardDescription>
-        <CardTitle className={cn("ui-kpi-value mt-1", TONE[tone])}>{value}</CardTitle>
-        {icon && <CardAction className={cn("text-muted-foreground/60", tone !== "default" && TONE[tone])}>{icon}</CardAction>}
-      </CardHeader>
-      {(title || hint) && (
-        <CardFooter className="flex-col items-start gap-1 text-xs">
-          {title && <div className={cn("line-clamp-1 flex gap-2 font-semibold", TONE[tone])}>{title}</div>}
-          {hint && <div className="text-muted-foreground">{hint}</div>}
-        </CardFooter>
-      )}
-    </Card>
+      className={className}
+    />
   );
 }
 

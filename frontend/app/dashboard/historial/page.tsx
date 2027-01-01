@@ -22,6 +22,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -413,65 +414,30 @@ export default function HistorialPage() {
       
       {/* Metrics Row */}
       <div className="ui-kpi-grid-3">
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium text-primary">Acciones totales</CardDescription>
-              <CardTitle className="ui-kpi-value text-primary mt-1">
-                {stats?.totalActions || 0}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 border-primary/25 text-primary bg-primary/10">
-                  <IconTrendingUp size={12} />
-                  Realtime
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Actividad operativa intensa <IconTrendingUp className="size-3.5 text-primary" />
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Alertas críticas</CardDescription>
-              <CardTitle className={`ui-kpi-value mt-1 ${(stats?.criticalAlerts || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
-                {stats?.criticalAlerts || 0}
-              </CardTitle>
-              <CardAction>
-                <Badge variant={(stats?.criticalAlerts || 0) > 0 ? "destructive" : "outline"} className="gap-1">
-                  <IconShieldCheck size={12} />
-                  {(stats?.criticalAlerts || 0) > 0 ? "Atención" : "Normal"}
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-muted-foreground">
-                Incidentes de seguridad <IconShieldCheck className="size-3.5 text-rose-500" />
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Estabilidad del sistema</CardDescription>
-              <CardTitle className="ui-kpi-value text-emerald-600 dark:text-emerald-400 mt-1">
-                {stats?.systemStability || 99.9}%
-              </CardTitle>
-              <CardAction>
-                <Badge variant="success" className="gap-1">
-                  <IconCheck size={12} />
-                  Optimal
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-muted-foreground">
-                Plataforma 100% operativa <IconCheck className="size-3.5 text-emerald-500" />
-              </div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            accent="primary"
+            label="Acciones totales"
+            value={stats?.totalActions || 0}
+            icon={<IconTrendingUp size={18} />}
+            footerTitle="Actividad operativa intensa"
+            footerHint="Registro en tiempo real"
+          />
+          <GlazedKpiCard
+            accent={(stats?.criticalAlerts || 0) > 0 ? "bad" : "neutral"}
+            label="Alertas críticas"
+            value={stats?.criticalAlerts || 0}
+            icon={<IconShieldCheck size={18} />}
+            footerTitle="Incidentes de seguridad"
+            footerHint={(stats?.criticalAlerts || 0) > 0 ? "Requiere atención" : "Sin incidentes críticos"}
+          />
+          <GlazedKpiCard
+            accent="good"
+            label="Estabilidad del sistema"
+            value={`${stats?.systemStability || 99.9}%`}
+            icon={<IconCheck size={18} />}
+            footerTitle="Plataforma 100% operativa"
+            footerHint="Monitoreo continuo"
+          />
       </div>
 
       {/* Header Info */}

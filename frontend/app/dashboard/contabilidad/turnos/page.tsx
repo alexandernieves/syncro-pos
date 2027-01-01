@@ -8,6 +8,7 @@ import {
 import { 
   Badge 
 } from "@/components/ui/badge";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { Button } from "@/components/ui/button";
 import { 
   IconCalculator, IconCalendar, IconUser, IconAlertCircle, IconCheck, IconX, IconRefresh, IconEye, IconShieldCheck, IconShieldLock, IconCash
@@ -110,58 +111,29 @@ export default function TurnosPage() {
         </Button>
       </div>
 
-      {/* Metrics Row - 8pt KPI Cards */}
+      {/* Metrics Row - Glazed Nubi KPI Cards */}
       <div className="ui-kpi-grid-3">
-        <Card className="@container/card bg-gradient-to-t from-emerald-500/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-xs font-medium">Cuadres perfectos</CardDescription>
-            <CardTitle className="ui-kpi-value text-emerald-600 dark:text-emerald-400 mt-1">
-              {totalAudits.perfect}
-            </CardTitle>
-            <CardAction>
-              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                <IconCheck size={18} />
-              </span>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-            Sin diferencias ($0.00)
-          </CardFooter>
-        </Card>
-
-        <Card className="@container/card bg-gradient-to-t from-rose-500/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-xs font-medium">Turnos con faltantes</CardDescription>
-            <CardTitle className="ui-kpi-value text-rose-600 dark:text-rose-400 mt-1">
-              {totalAudits.missing}
-            </CardTitle>
-            <CardAction>
-              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400">
-                <IconX size={18} />
-              </span>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="text-xs font-medium text-rose-600 dark:text-rose-400">
-            Diferencia negativa
-          </CardFooter>
-        </Card>
-
-        <Card className="@container/card bg-gradient-to-t from-amber-500/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-xs font-medium">Turnos con sobrantes</CardDescription>
-            <CardTitle className="ui-kpi-value text-amber-600 dark:text-amber-400 mt-1">
-              {totalAudits.surplus}
-            </CardTitle>
-            <CardAction>
-              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                <IconAlertCircle size={18} />
-              </span>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="text-xs font-medium text-amber-600 dark:text-amber-400">
-            Diferencia positiva
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          accent="good"
+          label="Cuadres perfectos"
+          value={totalAudits.perfect}
+          icon={<IconCheck size={18} />}
+          footerTitle="Sin diferencias ($0.00)"
+        />
+        <GlazedKpiCard
+          accent="bad"
+          label="Turnos con faltantes"
+          value={totalAudits.missing}
+          icon={<IconX size={18} />}
+          footerTitle="Diferencia negativa"
+        />
+        <GlazedKpiCard
+          accent="warn"
+          label="Turnos con sobrantes"
+          value={totalAudits.surplus}
+          icon={<IconAlertCircle size={18} />}
+          footerTitle="Diferencia positiva"
+        />
       </div>
 
       {/* Main shifts list - Exact Dashboard Card Table */}

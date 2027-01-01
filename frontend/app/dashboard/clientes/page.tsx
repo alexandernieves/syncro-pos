@@ -5,6 +5,7 @@ import { API_URL } from "@/lib/constants"
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { 
@@ -601,56 +602,28 @@ export default function ClientsPage() {
   return (
     <div className="ui-page font-sans">
       <div className="ui-kpi-grid-3">
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium text-primary">Total clientes</CardDescription>
-              <CardTitle className="ui-kpi-value text-primary mt-1">
-                {clients.length}
-              </CardTitle>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Cartera de clientes registrados
-              </div>
-              <div className="text-muted-foreground">
-                Base de datos de clientes vinculados al negocio
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Clientes activos</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                {clients.filter(c => c.isActive).length}
-              </CardTitle>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Retención de clientes
-              </div>
-              <div className="text-muted-foreground">
-                Clientes que mantienen una relación activa
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                {formatCurrency(ticketPromedio)}
-              </CardTitle>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Valor promedio por venta
-              </div>
-              <div className="text-muted-foreground">
-                Basado en el historial real de operaciones
-              </div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            accent="primary"
+            label="Total clientes"
+            value={clients.length}
+            icon={<IconUsersGroup size={18} />}
+            footerTitle="Cartera de clientes registrados"
+            footerHint="Base de datos de clientes vinculados al negocio"
+          />
+          <GlazedKpiCard
+            label="Clientes activos"
+            value={clients.filter(c => c.isActive).length}
+            icon={<IconCheck size={18} />}
+            footerTitle="Retención de clientes"
+            footerHint="Clientes que mantienen una relación activa"
+          />
+          <GlazedKpiCard
+            label="Ticket promedio"
+            value={formatCurrency(ticketPromedio)}
+            icon={<IconCash size={18} />}
+            footerTitle="Valor promedio por venta"
+            footerHint="Basado en el historial real de operaciones"
+          />
       </div>
 
 

@@ -6,6 +6,7 @@ import { API_URL } from "@/lib/constants"
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { Button } from "@/components/ui/button";
 import { 
   IconPlus, IconReceipt, IconReportAnalytics, IconArrowRight, IconLoader2, IconDotsVertical, IconFilter, IconCash, IconArrowUpRight, IconArrowDownLeft, IconDeviceDesktop, IconPackage, IconUserCog, IconDatabase, IconTrendingUp, IconTrendingDown, IconCheck, IconTicket, IconShoppingCart, IconStack2, IconWallet, IconBuildingStore, IconPrinter, IconCalendar, IconBuildingBank, IconFileSpreadsheet, IconScale
@@ -508,100 +509,38 @@ export default function AccountingPage() {
         </div>
       </div>
       
-      {/* KPIs Contables con jerarquía clara por tema (protagonista en primary, métricas operativas neutras) */}
+      {/* KPIs Contables con acabado lustrado Nubi */}
       <div className="ui-kpi-grid">
-          
-          {/* 1. VENTAS TOTALES (Hero KPI) */}
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium text-primary">Ventas brutas</CardDescription>
-              <CardTitle className="ui-kpi-value text-primary mt-1">
-                ${(stats?.revenue.totalSales || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 border-primary/25 text-primary bg-primary/10">
-                  <IconCash size={12} /> Ventas
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-               <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                 Total de {stats?.revenue.totalTickets || 0} transacciones
-               </div>
-               <div className="text-muted-foreground">
-                 Registradas exitosamente
-               </div>
-            </CardFooter>
-          </Card>
-
-          {/* 2. MARGEN BRUTO */}
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Margen bruto (utilidad)</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                ${(stats?.profitability.grossMargin || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 text-muted-foreground">
-                  <IconTrendingUp size={12} /> Rentabilidad
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-               <div className="line-clamp-1 flex gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
-                 {(stats?.profitability.grossMarginPercentage || 0).toFixed(1)}% de rendimiento
-               </div>
-               <div className="text-muted-foreground">
-                 Beneficio sobre costo
-               </div>
-            </CardFooter>
-          </Card>
-
-          {/* 3. TICKET PROMEDIO / UPT */}
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                ${(stats?.revenue.ticketPromedio || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 text-muted-foreground">
-                  <IconTicket size={12} /> Eficacia
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-               <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                 {(stats?.revenue.upt || 0).toFixed(1)} productos por compra
-               </div>
-               <div className="text-muted-foreground">
-                 Métrica UPT actual
-               </div>
-            </CardFooter>
-          </Card>
-
-          {/* 4. INVENTARIO VALORIZADO */}
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Valor de inventario (costo)</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                ${(stats?.inventory.totalValue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 text-muted-foreground">
-                  <IconStack2 size={12} /> Patrimonio
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-               <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                 Inversión en mercancía
-               </div>
-               <div className="text-muted-foreground">
-                 Costo total acumulado
-               </div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            accent="primary"
+            label="Ventas brutas"
+            value={`$${(stats?.revenue.totalSales || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+            icon={<IconCash size={18} />}
+            footerTitle={`Total de ${stats?.revenue.totalTickets || 0} transacciones`}
+            footerHint="Registradas exitosamente"
+          />
+          <GlazedKpiCard
+            accent="good"
+            label="Margen bruto (utilidad)"
+            value={`$${(stats?.profitability.grossMargin || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+            icon={<IconTrendingUp size={18} />}
+            footerTitle={`${(stats?.profitability.grossMarginPercentage || 0).toFixed(1)}% de rendimiento`}
+            footerHint="Beneficio sobre costo"
+          />
+          <GlazedKpiCard
+            label="Ticket promedio"
+            value={`$${(stats?.revenue.ticketPromedio || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+            icon={<IconTicket size={18} />}
+            footerTitle={`${(stats?.revenue.upt || 0).toFixed(1)} productos por compra`}
+            footerHint="Métrica UPT actual"
+          />
+          <GlazedKpiCard
+            label="Valor de inventario (costo)"
+            value={`$${(stats?.inventory.totalValue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+            icon={<IconStack2 size={18} />}
+            footerTitle="Inversión en mercancía"
+            footerHint="Costo total acumulado"
+          />
       </div>
 
       {/* 🚀 MARGEN NETO Y SALUD OPERATIVA */}

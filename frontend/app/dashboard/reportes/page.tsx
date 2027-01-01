@@ -5,6 +5,7 @@ import { API_URL } from "@/lib/constants"
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { Button } from "@/components/ui/button";
 import { 
   IconDownload, IconTrendingUp, IconShoppingCart, IconTarget, IconUsers, IconFilter, IconArrowRight, IconLayoutColumns, IconChevronsRight, IconReportAnalytics, IconCheck
@@ -156,97 +157,35 @@ export default function ReportsPage() {
 
       {/* Optimized Metric Cards - Uniform 8pt rhythm & theme hierarchy */}
       <div className="ui-kpi-grid">
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium text-primary">Ventas totales</CardDescription>
-              <CardTitle className="ui-kpi-value text-primary mt-1">
-                ${totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 border-primary/25 text-primary bg-primary/10">
-                  <IconTrendingUp size={12} />
-                  Ingresos
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs pb-5">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Acumulado del período <IconTrendingUp className="size-3.5 text-primary" />
-              </div>
-              <div className="text-muted-foreground">
-                Basado en ventas activas
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Órdenes realizadas</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                {totalOrders}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 text-muted-foreground">
-                  <IconShoppingCart size={12} />
-                  Tickets
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs pb-5">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Volumen de transacciones <IconCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-              </div>
-              <div className="text-muted-foreground">
-                Procesamiento completado
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                ${avgTicket.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 text-muted-foreground">
-                  <IconTarget size={12} />
-                  Promedio
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs pb-5">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Valor medio por compra
-              </div>
-              <div className="text-muted-foreground">
-                Calculado sobre ventas válidas
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Clientes con compras</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                {Array.from(new Set(sales.map(s => s.clientId))).filter(Boolean).length || 0}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 text-muted-foreground">
-                   <IconUsers size={12} />
-                   Activos
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs pb-5">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Cartera identificada <IconCheck className="size-3.5 text-primary" />
-              </div>
-              <div className="text-muted-foreground">
-                Basado en transacciones reales
-              </div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            accent="primary"
+            label="Ventas totales"
+            value={`$${totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+            icon={<IconTrendingUp size={18} />}
+            footerTitle="Acumulado del período"
+            footerHint="Basado en ventas activas"
+          />
+          <GlazedKpiCard
+            label="Órdenes realizadas"
+            value={totalOrders}
+            icon={<IconShoppingCart size={18} />}
+            footerTitle="Volumen de transacciones"
+            footerHint="Procesamiento completado"
+          />
+          <GlazedKpiCard
+            label="Ticket promedio"
+            value={`$${avgTicket.toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+            icon={<IconTarget size={18} />}
+            footerTitle="Valor medio por compra"
+            footerHint="Calculado sobre ventas válidas"
+          />
+          <GlazedKpiCard
+            label="Clientes con compras"
+            value={Array.from(new Set(sales.map(s => s.clientId))).filter(Boolean).length || 0}
+            icon={<IconUsers size={18} />}
+            footerTitle="Cartera identificada"
+            footerHint="Basado en transacciones reales"
+          />
       </div>
 
       {/* Secondary Dynamic Charts */}

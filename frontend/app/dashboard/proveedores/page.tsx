@@ -5,6 +5,7 @@ import { API_URL } from "@/lib/constants"
 import { 
   Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction, CardFooter
 } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { 
@@ -320,78 +321,36 @@ export default function SuppliersPage() {
       {/* Top Banner Stats */}
       {alertsSummary && (
     <div className="ui-kpi-grid">
-      {/* Deuda Total / Balance (Hero KPI) */}
-      <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-        <CardHeader>
-          <CardDescription className="text-xs font-medium text-primary">Pasivos totales</CardDescription>
-          <CardTitle className="ui-kpi-value text-primary mt-1">
-            {formatPrice(alertsSummary?.summary?.totalBalance || 0)}
-          </CardTitle>
-        </CardHeader>
-        <CardFooter className="flex-col items-start gap-1 text-xs">
-          <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-            Facturas pendientes {(alertsSummary?.summary?.pendingInvoices || 0)}
-          </div>
-          <div className="text-muted-foreground">
-            Balance acumulado por pagar
-          </div>
-        </CardFooter>
-      </Card>
-
-      {/* Proveedores Críticos */}
-      <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-        <CardHeader>
-          <CardDescription className="text-xs font-medium">Alertas críticas</CardDescription>
-          <CardTitle className={cn("ui-kpi-value mt-1", (alertsSummary?.summary?.critical || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground")}>
-            {alertsSummary?.summary?.critical || 0}
-          </CardTitle>
-          {(alertsSummary?.summary?.critical || 0) > 0 && (
-            <CardAction>
-              <Badge variant="destructive">Prioridad</Badge>
-            </CardAction>
-          )}
-        </CardHeader>
-        <CardFooter className="flex-col items-start gap-1 text-xs">
-          <div className={cn("line-clamp-1 flex gap-1.5 font-semibold", (alertsSummary?.summary?.critical || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground")}>
-            {(alertsSummary?.summary?.critical || 0) > 0 ? <>Atención necesaria <IconAlertTriangle className="size-4" /></> : "Todo en orden"}
-          </div>
-          <div className="text-muted-foreground">
-            Suministros o facturas vencidas
-          </div>
-        </CardFooter>
-      </Card>
-
-      {/* Cuentas Activas */}
-      <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-        <CardHeader>
-          <CardDescription className="text-xs font-medium">Proveedores activos</CardDescription>
-          <CardTitle className="ui-kpi-value text-foreground mt-1">
-            {suppliers.length}
-          </CardTitle>
-        </CardHeader>
-        <CardFooter className="flex-col items-start gap-1 text-xs">
-          <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-            {suppliers.filter(s => s.status === 'ACTIVE').length} en operación
-          </div>
-          <div className="text-muted-foreground">Directorio actualizado</div>
-        </CardFooter>
-      </Card>
-
-      {/* Confiabilidad */}
-      <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-        <CardHeader>
-          <CardDescription className="text-xs font-medium">Tasa de cumplimiento</CardDescription>
-          <CardTitle className="ui-kpi-value text-foreground mt-1">
-            {suppliers.length > 0 ? "100%" : "0%"}
-          </CardTitle>
-        </CardHeader>
-        <CardFooter className="flex-col items-start gap-1 text-xs">
-          <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-            Rendimiento del proveedor
-          </div>
-          <div className="text-muted-foreground">Basado en historial de entregas</div>
-        </CardFooter>
-      </Card>
+      <GlazedKpiCard
+        accent="primary"
+        label="Pasivos totales"
+        value={formatPrice(alertsSummary?.summary?.totalBalance || 0)}
+        icon={<IconCurrencyDollar size={18} />}
+        footerTitle={`Facturas pendientes ${alertsSummary?.summary?.pendingInvoices || 0}`}
+        footerHint="Balance acumulado por pagar"
+      />
+      <GlazedKpiCard
+        accent={(alertsSummary?.summary?.critical || 0) > 0 ? "bad" : "neutral"}
+        label="Alertas críticas"
+        value={alertsSummary?.summary?.critical || 0}
+        icon={<IconAlertTriangle size={18} />}
+        footerTitle={(alertsSummary?.summary?.critical || 0) > 0 ? "Atención necesaria" : "Todo en orden"}
+        footerHint="Suministros o facturas vencidas"
+      />
+      <GlazedKpiCard
+        label="Proveedores activos"
+        value={suppliers.length}
+        icon={<IconBuildingStore size={18} />}
+        footerTitle={`${suppliers.filter(s => s.status === 'ACTIVE').length} en operación`}
+        footerHint="Directorio actualizado"
+      />
+      <GlazedKpiCard
+        label="Tasa de cumplimiento"
+        value={suppliers.length > 0 ? "100%" : "0%"}
+        icon={<IconTrendingUp size={18} />}
+        footerTitle="Rendimiento del proveedor"
+        footerHint="Basado en historial de entregas"
+      />
     </div>
       )}
 

@@ -5,6 +5,7 @@ import { API_URL } from "@/lib/constants"
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { 
   IconTrendingUp, IconTrendingDown, IconCheck, IconRefresh, IconLoader, IconDatabase
 } from "@tabler/icons-react";
@@ -145,76 +146,30 @@ export default function AlmacenPage() {
       
       {/* Metrics Header */}
       <div className="ui-kpi-grid-3">
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium text-primary">Valor del almacén</CardDescription>
-              <CardTitle className="ui-kpi-value text-primary mt-1">
-                {formatPrice(stats.value)}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 border-primary/25 text-primary bg-primary/10">
-                  <IconTrendingUp className="size-3" />
-                  Inventario
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Valorizado a precio de venta
-              </div>
-              <div className="text-muted-foreground">
-                Basado en stock disponible
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Alertas de stock</CardDescription>
-              <CardTitle className={`ui-kpi-value mt-1 ${stats.alerts > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
-                {stats.alerts}
-              </CardTitle>
-              {stats.alerts > 0 && (
-                <CardAction>
-                  <Badge variant="destructive" className="gap-1">
-                    <IconTrendingDown className="size-3" />
-                    Crítico
-                  </Badge>
-                </CardAction>
-              )}
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className={`line-clamp-1 flex gap-2 font-semibold ${stats.alerts > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
-                {stats.alerts > 0 ? "Variantes que requieren atención" : "Niveles de stock saludables"}
-              </div>
-              <div className="text-muted-foreground">
-                Reabastecimiento sugerido
-              </div>
-            </CardFooter>
-          </Card>
-
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription className="text-xs font-medium">Variantes activas</CardDescription>
-              <CardTitle className="ui-kpi-value text-foreground mt-1">
-                {stats.total}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="success" className="gap-1">
-                  <IconCheck className="size-3" />
-                  Activo
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-xs">
-              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-                Catálogo operativo vigente
-              </div>
-              <div className="text-muted-foreground">
-                Sincronización completada
-              </div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            accent="primary"
+            label="Valor del almacén"
+            value={formatPrice(stats.value)}
+            icon={<IconTrendingUp size={18} />}
+            footerTitle="Valorizado a precio de venta"
+            footerHint="Basado en stock disponible"
+          />
+          <GlazedKpiCard
+            accent={stats.alerts > 0 ? "bad" : "neutral"}
+            label="Alertas de stock"
+            value={stats.alerts}
+            icon={<IconTrendingDown size={18} />}
+            footerTitle={stats.alerts > 0 ? "Variantes que requieren atención" : "Niveles de stock saludables"}
+            footerHint="Reabastecimiento sugerido"
+          />
+          <GlazedKpiCard
+            accent="good"
+            label="Variantes activas"
+            value={stats.total}
+            icon={<IconCheck size={18} />}
+            footerTitle="Catálogo operativo vigente"
+            footerHint="Sincronización completada"
+          />
       </div>
 
       <div className="ui-section">

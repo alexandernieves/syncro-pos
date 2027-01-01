@@ -8,6 +8,7 @@ import { ChartAreaInteractive } from "@/components/chart-area-interactive";
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { Badge } from "@/components/ui/badge";
 import { 
   IconTrendingUp, IconUsers, IconShoppingCart, IconPackage, IconCheck, IconExternalLink, 
@@ -721,98 +722,43 @@ export default function Page() {
       
       {/* Hero + Operational Dashboard Metrics (uniform hierarchy & 8pt rhythm across all themes) */}
       <div className="ui-kpi-grid">
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-xs font-medium">Ingresos totales</CardDescription>
-            <CardTitle className="ui-kpi-value text-primary mt-1">
-              {formatPrice(stats?.revenue || 0)}
-              {currency === "USD" && (
-                <div className="text-xs text-muted-foreground font-medium mt-1.5">
-                  Bs {((stats?.revenue || 0) * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2 })}
-                </div>
-              )}
-            </CardTitle>
-            <CardAction>
-              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                <IconCash size={18} />
-              </span>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-xs">
-            <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-              Actividad del negocio
-            </div>
-            <div className="text-muted-foreground">
-              Ingresos brutos acumulados
-            </div>
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          accent="primary"
+          label="Ingresos totales"
+          value={formatPrice(stats?.revenue || 0)}
+          subvalue={
+            currency === "USD"
+              ? `Bs ${((stats?.revenue || 0) * exchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2 })}`
+              : undefined
+          }
+          icon={<IconCash size={18} />}
+          footerTitle="Actividad del negocio"
+          footerHint="Ingresos brutos acumulados"
+        />
 
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-xs font-medium">Ventas (órdenes)</CardDescription>
-            <CardTitle className="ui-kpi-value text-foreground mt-1">
-              {stats?.salesCount}
-            </CardTitle>
-            <CardAction>
-              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                <IconShoppingCart size={18} />
-              </span>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-xs">
-            <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-              Procesamiento de órdenes
-            </div>
-            <div className="text-muted-foreground">
-              Transacciones completadas
-            </div>
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          label="Ventas (órdenes)"
+          value={stats?.salesCount ?? 0}
+          icon={<IconShoppingCart size={18} />}
+          footerTitle="Procesamiento de órdenes"
+          footerHint="Transacciones completadas"
+        />
 
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-xs font-medium">Total clientes</CardDescription>
-            <CardTitle className="ui-kpi-value text-foreground mt-1">
-              {stats?.clientsCount}
-            </CardTitle>
-            <CardAction>
-              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                <IconUsers size={18} />
-              </span>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-xs">
-            <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-              Base de datos de clientes
-            </div>
-            <div className="text-muted-foreground">
-              Directorio actualizado
-            </div>
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          label="Total clientes"
+          value={stats?.clientsCount ?? 0}
+          icon={<IconUsers size={18} />}
+          footerTitle="Base de datos de clientes"
+          footerHint="Directorio actualizado"
+        />
 
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-xs font-medium">Productos en almacén</CardDescription>
-            <CardTitle className="ui-kpi-value text-foreground mt-1">
-              {stats?.productsCount}
-            </CardTitle>
-            <CardAction>
-              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                <IconPackage size={18} />
-              </span>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-xs">
-            <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
-              Monitoreo de stock activo
-            </div>
-            <div className="text-muted-foreground">
-              Variantes registradas
-            </div>
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          label="Productos en almacén"
+          value={stats?.productsCount ?? 0}
+          icon={<IconPackage size={18} />}
+          footerTitle="Monitoreo de stock activo"
+          footerHint="Variantes registradas"
+        />
       </div>
 
       {/* Syncro Growth Partner Section */}
