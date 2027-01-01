@@ -62,6 +62,7 @@ export default function LoginPage() {
         .login-bg { background: radial-gradient(ellipse 90% 70% at 15% 0%, #fdebe4 0%, #f7eae4 42%, #f6f5f2 100%); }
         html[data-mode="dark"] .login-bg { background: radial-gradient(ellipse 90% 70% at 15% 0%, #351a10 0%, #22120b 38%, #0f0906 100%); }
         html[data-syncro-theme="atardecer"] .login-bg { background: radial-gradient(ellipse 90% 70% at 15% 0%, #4a2a1c 0%, #362720 40%, #25221f 100%); }
+        html[data-syncro-theme="minimarket-ph"] .login-bg { background: radial-gradient(ellipse 85% 65% at 85% 5%, rgba(216, 68, 174, 0.09) 0%, transparent 55%), radial-gradient(ellipse 85% 65% at 15% 0%, #151A38 0%, #0B0E21 42%, #050718 100%); }
         html[data-syncro-theme="santa"] .login-bg,
         html[data-syncro-theme="navidad"] .login-bg { background: radial-gradient(ellipse 90% 70% at 15% 0%, #fbe1dc 0%, #f6ece2 42%, #eef3ea 100%); }
         html:root:not([data-syncro-theme]), html:root.dark:not([data-syncro-theme]), html:root:not([data-syncro-theme]) body, html:root:not([data-syncro-theme]) body[class*="theme-"] {

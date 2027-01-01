@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { IconBuildingStore, IconCheck, IconChristmasTree, IconDeviceFloppy, IconLoader2, IconMapPin, IconPalette } from "@tabler/icons-react";
+import { IconBuildingStore, IconCheck, IconChristmasTree, IconCrown, IconDeviceFloppy, IconLoader2, IconMapPin, IconPalette } from "@tabler/icons-react";
 import { apiFetch } from "@/lib/api";
-import { DEFAULT_THEME, adoptServerThemes, availableThemes, isOwnerRole, previewTheme, storedTheme, type SavedThemes, type SyncroTheme, type ThemeId } from "@/lib/themes";
+import { DEFAULT_THEME, THEME_EVENT, adoptServerThemes, availableThemes, isOwnerRole, previewTheme, rememberThemeScope, storedTheme, type SavedThemes, type SyncroTheme, type ThemeId } from "@/lib/themes";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -47,11 +47,19 @@ export function ThemePreview({ t }: { t: SyncroTheme }) {
  * Picking one only calls `onPick`; saving is up to the screen.
  */
 export function ThemePicker({ value, onPick, columns = 2 }: { value: ThemeId; onPick: (id: ThemeId) => void; columns?: 2 | 3 }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const sync = () => setTick((v) => v + 1);
+    window.addEventListener(THEME_EVENT, sync);
+    return () => window.removeEventListener(THEME_EVENT, sync);
+  }, []);
+
   const themes = availableThemes();
-  // Free-choice themes first; the Christmas ones in their own group while the season lasts
+  // Exclusive brand themes first when unlocked, then general themes, then seasonal themes
   const groups = [
-    { key: "all", title: "", note: "", items: themes.filter((t) => !t.seasonal) },
-    { key: "season", title: "Temporada navideña", note: "Disponibles hasta el 6 de enero. Después, quien tenga uno puesto vuelve solo al tema Syncro.", items: themes.filter((t) => t.seasonal) },
+    { key: "exclusive", title: "Edición exclusiva de tu marca", note: "Diseñado únicamente para tu negocio.", items: themes.filter((t) => !!t.exclusiveTo?.length), icon: "crown" as const },
+    { key: "all", title: "", note: "", items: themes.filter((t) => !t.seasonal && !t.exclusiveTo?.length), icon: null },
+    { key: "season", title: "Temporada navideña", note: "Disponibles hasta el 6 de enero. Después, quien tenga uno puesto vuelve solo al tema Syncro.", items: themes.filter((t) => t.seasonal), icon: "tree" as const },
   ].filter((g) => g.items.length);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -71,7 +79,10 @@ export function ThemePicker({ value, onPick, columns = 2 }: { value: ThemeId; on
         <section key={g.key} className="flex flex-col gap-3">
           {g.title && (
             <div>
-              <h3 className="flex items-center gap-2 text-sm font-semibold"><IconChristmasTree size={16} className="text-primary" /> {g.title}</h3>
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                {g.icon === "crown" ? <IconCrown size={16} className="text-primary" /> : <IconChristmasTree size={16} className="text-primary" />}
+                {g.title}
+              </h3>
               <p className="text-xs text-muted-foreground">{g.note}</p>
             </div>
           )}
@@ -101,6 +112,7 @@ export function ThemePicker({ value, onPick, columns = 2 }: { value: ThemeId; on
                       <p className="flex items-center gap-2 text-sm font-semibold">
                         {t.name}
                         {t.id === DEFAULT_THEME && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">Por defecto</span>}
+                        {!!t.exclusiveTo?.length && <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium text-primary">Exclusivo</span>}
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">{t.description}</p>
                     </div>
@@ -124,9 +136,15 @@ const EMPTY: SavedThemes = { business: null, branches: {}, pos: {} };
 const who = () => {
   try {
     const u = JSON.parse(localStorage.getItem("user") || sessionStorage.getItem("user") || "null");
-    return { userId: u?.id as string | undefined, role: u?.role as string | undefined, branchId: localStorage.getItem("currentBranchId") };
+    return {
+      userId: u?.id as string | undefined,
+      role: u?.role as string | undefined,
+      branchId: localStorage.getItem("currentBranchId"),
+      businessId: u?.businessId as string | undefined,
+      businessEmail: u?.email as string | undefined,
+    };
   } catch {
-    return { userId: undefined, role: undefined, branchId: null };
+    return { userId: undefined, role: undefined, branchId: null, businessId: undefined, businessEmail: undefined };
   }
 };
 
@@ -152,6 +170,7 @@ export function ThemeSettings() {
       try {
         const [s, b] = await Promise.all([apiFetch("/settings"), apiFetch("/branches")]);
         const settings = s.ok ? await s.json() : null;
+        if (settings) rememberThemeScope(settings.businessId ?? w.businessId, settings.email ?? w.businessEmail);
         const list: Branch[] = b.ok ? await b.json() : [];
         const themes: SavedThemes = { ...EMPTY, ...(settings?.themes ?? {}) };
         setSaved(themes);

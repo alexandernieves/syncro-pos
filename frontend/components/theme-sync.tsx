@@ -20,7 +20,13 @@ async function loadServerThemes() {
     const res = await apiFetch("/settings");
     if (!res.ok) return;
     const s = await res.json();
-    adoptServerThemes(s?.themes ?? null, { userId: user.id, role: user.role, branchId: localStorage.getItem("currentBranchId") });
+    adoptServerThemes(s?.themes ?? null, {
+      userId: user.id,
+      role: user.role,
+      branchId: localStorage.getItem("currentBranchId"),
+      businessId: s?.businessId ?? user.businessId,
+      businessEmail: s?.email ?? null,
+    });
   } catch {
     // offline: the copy on this computer stays
   }

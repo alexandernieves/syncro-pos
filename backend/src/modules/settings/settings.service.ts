@@ -1,11 +1,18 @@
 import { CATALOG_CODES, USABLE_STATUSES } from '../business-modules/catalog';
-import { BadRequestException, Injectable, Inject } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Inject } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeAlerts } from '../whatsapp/whatsapp-alerts.config';
 import { cleanLateFees } from '../lending/late-fees';
-import { isTheme, normalizeThemes, type ThemeId } from './themes';
+import {
+  EXCLUSIVE_THEME_EMAILS,
+  isExclusiveThemeAllowed,
+  isTheme,
+  normalizeThemes,
+  sanitizeThemesForEmails,
+  type ThemeId,
+} from './themes';
 
 @Injectable()
 export class SettingsService {
@@ -183,37 +190,63 @@ export class SettingsService {
     return { enabled, variantId: v.id, productId: v.productId, name };
   }
 
+  private async businessThemeEmails(businessId: string, settingEmail?: string | null, extraEmail?: string | null) {
+    const owners = await this.prisma.user.findMany({
+      where: { businessId, role: { in: ['ownerpos', 'owner', 'admin', 'superadmin'] } },
+      select: { email: true },
+    });
+    return [extraEmail, settingEmail, ...owners.map((o) => o.email)];
+  }
+
   /**
    * Configuración → Temas "Guardar" (whole business or one branch, owners only) and the POS's
    * own theme button (only that person's POS). `theme: null` removes the override.
    */
-  async saveTheme(businessId: string, userId: string, body: { scope?: string; branchId?: string; theme?: string | null }) {
+  async saveTheme(
+    businessId: string,
+    userId: string,
+    body: { scope?: string; branchId?: string; theme?: string | null },
+    userEmail?: string | null,
+  ) {
     if (!businessId) throw new BadRequestException('Business ID is required');
     const scope = body?.scope;
     const theme: ThemeId | null = body?.theme == null ? null : isTheme(body.theme) ? body.theme : null;
     if (body?.theme != null && !theme) throw new BadRequestException('Ese tema no existe');
 
-    let settings = await this.prisma.setting.findFirst({ where: { businessId }, select: { id: true, themes: true } });
-    if (!settings) settings = await this.prisma.setting.create({ data: { businessId }, select: { id: true, themes: true } });
+    let settings = await this.prisma.setting.findFirst({ where: { businessId }, select: { id: true, email: true, themes: true } });
+    if (!settings) settings = await this.prisma.setting.create({ data: { businessId }, select: { id: true, email: true, themes: true } });
+
+    if (theme && EXCLUSIVE_THEME_EMAILS[theme]) {
+      const emails = await this.businessThemeEmails(businessId, settings.email, userEmail);
+      if (!isExclusiveThemeAllowed(theme, emails)) {
+        throw new ForbiddenException('Este tema es exclusivo y no está habilitado para tu cuenta');
+      }
+    }
+
+    const emails = [userEmail, settings.email];
     const themes = normalizeThemes(settings.themes);
+    // Keep only themes allowed for this business when another restricted theme somehow lingered
+    const sanitized = isExclusiveThemeAllowed(themes.business, emails)
+      ? themes
+      : sanitizeThemesForEmails(themes, await this.businessThemeEmails(businessId, settings.email, userEmail));
 
     if (scope === 'business') {
-      themes.business = theme;
+      sanitized.business = theme;
     } else if (scope === 'branch') {
       const branch = body.branchId ? await this.prisma.branch.findFirst({ where: { id: body.branchId, businessId }, select: { id: true } }) : null;
       if (!branch) throw new BadRequestException('Esa sucursal no es de tu negocio');
-      if (theme) themes.branches[branch.id] = theme;
-      else delete themes.branches[branch.id];
+      if (theme) sanitized.branches[branch.id] = theme;
+      else delete sanitized.branches[branch.id];
     } else if (scope === 'pos') {
-      if (theme) themes.pos[userId] = theme;
-      else delete themes.pos[userId];
+      if (theme) sanitized.pos[userId] = theme;
+      else delete sanitized.pos[userId];
     } else {
       throw new BadRequestException('Indica dónde guardar el tema');
     }
 
-    await this.prisma.setting.update({ where: { id: settings.id }, data: { themes } });
+    await this.prisma.setting.update({ where: { id: settings.id }, data: { themes: sanitized } });
     await this.invalidateSettingsCache(businessId);
-    return themes;
+    return sanitized;
   }
 
   async applyPreset(presetName: string, businessId: string) {
