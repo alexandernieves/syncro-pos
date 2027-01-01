@@ -112,7 +112,7 @@ export default function TurnosPage() {
 
       {/* Metrics Row - 8pt KPI Cards */}
       <div className="ui-kpi-grid-3">
-        <Card className="@container/card">
+        <Card className="@container/card bg-gradient-to-t from-emerald-500/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Cuadres perfectos</CardDescription>
             <CardTitle className="ui-kpi-value text-emerald-600 dark:text-emerald-400 mt-1">
@@ -129,7 +129,7 @@ export default function TurnosPage() {
           </CardFooter>
         </Card>
 
-        <Card className="@container/card">
+        <Card className="@container/card bg-gradient-to-t from-rose-500/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Turnos con faltantes</CardDescription>
             <CardTitle className="ui-kpi-value text-rose-600 dark:text-rose-400 mt-1">
@@ -146,7 +146,7 @@ export default function TurnosPage() {
           </CardFooter>
         </Card>
 
-        <Card className="@container/card">
+        <Card className="@container/card bg-gradient-to-t from-amber-500/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Turnos con sobrantes</CardDescription>
             <CardTitle className="ui-kpi-value text-amber-600 dark:text-amber-400 mt-1">

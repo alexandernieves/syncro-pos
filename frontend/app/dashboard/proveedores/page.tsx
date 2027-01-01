@@ -321,7 +321,7 @@ export default function SuppliersPage() {
       {alertsSummary && (
     <div className="ui-kpi-grid">
       {/* Deuda Total / Balance (Hero KPI) */}
-      <Card tier="hero" className="@container/card">
+      <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
         <CardHeader>
           <CardDescription className="text-xs font-medium text-primary">Pasivos totales</CardDescription>
           <CardTitle className="ui-kpi-value text-primary mt-1">
@@ -339,7 +339,7 @@ export default function SuppliersPage() {
       </Card>
 
       {/* Proveedores Críticos */}
-      <Card className="@container/card">
+      <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
         <CardHeader>
           <CardDescription className="text-xs font-medium">Alertas críticas</CardDescription>
           <CardTitle className={cn("ui-kpi-value mt-1", (alertsSummary?.summary?.critical || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground")}>
@@ -362,7 +362,7 @@ export default function SuppliersPage() {
       </Card>
 
       {/* Cuentas Activas */}
-      <Card className="@container/card">
+      <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
         <CardHeader>
           <CardDescription className="text-xs font-medium">Proveedores activos</CardDescription>
           <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -378,7 +378,7 @@ export default function SuppliersPage() {
       </Card>
 
       {/* Confiabilidad */}
-      <Card className="@container/card">
+      <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
         <CardHeader>
           <CardDescription className="text-xs font-medium">Tasa de cumplimiento</CardDescription>
           <CardTitle className="ui-kpi-value text-foreground mt-1">

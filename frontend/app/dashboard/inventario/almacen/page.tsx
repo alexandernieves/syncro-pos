@@ -145,7 +145,7 @@ export default function AlmacenPage() {
       
       {/* Metrics Header */}
       <div className="ui-kpi-grid-3">
-          <Card tier="hero" className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium text-primary">Valor del almacén</CardDescription>
               <CardTitle className="ui-kpi-value text-primary mt-1">
@@ -168,7 +168,7 @@ export default function AlmacenPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Alertas de stock</CardDescription>
               <CardTitle className={`ui-kpi-value mt-1 ${stats.alerts > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
@@ -193,7 +193,7 @@ export default function AlmacenPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Variantes activas</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">

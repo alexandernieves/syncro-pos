@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'syncro-shell-v3';
-const STATIC_CACHE = 'syncro-static-v3';
+const SHELL_CACHE = 'syncro-shell-v4';
+const STATIC_CACHE = 'syncro-static-v4';
 const CONFIG_CACHE = 'syncro-config';
 
 const CORE_ROUTES = [

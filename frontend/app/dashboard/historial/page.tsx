@@ -413,7 +413,7 @@ export default function HistorialPage() {
       
       {/* Metrics Row */}
       <div className="ui-kpi-grid-3">
-          <Card tier="hero">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium text-primary">Acciones totales</CardDescription>
               <CardTitle className="ui-kpi-value text-primary mt-1">
@@ -433,7 +433,7 @@ export default function HistorialPage() {
             </CardFooter>
           </Card>
 
-          <Card>
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Alertas críticas</CardDescription>
               <CardTitle className={`ui-kpi-value mt-1 ${(stats?.criticalAlerts || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
@@ -453,7 +453,7 @@ export default function HistorialPage() {
             </CardFooter>
           </Card>
 
-          <Card>
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Estabilidad del sistema</CardDescription>
               <CardTitle className="ui-kpi-value text-emerald-600 dark:text-emerald-400 mt-1">

@@ -512,7 +512,7 @@ export default function AccountingPage() {
       <div className="ui-kpi-grid">
           
           {/* 1. VENTAS TOTALES (Hero KPI) */}
-          <Card tier="hero" className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium text-primary">Ventas brutas</CardDescription>
               <CardTitle className="ui-kpi-value text-primary mt-1">
@@ -535,7 +535,7 @@ export default function AccountingPage() {
           </Card>
 
           {/* 2. MARGEN BRUTO */}
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Margen bruto (utilidad)</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -558,7 +558,7 @@ export default function AccountingPage() {
           </Card>
 
           {/* 3. TICKET PROMEDIO / UPT */}
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -581,7 +581,7 @@ export default function AccountingPage() {
           </Card>
 
           {/* 4. INVENTARIO VALORIZADO */}
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Valor de inventario (costo)</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -614,7 +614,7 @@ export default function AccountingPage() {
 
           {/* Margen Operativo & Cash Flow */}
           <div className="flex flex-col gap-6">
-             <Card tier="hero">
+             <Card className="bg-gradient-to-t from-primary/5 to-card shadow-xs">
                 <CardHeader className="pb-2 text-center">
                    <CardDescription className="text-xs font-semibold text-primary">Ganancia neta final (utilidad)</CardDescription>
                    <CardTitle className="ui-kpi-value text-primary mt-1">${(stats?.profitability.netProfit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</CardTitle>

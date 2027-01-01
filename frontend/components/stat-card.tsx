@@ -27,9 +27,8 @@ const TONE: Record<NonNullable<StatCardProps["tone"]>, string> = {
 export function StatCard({ label, value, title, hint, icon, tone = "default", onClick, className }: StatCardProps) {
   return (
     <Card
-      tier={tone === "primary" ? "hero" : "default"}
       onClick={onClick}
-      className={cn("@container/card", onClick && "cursor-pointer hover:border-primary/40", className)}
+      className={cn("@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs", onClick && "cursor-pointer hover:border-primary/40", className)}
     >
       <CardHeader>
         <CardDescription className="text-xs font-medium">{label}</CardDescription>

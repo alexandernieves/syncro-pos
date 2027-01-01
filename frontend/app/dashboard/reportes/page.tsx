@@ -156,7 +156,7 @@ export default function ReportsPage() {
 
       {/* Optimized Metric Cards - Uniform 8pt rhythm & theme hierarchy */}
       <div className="ui-kpi-grid">
-          <Card tier="hero" className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium text-primary">Ventas totales</CardDescription>
               <CardTitle className="ui-kpi-value text-primary mt-1">
@@ -179,7 +179,7 @@ export default function ReportsPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Órdenes realizadas</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -202,7 +202,7 @@ export default function ReportsPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -225,7 +225,7 @@ export default function ReportsPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Clientes con compras</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">

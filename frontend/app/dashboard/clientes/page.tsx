@@ -601,7 +601,7 @@ export default function ClientsPage() {
   return (
     <div className="ui-page font-sans">
       <div className="ui-kpi-grid-3">
-          <Card tier="hero" className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium text-primary">Total clientes</CardDescription>
               <CardTitle className="ui-kpi-value text-primary mt-1">
@@ -618,7 +618,7 @@ export default function ClientsPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Clientes activos</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -635,7 +635,7 @@ export default function ClientsPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card">
+          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
             <CardHeader>
               <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
               <CardTitle className="ui-kpi-value text-foreground mt-1">

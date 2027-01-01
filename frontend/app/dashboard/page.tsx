@@ -721,7 +721,7 @@ export default function Page() {
       
       {/* Hero + Operational Dashboard Metrics (uniform hierarchy & 8pt rhythm across all themes) */}
       <div className="ui-kpi-grid">
-        <Card tier="hero" className="@container/card">
+        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Ingresos totales</CardDescription>
             <CardTitle className="ui-kpi-value text-primary mt-1">
@@ -748,7 +748,7 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="@container/card">
+        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Ventas (órdenes)</CardDescription>
             <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -770,7 +770,7 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="@container/card">
+        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Total clientes</CardDescription>
             <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -792,7 +792,7 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="@container/card">
+        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Productos en almacén</CardDescription>
             <CardTitle className="ui-kpi-value text-foreground mt-1">
