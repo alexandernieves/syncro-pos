@@ -22,11 +22,19 @@ const ICON_COLOR: Record<GlazedAccent, string> = {
 };
 
 const BOTTOM_TINT: Record<GlazedAccent, string> = {
-  primary: "color-mix(in oklab, var(--primary) 14%, transparent)",
-  neutral: "color-mix(in oklab, var(--primary) 10%, transparent)",
-  good: "rgba(16, 185, 129, 0.12)",
-  warn: "rgba(245, 158, 11, 0.12)",
-  bad: "rgba(244, 63, 94, 0.12)",
+  primary: "color-mix(in oklab, var(--primary) 18%, transparent)",
+  neutral: "color-mix(in oklab, var(--primary) 12%, transparent)",
+  good: "rgba(16, 185, 129, 0.15)",
+  warn: "rgba(245, 158, 11, 0.15)",
+  bad: "rgba(244, 63, 94, 0.15)",
+};
+
+const MID_TINT: Record<GlazedAccent, string> = {
+  primary: "color-mix(in oklab, var(--primary) 6%, transparent)",
+  neutral: "color-mix(in oklab, var(--primary) 4%, transparent)",
+  good: "rgba(16, 185, 129, 0.05)",
+  warn: "rgba(245, 158, 11, 0.05)",
+  bad: "rgba(244, 63, 94, 0.05)",
 };
 
 /**
@@ -119,20 +127,20 @@ export function GlazedKpiCard({
         className,
       )}
     >
-      {/* Floating glazed icon orb sitting outside inside the curved corner pocket */}
+      {/* Floating glazed rounded-square icon tile aligned flush to top-right corner */}
       {icon && (
         <div
           aria-hidden
           style={{
-            background: "var(--nubi-orb-bg)",
+            background: `linear-gradient(to top, ${MID_TINT[accent]} 0%, transparent 65%), var(--nubi-orb-bg)`,
             boxShadow: "var(--nubi-orb-shadow)",
           }}
           className={cn(
-            "pointer-events-none absolute top-0 right-0 z-20 flex size-[42px] items-center justify-center rounded-full backdrop-blur-xl transition-transform duration-300 ease-out group-hover/glazed:scale-105 group-hover/glazed:-translate-y-0.5",
+            "pointer-events-none absolute top-0 right-0 z-20 flex size-[44px] items-center justify-center rounded-[14px] backdrop-blur-xl transition-transform duration-300 ease-out group-hover/glazed:scale-105 group-hover/glazed:-translate-y-0.5",
             ICON_COLOR[accent],
           )}
         >
-          <span className="pointer-events-none absolute top-1 left-2 h-1 w-3.5 rounded-full bg-white/80 dark:bg-white/25 blur-[0.8px]" />
+          <span className="pointer-events-none absolute top-1 left-2 h-1 w-5 rounded-full bg-white/80 dark:bg-white/25 blur-[0.8px]" />
           <span className="relative z-10 flex items-center justify-center">{icon}</span>
         </div>
       )}
@@ -161,7 +169,7 @@ export function GlazedKpiCard({
         <div
           data-slot="card"
           style={{
-            background: `linear-gradient(to top, ${BOTTOM_TINT[accent]} 0%, color-mix(in oklab, var(--card) 55%, transparent) 46%, transparent 78%), var(--nubi-card-bg)`,
+            background: `linear-gradient(to top, ${BOTTOM_TINT[accent]} 0%, ${MID_TINT[accent]} 48%, transparent 88%), var(--nubi-card-bg)`,
             boxShadow: "var(--nubi-card-shadow)",
             ...(hasShape ? { clipPath: `url(#${clipId})`, WebkitClipPath: `url(#${clipId})` } : {}),
           }}
