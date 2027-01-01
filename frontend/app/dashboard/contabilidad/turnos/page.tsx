@@ -93,66 +93,72 @@ export default function TurnosPage() {
   }, [loadData]);
 
   return (
-    <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 font-sans px-4 lg:px-6">
-      <div className="flex items-center justify-between">
+    <div className="ui-page font-sans">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Cierres de caja y turnos</h1>
-          <p className="text-muted-foreground">Historial de auditorías y cuadres de caja de la sucursal actual.</p>
+          <h1 className="ui-page-title">Cierres de caja y turnos</h1>
+          <p className="text-sm text-muted-foreground mt-1">Historial de auditorías y cuadres de caja de la sucursal actual.</p>
         </div>
         <Button 
           variant="outline" 
           onClick={loadData} 
           disabled={loading}
-          className="rounded-xl border-zinc-200 dark:border-zinc-800"
+          className="rounded-lg"
         >
           <IconRefresh className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
           Sincronizar
         </Button>
       </div>
 
-      {/* Metrics Row - Compact Dashboard Standard Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        <Card className="@container/card bg-gradient-to-t from-emerald-500/5 to-card shadow-xs py-3">
-          <CardHeader className="py-1 px-4">
-            <CardDescription className="text-xs">Cuadres perfectos</CardDescription>
-            <CardTitle className="text-xl font-bold tabular-nums text-emerald-600">
+      {/* Metrics Row - 8pt KPI Cards */}
+      <div className="ui-kpi-grid-3">
+        <Card className="@container/card">
+          <CardHeader>
+            <CardDescription className="text-xs font-medium">Cuadres perfectos</CardDescription>
+            <CardTitle className="ui-kpi-value text-emerald-600 dark:text-emerald-400 mt-1">
               {totalAudits.perfect}
             </CardTitle>
-            <CardAction className="top-2.5 right-3">
-              <IconCheck size={18} className="text-emerald-500/40" />
+            <CardAction>
+              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                <IconCheck size={18} />
+              </span>
             </CardAction>
           </CardHeader>
-          <CardFooter className="py-1 px-4 text-xs font-medium text-emerald-600">
+          <CardFooter className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
             Sin diferencias ($0.00)
           </CardFooter>
         </Card>
 
-        <Card className="@container/card bg-gradient-to-t from-rose-500/5 to-card shadow-xs py-3">
-          <CardHeader className="py-1 px-4">
-            <CardDescription className="text-xs">Turnos con faltantes</CardDescription>
-            <CardTitle className="text-xl font-bold tabular-nums text-rose-600">
+        <Card className="@container/card">
+          <CardHeader>
+            <CardDescription className="text-xs font-medium">Turnos con faltantes</CardDescription>
+            <CardTitle className="ui-kpi-value text-rose-600 dark:text-rose-400 mt-1">
               {totalAudits.missing}
             </CardTitle>
-            <CardAction className="top-2.5 right-3">
-              <IconX size={18} className="text-rose-500/40" />
+            <CardAction>
+              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                <IconX size={18} />
+              </span>
             </CardAction>
           </CardHeader>
-          <CardFooter className="py-1 px-4 text-xs font-medium text-rose-600">
+          <CardFooter className="text-xs font-medium text-rose-600 dark:text-rose-400">
             Diferencia negativa
           </CardFooter>
         </Card>
 
-        <Card className="@container/card bg-gradient-to-t from-amber-500/5 to-card shadow-xs py-3">
-          <CardHeader className="py-1 px-4">
-            <CardDescription className="text-xs">Turnos con sobrantes</CardDescription>
-            <CardTitle className="text-xl font-bold tabular-nums text-amber-600">
+        <Card className="@container/card">
+          <CardHeader>
+            <CardDescription className="text-xs font-medium">Turnos con sobrantes</CardDescription>
+            <CardTitle className="ui-kpi-value text-amber-600 dark:text-amber-400 mt-1">
               {totalAudits.surplus}
             </CardTitle>
-            <CardAction className="top-2.5 right-3">
-              <IconAlertCircle size={18} className="text-amber-500/40" />
+            <CardAction>
+              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <IconAlertCircle size={18} />
+              </span>
             </CardAction>
           </CardHeader>
-          <CardFooter className="py-1 px-4 text-xs font-medium text-amber-600">
+          <CardFooter className="text-xs font-medium text-amber-600 dark:text-amber-400">
             Diferencia positiva
           </CardFooter>
         </Card>

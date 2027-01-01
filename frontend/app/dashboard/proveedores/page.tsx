@@ -316,12 +316,10 @@ export default function SuppliersPage() {
   };
 
   return (
-    <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 font-sans">
-      
-    <div className="flex flex-col gap-6 w-full">
+    <div className="ui-page font-sans">
       {/* Top Banner Stats */}
       {alertsSummary && (
-    <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
+    <div className="ui-kpi-grid">
       {/* Deuda Total / Balance (Hero KPI) */}
       <Card tier="hero" className="@container/card">
         <CardHeader>
@@ -397,7 +395,7 @@ export default function SuppliersPage() {
     </div>
       )}
 
-      <div className="flex items-center justify-between px-4 lg:px-6">
+      <div className="flex items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
           <h1 className="ui-page-title">Directorio de proveedores</h1>
           <p className="text-sm text-muted-foreground">Gestión integral de suministros y relaciones comerciales.</p>
@@ -595,8 +593,8 @@ export default function SuppliersPage() {
         </div>
       </div>
 
-      <div className="px-4 lg:px-6 space-y-4">
-          <div className="flex-1 mt-4">
+      <div className="space-y-4">
+          <div className="flex-1">
               {loading ? (
                   <Skeleton className="h-[500px] w-full rounded-2xl" />
               ) : (
@@ -642,7 +640,6 @@ export default function SuppliersPage() {
               )}
           </div>
       </div>
-    </div>
     </div>
   );
 }

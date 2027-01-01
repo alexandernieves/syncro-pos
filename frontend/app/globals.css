@@ -418,7 +418,16 @@ html[data-mode="dark"] img[src="/syncro.png"] {
 
 @layer utilities {
   .ui-page {
-    @apply flex flex-1 flex-col gap-5 px-4 py-5 md:gap-6 md:py-6 lg:px-6;
+    @apply flex flex-1 flex-col gap-6 p-4 md:gap-8 md:p-6;
+  }
+  .ui-section {
+    @apply flex flex-col gap-4 md:gap-6;
+  }
+  .ui-kpi-grid {
+    @apply grid grid-cols-1 gap-4 @xl/main:grid-cols-2 @5xl/main:grid-cols-4;
+  }
+  .ui-kpi-grid-3 {
+    @apply grid grid-cols-1 gap-4 @xl/main:grid-cols-2 @5xl/main:grid-cols-3;
   }
   .ui-page-title {
     @apply text-2xl font-bold tracking-[-0.02em] text-foreground leading-tight;
@@ -472,6 +481,12 @@ body {
 :root {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --header-height: calc(var(--spacing) * 12 + 1px);
+  /* Escala base 8pt (4px solo como medio paso micro en iconos/labels) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
 }
 
 .theme-scaled {
@@ -480,16 +495,6 @@ body {
     --text-lg: 1.05rem;
     --text-base: 0.85rem;
     --text-sm: 0.8rem;
-    --spacing: 0.222222rem;
-  }
-
-  [data-slot="card"] {
-    --spacing: 0.16rem;
-  }
-
-  [data-slot="select-trigger"],
-  [data-slot="toggle-group-item"] {
-    --spacing: 0.222222rem;
   }
 }
 

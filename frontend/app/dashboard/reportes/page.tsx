@@ -120,10 +120,10 @@ export default function ReportsPage() {
   }, [sales]);
 
   return (
-    <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 font-sans">
+    <div className="ui-page font-sans">
       
       {/* Header with Dashboard Style Actions */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 px-4 lg:px-6">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <h1 className="ui-page-title">Reportes de inteligencia</h1>
           <p className="text-sm text-muted-foreground mt-0.5">Análisis de rendimiento, ventas y métricas clave en tiempo real.</p>
@@ -150,10 +150,12 @@ export default function ReportsPage() {
       </div>
 
       {/* Main Interactive Chart */}
-      <div className="px-4 lg:px-6">
+      <div>
         <ChartAreaInteractive data={chartData} />
-      </div>      {/* Optimized Metric Cards - Uniform theme hierarchy */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
+      </div>
+
+      {/* Optimized Metric Cards - Uniform 8pt rhythm & theme hierarchy */}
+      <div className="ui-kpi-grid">
           <Card tier="hero" className="@container/card">
             <CardHeader>
               <CardDescription className="text-xs font-medium text-primary">Ventas totales</CardDescription>
@@ -248,13 +250,13 @@ export default function ReportsPage() {
       </div>
 
       {/* Secondary Dynamic Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 px-4 lg:px-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <ChartBarSales data={topProducts} />
           <ChartRadialCategories sales={sales} />
       </div>
 
       {/* Footer Info / Log mirroring dashboard look */}
-      <div className="px-4 lg:px-6 mb-4">
+      <div>
           <Card className="bg-muted/30 border-dashed border-2 shadow-none flex flex-col items-center justify-center p-8 gap-4 overflow-hidden group hover:bg-muted/50 transition-colors cursor-pointer">
               <div className="size-12 rounded-full bg-background flex items-center justify-center shadow-sm group-hover:scale-110 transition-transform">
                   <IconReportAnalytics className="text-primary" />

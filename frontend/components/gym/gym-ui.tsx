@@ -3,14 +3,14 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { type MemberStatus, STATUS_CLASS, STATUS_LABEL } from "@/lib/gym";
 
-/** Page shell for the gym views: same spacing as the rest of the dashboard. */
+/** Page shell for the gym views: same 8pt rhythm as the rest of the dashboard. */
 export function GymPage({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cn("flex flex-col gap-4 px-4 py-4 md:gap-6 md:py-6 lg:px-6", className)}>{children}</div>;
+  return <div className={cn("ui-page", className)}>{children}</div>;
 }
 
 export function GymPageHeader({ title, description, actions }: { title: string; description?: React.ReactNode; actions?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
         <h1 className="ui-page-title">{title}</h1>
         {description && <p className="mt-1 text-sm text-muted-foreground leading-relaxed">{description}</p>}

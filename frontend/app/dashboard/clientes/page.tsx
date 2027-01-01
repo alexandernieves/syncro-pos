@@ -599,23 +599,17 @@ export default function ClientsPage() {
   ];
 
   return (
-    <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6 font-sans">
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-3">
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+    <div className="ui-page font-sans">
+      <div className="ui-kpi-grid-3">
+          <Card tier="hero" className="@container/card">
             <CardHeader>
-              <CardDescription>Total clientes</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+              <CardDescription className="text-xs font-medium text-primary">Total clientes</CardDescription>
+              <CardTitle className="ui-kpi-value text-primary mt-1">
                 {clients.length}
               </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 opacity-0">
-                  <IconTrendingUp className="size-3 text-primary" />
-                  +0%
-                </Badge>
-              </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium">
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
                 Cartera de clientes registrados
               </div>
               <div className="text-muted-foreground">
@@ -624,21 +618,15 @@ export default function ClientsPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription>Clientes activos</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+              <CardDescription className="text-xs font-medium">Clientes activos</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 {clients.filter(c => c.isActive).length}
               </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 opacity-0">
-                  <IconTrendingUp className="size-3 text-muted-foreground" />
-                  100%
-                </Badge>
-              </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium">
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
                 Retención de clientes
               </div>
               <div className="text-muted-foreground">
@@ -647,21 +635,15 @@ export default function ClientsPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription>Ticket promedio</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl text-amber-600">
+              <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 {formatCurrency(ticketPromedio)}
               </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 opacity-0">
-                  <IconTrendingUp className="size-3 text-amber-500" />
-                  +0%
-                </Badge>
-              </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium text-amber-600">
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
                 Valor promedio por venta
               </div>
               <div className="text-muted-foreground">
@@ -675,7 +657,7 @@ export default function ClientsPage() {
 
       {/* Tabs Layout Mirroring Dashboard EXACTLY */}
       <Tabs defaultValue="perfiles" className="w-full flex flex-col gap-6">
-        <div className="flex items-center justify-between px-4 lg:px-6">
+        <div className="flex items-center justify-between gap-4">
           <TabsList className="**:data-[slot=badge]:bg-muted-foreground/30 **:data-[slot=badge]:size-5 **:data-[slot=badge]:rounded-full **:data-[slot=badge]:px-1">
             <TabsTrigger value="perfiles">Cartera de clientes</TabsTrigger>
             <TabsTrigger value="abonos" className="relative" onClick={loadSubmissions}>
@@ -704,7 +686,7 @@ export default function ClientsPage() {
           </div>
         </div>
 
-        <TabsContent value="perfiles" className="px-4 lg:px-6 space-y-4">
+        <TabsContent value="perfiles" className="space-y-4">
             <div className="overflow-hidden">
                 {loading ? (
                     <Skeleton className="h-[500px] w-full rounded-xl" />
@@ -721,7 +703,7 @@ export default function ClientsPage() {
         </TabsContent>
 
         {/* === ABONOS POR VALIDAR TAB === */}
-        <TabsContent value="abonos" className="px-4 lg:px-6 space-y-4">
+        <TabsContent value="abonos" className="space-y-4">
           {submissionsLoading ? (
             <Skeleton className="h-[400px] w-full rounded-2xl" />
           ) : submissions.length === 0 ? (

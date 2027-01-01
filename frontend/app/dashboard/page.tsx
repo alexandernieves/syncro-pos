@@ -707,8 +707,8 @@ export default function Page() {
 
   if (loading) {
     return (
-      <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 px-4 lg:px-6">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="ui-page">
+        <div className="ui-kpi-grid">
           {[1,2,3,4].map(i => <Skeleton key={i} className="h-40 rounded-xl" />)}
         </div>
         <Skeleton className="h-[400px] rounded-xl" />
@@ -717,10 +717,10 @@ export default function Page() {
   }
 
   return (
-    <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 font-sans">
+    <div className="ui-page font-sans">
       
-      {/* Hero + Operational Dashboard Metrics (uniform hierarchy across all themes) */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
+      {/* Hero + Operational Dashboard Metrics (uniform hierarchy & 8pt rhythm across all themes) */}
+      <div className="ui-kpi-grid">
         <Card tier="hero" className="@container/card">
           <CardHeader>
             <CardDescription className="text-xs font-medium text-primary">Ingresos totales</CardDescription>
@@ -817,7 +817,7 @@ export default function Page() {
 
       {/* Syncro Growth Partner Section */}
       {(stats?.settings?.showSalesGoal || stats?.settings?.showNetMargin) && (
-        <div className="px-4 lg:px-6">
+        <div>
           <div className="flex items-center gap-2 mb-4">
             <IconTarget size={18} className="text-primary" />
             <h2 className="ui-section-title">Métricas clave de tu negocio</h2>
@@ -883,11 +883,11 @@ export default function Page() {
         </div>
       )}
 
-      <div className="px-4 lg:px-6">
+      <div>
         <ChartAreaInteractive data={stats?.chartData} />
       </div>
       
-      <div className="px-4 lg:px-6">
+      <div>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold text-foreground">

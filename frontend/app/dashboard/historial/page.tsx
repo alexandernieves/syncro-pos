@@ -409,78 +409,78 @@ export default function HistorialPage() {
   ];
 
   return (
-    <div className="flex flex-col gap-6 py-4 md:py-6 font-sans">
+    <div className="ui-page font-sans">
       
       {/* Metrics Row */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 md:grid-cols-3">
-          <Card className="shadow-sm border-none bg-card">
+      <div className="ui-kpi-grid-3">
+          <Card tier="hero">
             <CardHeader>
-              <CardDescription className="text-[10px] font-semibold tracking-tight text-muted-foreground">Acciones totales</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums">
+              <CardDescription className="text-xs font-medium text-primary">Acciones totales</CardDescription>
+              <CardTitle className="ui-kpi-value text-primary mt-1">
                 {stats?.totalActions || 0}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-primary/20 text-primary bg-primary/5">
+                <Badge variant="outline" className="gap-1 border-primary/25 text-primary bg-primary/10">
                   <IconTrendingUp size={12} />
                   Realtime
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-[10px] pb-5">
-              <div className="line-clamp-1 flex gap-2 font-bold text-muted-foreground tracking-tight">
-                Actividad operativa intensa <IconTrendingUp className="size-3 text-primary" />
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
+                Actividad operativa intensa <IconTrendingUp className="size-3.5 text-primary" />
               </div>
             </CardFooter>
           </Card>
 
-          <Card className="shadow-sm border-none bg-card">
+          <Card>
             <CardHeader>
-              <CardDescription className="text-[10px] font-semibold tracking-tight text-muted-foreground">Alertas críticas</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums text-rose-600">
+              <CardDescription className="text-xs font-medium">Alertas críticas</CardDescription>
+              <CardTitle className={`ui-kpi-value mt-1 ${(stats?.criticalAlerts || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
                 {stats?.criticalAlerts || 0}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-rose-500/20 text-rose-600 bg-rose-500/5">
+                <Badge variant={(stats?.criticalAlerts || 0) > 0 ? "destructive" : "outline"} className="gap-1">
                   <IconShieldCheck size={12} />
-                  Atención
+                  {(stats?.criticalAlerts || 0) > 0 ? "Atención" : "Normal"}
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-[10px] pb-5">
-              <div className="line-clamp-1 flex gap-2 font-bold text-muted-foreground tracking-tight">
-                Incidentes de seguridad <IconShieldCheck className="size-3 text-rose-500" />
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-muted-foreground">
+                Incidentes de seguridad <IconShieldCheck className="size-3.5 text-rose-500" />
               </div>
             </CardFooter>
           </Card>
 
-          <Card className="shadow-sm border-none bg-card">
+          <Card>
             <CardHeader>
-              <CardDescription className="text-[10px] font-semibold tracking-tight text-muted-foreground">Estabilidad sistema</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums text-emerald-600">
+              <CardDescription className="text-xs font-medium">Estabilidad del sistema</CardDescription>
+              <CardTitle className="ui-kpi-value text-emerald-600 dark:text-emerald-400 mt-1">
                 {stats?.systemStability || 99.9}%
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-emerald-500/20 text-emerald-600 bg-emerald-500/5">
+                <Badge variant="success" className="gap-1">
                   <IconCheck size={12} />
                   Optimal
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-[10px] pb-5">
-              <div className="line-clamp-1 flex gap-2 font-bold text-muted-foreground tracking-tight">
-                Plataforma 100% operativa <IconCheck className="size-3 text-emerald-500" />
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-muted-foreground">
+                Plataforma 100% operativa <IconCheck className="size-3.5 text-emerald-500" />
               </div>
             </CardFooter>
           </Card>
       </div>
 
       {/* Header Info */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 px-4 lg:px-6">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
+          <h1 className="ui-page-title flex items-center gap-2">
             <IconHistory size={24} className="text-primary" /> Auditoría de sistema
           </h1>
-          <p className="text-sm text-muted-foreground font-medium">Registro cronológico de todas las acciones y eventos ejecutados en la plataforma.</p>
+          <p className="text-sm text-muted-foreground mt-1">Registro cronológico de todas las acciones y eventos ejecutados en la plataforma.</p>
         </div>
         <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" className="gap-2 h-9 shadow-sm" onClick={fetchData}>
@@ -491,7 +491,7 @@ export default function HistorialPage() {
       </div>
 
       <Tabs defaultValue="actividad" className="w-full flex flex-col gap-6">
-        <div className="px-4 lg:px-6">
+        <div>
           <TabsList>
             <TabsTrigger value="actividad">Actividad global</TabsTrigger>
             <TabsTrigger value="nubi" className="gap-1.5">
@@ -508,7 +508,7 @@ export default function HistorialPage() {
           </TabsList>
         </div>
 
-        <TabsContent value="actividad" className="px-4 lg:px-6 space-y-4">
+        <TabsContent value="actividad" className="space-y-4">
             {loading ? (
                 <Skeleton className="h-[500px] w-full rounded-xl" />
             ) : (
@@ -521,7 +521,7 @@ export default function HistorialPage() {
             )}
         </TabsContent>
 
-        <TabsContent value="nubi" className="px-4 lg:px-6 space-y-4">
+        <TabsContent value="nubi" className="space-y-4">
             {loading ? (
                 <Skeleton className="h-[500px] w-full rounded-xl" />
             ) : (
@@ -536,7 +536,7 @@ export default function HistorialPage() {
             )}
         </TabsContent>
 
-        <TabsContent value="seguridad" className="px-4 lg:px-6 space-y-4">
+        <TabsContent value="seguridad" className="space-y-4">
             {loading ? (
                 <Skeleton className="h-[500px] w-full rounded-xl" />
             ) : (
@@ -549,7 +549,7 @@ export default function HistorialPage() {
             )}
         </TabsContent>
 
-        <TabsContent value="mantenimiento" className="px-4 lg:px-6 space-y-4">
+        <TabsContent value="mantenimiento" className="space-y-4">
             {loading ? (
                 <Skeleton className="h-[500px] w-full rounded-xl" />
             ) : (

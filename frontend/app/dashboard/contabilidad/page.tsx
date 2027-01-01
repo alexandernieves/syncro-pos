@@ -422,7 +422,7 @@ export default function AccountingPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 font-sans text-secondary-foreground">
+    <div className="ui-page font-sans text-secondary-foreground">
       
       {/* Print Styles */}
       <style dangerouslySetInnerHTML={{ __html: `
@@ -451,9 +451,9 @@ export default function AccountingPage() {
       `}} />
 
       {/* Header with Filters */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-4 lg:px-6 border-b pb-6 no-print">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-6 no-print">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+          <h1 className="ui-page-title flex items-center gap-2">
             <IconReportAnalytics className="text-primary" size={24} />
             Contabilidad y finanzas
           </h1>
@@ -509,7 +509,7 @@ export default function AccountingPage() {
       </div>
       
       {/* KPIs Contables con jerarquía clara por tema (protagonista en primary, métricas operativas neutras) */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
+      <div className="ui-kpi-grid">
           
           {/* 1. VENTAS TOTALES (Hero KPI) */}
           <Card tier="hero" className="@container/card">
@@ -605,7 +605,7 @@ export default function AccountingPage() {
       </div>
 
       {/* 🚀 MARGEN NETO Y SALUD OPERATIVA */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 px-4 lg:px-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           
           {/* Main Chart: Sales Trend */}
           <div className="lg:col-span-2">
@@ -682,7 +682,7 @@ export default function AccountingPage() {
       </div>
 
       {/* 🏆 TOP PRODUCTOS RENTABLES */}
-      <div className="px-4 lg:px-6">
+      <div>
         <Card className="border-none shadow-sm overflow-hidden">
           <CardHeader className="bg-muted/10 pb-4">
             <div className="flex justify-between items-center">
@@ -725,7 +725,7 @@ export default function AccountingPage() {
 
       {/* Tabs Layout with Table */}
       <Tabs defaultValue="estado-resultados" className="w-full flex flex-col gap-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 lg:px-6 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-4 no-print">
           <TabsList className="flex-wrap h-auto">
             <TabsTrigger value="estado-resultados">Estado de resultados</TabsTrigger>
             <TabsTrigger value="flujo-efectivo">Flujo de efectivo</TabsTrigger>
@@ -758,7 +758,7 @@ export default function AccountingPage() {
           </div>
         </div>
 
-        <TabsContent value="movimientos" className="px-4 lg:px-6 space-y-4">
+        <TabsContent value="movimientos" className="space-y-4">
             <div className="flex flex-col gap-1 mb-2">
                 <h2 className="text-xl font-bold tracking-tight">Transacciones maestras</h2>
                 <p className="text-sm text-muted-foreground font-medium">Auditoría completa de asientos contables (ventas, compras de mercancía, gastos y mermas).</p>
@@ -773,7 +773,7 @@ export default function AccountingPage() {
             </div>
         </TabsContent>
 
-        <TabsContent value="flujo-efectivo" className="px-4 lg:px-6">
+        <TabsContent value="flujo-efectivo">
           <Card className="border-none shadow-sm rounded-2xl bg-card p-6 print-report">
             <div className="flex flex-col items-center text-center pb-6 border-b mb-6">
               <h2 className="text-xl font-bold">Flujo de efectivo real</h2>
@@ -856,7 +856,7 @@ export default function AccountingPage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="estado-resultados" className="px-4 lg:px-6">
+        <TabsContent value="estado-resultados">
           <Card className="border-none shadow-sm rounded-2xl bg-card p-6 print-report">
             {/* Report Header */}
             <div className="flex flex-col items-center text-center pb-6 border-b mb-6">
@@ -1048,7 +1048,7 @@ export default function AccountingPage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="balance-general" className="px-4 lg:px-6">
+        <TabsContent value="balance-general">
           <Card className="border-none shadow-sm rounded-2xl bg-card p-6 print-report">
             {/* Report Header */}
             <div className="flex flex-col items-center text-center pb-6 border-b mb-6">

@@ -141,10 +141,10 @@ export default function AlmacenPage() {
   }, [tableData, products]);
 
   return (
-    <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 font-sans">
+    <div className="ui-page font-sans">
       
       {/* Metrics Header */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-3">
+      <div className="ui-kpi-grid-3">
           <Card tier="hero" className="@container/card">
             <CardHeader>
               <CardDescription className="text-xs font-medium text-primary">Valor del almacén</CardDescription>
@@ -217,8 +217,8 @@ export default function AlmacenPage() {
           </Card>
       </div>
 
-      <div className="px-4 lg:px-6 space-y-2">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+      <div className="ui-section">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
               <div>
                 <h2 className="ui-page-title">Gestión de inventario</h2>
                 <p className="text-sm text-muted-foreground mt-0.5">Control de existencias, variantes y parámetros de reabastecimiento.</p>

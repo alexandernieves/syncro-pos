@@ -4021,7 +4021,7 @@ export default function POSPage() {
         </div>
       </header>
 
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden gap-3 lg:gap-4 p-2.5 sm:p-4 lg:p-6 pb-2 min-h-0">
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden gap-4 p-2 sm:p-4 pb-2 min-h-0">
 
         {/* MOBILE VIEW SWITCHER (<lg) */}
         <div className="flex lg:hidden items-center gap-1.5 p-1 bg-[#EAE5DC]/70 border border-[#DAD5CC] rounded-xl shrink-0">
@@ -4053,12 +4053,12 @@ export default function POSPage() {
 
         {/* SECCIÓN IZQUIERDA: CONTENIDO PRINCIPAL (PRODUCTOS O HISTORIAL) */}
         <div className={cn(
-          "flex-1 min-h-0 flex-col gap-3 lg:gap-4 overflow-hidden",
+          "flex-1 min-h-0 flex-col gap-4 overflow-hidden",
           mobilePosTab === "catalog" ? "flex" : "hidden lg:flex"
         )}>
 
           {/* BARRA DE CONTROLES SUPERIOR */}
-          <div className="flex items-center justify-between gap-1.5 shrink-0 flex-wrap 2xl:flex-nowrap">
+          <div className="flex items-center justify-between gap-2 shrink-0 flex-wrap 2xl:flex-nowrap">
             {/* Buscador (Solo en vista POS) */}
             <div className={cn(
               "flex items-center gap-1.5 bg-[#FAF7F2] border border-[#E8E4DC] rounded-xl px-2.5 h-11 flex-1 min-w-[220px] lg:min-w-[300px] 2xl:min-w-[220px] overflow-hidden shadow-xs transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20",

@@ -1501,19 +1501,16 @@ export default function ProductosPage() {
   );
 
   return (
-    <div className="flex flex-col gap-5 sm:gap-6 p-3 sm:p-4 lg:p-6 min-w-0">
-      <div className="flex flex-col lg:flex-row lg:justify-between lg:items-end gap-3">
+    <div className="ui-page min-w-0">
+      <div className="flex flex-col lg:flex-row lg:justify-between lg:items-end gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold font-heading">Syncro retail hub</h1>
-            <Badge variant="outline" className={cn(
-              "hidden sm:inline-flex text-[10px] h-5 py-0 px-1.5 font-bold",
-              isOnline ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" : "bg-rose-500/10 text-rose-600 border-rose-500/20"
-            )}>
+            <h1 className="ui-page-title">Syncro retail hub</h1>
+            <Badge variant={isOnline ? "success" : "destructive"} className="hidden sm:inline-flex">
               {isOnline ? 'Online' : 'Offline'}
             </Badge>
           </div>
-          <p className="text-muted-foreground text-xs sm:text-sm">Gestión avanzada de productos y variantes</p>
+          <p className="text-muted-foreground text-xs sm:text-sm mt-1">Gestión avanzada de productos y variantes</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* View toggle */}
