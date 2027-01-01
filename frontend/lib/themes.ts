@@ -9,7 +9,7 @@
  * POS_THEME_KEY) so the page paints with it before anything loads, and the app theme survives
  * signing out (the login screen keeps the last one).
  */
-export type ThemeId = "syncro" | "oscuro" | "atardecer" | "navidad" | "santa" | "minimarket-ph";
+export type ThemeId = "syncro" | "oscuro" | "atardecer" | "navidad" | "santa";
 
 export type SyncroTheme = {
   id: ThemeId;
@@ -18,8 +18,6 @@ export type SyncroTheme = {
   mode: "light" | "dark";
   /** Only offered in the Christmas season (Nov 1 – Jan 6, the same as the mascot's outfits). */
   seasonal?: boolean;
-  /** Exclusive themes visible and selectable only for matching client accounts/businesses. */
-  exclusiveTo?: string[];
   /** Colours for the preview card: frame, view, card, text, accent. */
   preview: { shell: string; background: string; card: string; text: string; muted: string; primary: string };
 };
@@ -62,22 +60,12 @@ export const THEMES: SyncroTheme[] = [
     seasonal: true,
     preview: { shell: "#0F3324", background: "#FBF7EF", card: "#FFFDF8", text: "#2B1B17", muted: "#A9C4B4", primary: "#C8262C" },
   },
-  {
-    id: "minimarket-ph",
-    name: "Minimarket PH",
-    description: "Edición exclusiva dorada y púrpura cósmico con acentos ámbar, magenta y cian para Minimarket PH.",
-    mode: "dark",
-    exclusiveTo: ["paholamazabarroso@gmail.com"],
-    preview: { shell: "#000424", background: "#140524", card: "#2E0742", text: "#FEF6F0", muted: "#F8EDC3", primary: "#F6D673" },
-  },
 ];
 
 export const DEFAULT_THEME: ThemeId = "syncro";
 export const THEME_KEY = "syncro-theme";
 /** A cashier's own POS theme (cleared when they sign out) */
 export const POS_THEME_KEY = "syncro-theme-pos";
-/** Scoped owner email for the active business (`<businessId>|<email>`) so exclusive themes never leak across accounts. */
-export const THEME_SCOPE_KEY = "syncro-theme-scope";
 export const THEME_EVENT = "syncro-theme-change";
 
 /** What the server keeps in Setting.themes */
@@ -91,7 +79,11 @@ export function isChristmasSeason(d = new Date()) {
   return m === 10 || m === 11 || (m === 0 && d.getDate() <= 6);
 }
 
-const normalizeEmail = (v?: string | null) => String(v || "").trim().toLowerCase();
+/** Themes that can be picked today (the Christmas ones only in season). */
+export function availableThemes(d = new Date()) {
+  const season = isChristmasSeason(d);
+  return THEMES.filter((t) => !t.seasonal || season);
+}
 
 const read = (key: string) => {
   try {
@@ -109,52 +101,6 @@ const write = (key: string, id: string | null) => {
     // storage blocked: still applied for this visit
   }
 };
-
-/** Stores the active business's owner email scoped by businessId so exclusive themes never bleed to other accounts. */
-export function rememberThemeScope(businessId?: string | null, email?: string | null) {
-  try {
-    const e = normalizeEmail(email);
-    if (businessId && e) localStorage.setItem(THEME_SCOPE_KEY, `${businessId}|${e}`);
-    else localStorage.removeItem(THEME_SCOPE_KEY);
-  } catch {
-    // storage blocked
-  }
-}
-
-function allowedEmails(): string[] {
-  const emails: string[] = [];
-  let currentBusinessId: string | null = null;
-  try {
-    const rawUser = localStorage.getItem("user") || sessionStorage.getItem("user");
-    const u = rawUser ? JSON.parse(rawUser) : null;
-    if (u?.email) emails.push(normalizeEmail(u.email));
-    if (u?.businessId) currentBusinessId = String(u.businessId);
-  } catch {
-    // ignore malformed storage
-  }
-  const scope = read(THEME_SCOPE_KEY);
-  if (scope) {
-    const [scopedBiz, scopedEmail] = scope.split("|");
-    // Only trust the cached business email if nobody is logged in yet (/login) OR it matches the current session's businessId
-    if (scopedEmail && (!currentBusinessId || currentBusinessId === scopedBiz)) {
-      emails.push(normalizeEmail(scopedEmail));
-    }
-  }
-  return emails.filter(Boolean);
-}
-
-export function isThemeAllowed(t: SyncroTheme, extraEmails?: (string | null | undefined)[]) {
-  if (!t.exclusiveTo?.length) return true;
-  const current = new Set([...allowedEmails(), ...(extraEmails ?? []).map(normalizeEmail)].filter(Boolean));
-  return t.exclusiveTo.some((allowed) => current.has(normalizeEmail(allowed)));
-}
-
-/** Themes that can be picked today (Christmas in season; exclusive ones only for their owner account). */
-export function availableThemes(d = new Date(), extraEmails?: (string | null | undefined)[]) {
-  const season = isChristmasSeason(d);
-  return THEMES.filter((t) => (!t.seasonal || season) && isThemeAllowed(t, extraEmails));
-}
-
 const find = (id: string | null) => availableThemes().find((t) => t.id === id) ?? null;
 
 /** The business's theme (dashboard and POS), as last known on this computer. */
@@ -183,13 +129,7 @@ export const storedPosTheme = () => find(read(POS_THEME_KEY));
  * business's; and for a cashier, their own POS theme. If the owner never saved one, the copy on
  * this computer stays as it was.
  */
-export function adoptServerThemes(
-  saved: SavedThemes | null | undefined,
-  who: { userId?: string; role?: string; branchId?: string | null; businessId?: string | null; businessEmail?: string | null },
-) {
-  if (who.businessId || who.businessEmail) {
-    rememberThemeScope(who.businessId, who.businessEmail);
-  }
+export function adoptServerThemes(saved: SavedThemes | null | undefined, who: { userId?: string; role?: string; branchId?: string | null }) {
   if (saved) {
     const app = (who.branchId && saved.branches?.[who.branchId]) || saved.business;
     if (app) write(THEME_KEY, app);
@@ -231,19 +171,9 @@ export const THEME_BOOT_SCRIPT = `(function(){try{
 var p=location.pathname;
 if(!(p.indexOf('/dashboard')===0||p.indexOf('/pos')===0||p.indexOf('/login')===0))return;
 var id=(p.indexOf('/pos')===0&&localStorage.getItem('${POS_THEME_KEY}'))||localStorage.getItem('${THEME_KEY}');if(!id||id==='${DEFAULT_THEME}')return;
-var themes=${JSON.stringify(Object.fromEntries(THEMES.map((t) => [t.id, { mode: t.mode, seasonal: !!t.seasonal, exclusiveTo: t.exclusiveTo ?? null }])))};
+var themes=${JSON.stringify(Object.fromEntries(THEMES.map((t) => [t.id, { mode: t.mode, seasonal: !!t.seasonal }])))};
 var t=themes[id];if(!t)return;
 var d=new Date(),m=d.getMonth();if(t.seasonal&&!(m===10||m===11||(m===0&&d.getDate()<=6)))return;
-if(t.exclusiveTo){
-var ru=localStorage.getItem('user')||sessionStorage.getItem('user');
-var u=ru?JSON.parse(ru):null;
-var emails=[];
-if(u&&u.email)emails.push(String(u.email).trim().toLowerCase());
-var sc=localStorage.getItem('${THEME_SCOPE_KEY}');
-if(sc){var pts=sc.split('|');if(pts[1]&&(!u||!u.businessId||String(u.businessId)===pts[0]))emails.push(pts[1].trim().toLowerCase());}
-var ok=t.exclusiveTo.some(function(e){return emails.indexOf(String(e).trim().toLowerCase())!==-1;});
-if(!ok)return;
-}
 var h=document.documentElement;h.setAttribute('data-syncro-theme',id);if(t.mode==='dark')h.setAttribute('data-mode','dark');
 }catch(e){}})();`;
 
