@@ -884,7 +884,10 @@ export default function Page() {
       )}
 
       <div>
-        <ChartAreaInteractive data={stats?.chartData} />
+        <ChartAreaInteractive
+          data={stats?.chartData}
+          goal={stats?.settings?.showSalesGoal ? Number(stats?.settings?.salesGoal || 0) : undefined}
+        />
       </div>
       
       <div>
