@@ -662,6 +662,77 @@ body {
   @apply overscroll-none bg-transparent;
 }
 
+/* Botones principales lustrados estilo Nubi (porcelana volumétrica + brillo especular superior) */
+.nubi-primary-btn,
+:is(.ant-btn-primary, .ant-btn-variant-solid.ant-btn-color-primary):not(.ant-btn-background-ghost) {
+  background-image:
+    radial-gradient(125% 160% at 26% -20%, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0.16) 36%, transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, transparent 48%, rgba(0, 0, 0, 0.11) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    inset 0 2px 2.5px rgba(255, 255, 255, 0.48),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.18),
+    0 6px 14px -4px color-mix(in oklab, var(--primary) 34%, rgba(0, 0, 0, 0.18)),
+    0 2px 4px -1px rgba(0, 0, 0, 0.1);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    filter 150ms ease,
+    opacity 150ms ease;
+}
+.nubi-primary-btn:hover:not(:disabled),
+:is(.ant-btn-primary, .ant-btn-variant-solid.ant-btn-color-primary):not(.ant-btn-background-ghost):hover:not(:disabled):not(.ant-btn-disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.03);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34),
+    inset 0 2px 3px rgba(255, 255, 255, 0.54),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.16),
+    0 9px 18px -4px color-mix(in oklab, var(--primary) 42%, rgba(0, 0, 0, 0.22)),
+    0 3px 6px -1px rgba(0, 0, 0, 0.12);
+}
+.nubi-primary-btn:active:not(:disabled),
+:is(.ant-btn-primary, .ant-btn-variant-solid.ant-btn-color-primary):not(.ant-btn-background-ghost):active:not(:disabled):not(.ant-btn-disabled) {
+  transform: scale(0.98) translateY(0.5px);
+  filter: brightness(0.98);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 2px 4px rgba(0, 0, 0, 0.22),
+    0 2px 6px -2px color-mix(in oklab, var(--primary) 28%, rgba(0, 0, 0, 0.16));
+}
+html[data-mode="dark"] :is(.nubi-primary-btn, .ant-btn-primary, .ant-btn-variant-solid.ant-btn-color-primary):not(.ant-btn-background-ghost) {
+  background-image:
+    radial-gradient(125% 160% at 26% -20%, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.1) 36%, transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, transparent 48%, rgba(0, 0, 0, 0.16) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+    inset 0 2px 2px rgba(255, 255, 255, 0.32),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.26),
+    0 6px 16px -4px color-mix(in oklab, var(--primary) 28%, rgba(0, 0, 0, 0.45)),
+    0 2px 4px -1px rgba(0, 0, 0, 0.25);
+}
+html[data-mode="dark"] :is(.nubi-primary-btn, .ant-btn-primary, .ant-btn-variant-solid.ant-btn-color-primary):not(.ant-btn-background-ghost):hover:not(:disabled):not(.ant-btn-disabled) {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.26),
+    inset 0 2px 2.5px rgba(255, 255, 255, 0.38),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.24),
+    0 9px 20px -4px color-mix(in oklab, var(--primary) 36%, rgba(0, 0, 0, 0.55)),
+    0 3px 6px -1px rgba(0, 0, 0, 0.3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .nubi-primary-btn,
+  :is(.ant-btn-primary, .ant-btn-variant-solid.ant-btn-color-primary):not(.ant-btn-background-ghost) {
+    transition: background-color 150ms ease, opacity 150ms ease;
+  }
+  .nubi-primary-btn:hover:not(:disabled),
+  .nubi-primary-btn:active:not(:disabled),
+  :is(.ant-btn-primary, .ant-btn-variant-solid.ant-btn-color-primary):not(.ant-btn-background-ghost):hover:not(:disabled),
+  :is(.ant-btn-primary, .ant-btn-variant-solid.ant-btn-color-primary):not(.ant-btn-background-ghost):active:not(:disabled) {
+    transform: none;
+  }
+}
+
 :root {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --header-height: calc(var(--spacing) * 12 + 1px);
