@@ -48,8 +48,6 @@ export function GlazedKpiCard({
   onClick,
   className,
 }: GlazedKpiCardProps) {
-  const uid = React.useId().replace(/:/g, "");
-
   return (
     <div
       onClick={onClick}
@@ -59,7 +57,7 @@ export function GlazedKpiCard({
         className,
       )}
     >
-      {/* Floating glazed icon orb sitting OUTSIDE the folded top-right corner */}
+      {/* Floating glazed icon orb sitting OUTSIDE the curved top-right scoop */}
       {icon && (
         <div
           aria-hidden
@@ -68,25 +66,25 @@ export function GlazedKpiCard({
             boxShadow: "var(--nubi-orb-shadow)",
           }}
           className={cn(
-            "pointer-events-none absolute -top-2 -right-2 z-20 flex size-9 items-center justify-center rounded-full backdrop-blur-xl transition-transform duration-300 ease-out group-hover/glazed:scale-105 group-hover/glazed:-translate-y-0.5",
+            "pointer-events-none absolute -top-1 -right-1 z-20 flex size-10 items-center justify-center rounded-full backdrop-blur-xl transition-transform duration-300 ease-out group-hover/glazed:scale-105 group-hover/glazed:-translate-y-0.5",
             ICON_COLOR[accent],
           )}
         >
           {/* Tiny specular dot matching Nubi's glazed orb look */}
-          <span className="pointer-events-none absolute top-1 left-1.5 h-1 w-3 rounded-full bg-white/80 dark:bg-white/25 blur-[0.8px]" />
+          <span className="pointer-events-none absolute top-1 left-2 h-1 w-3.5 rounded-full bg-white/80 dark:bg-white/25 blur-[0.8px]" />
           <span className="relative z-10 flex items-center justify-center">{icon}</span>
         </div>
       )}
 
-      {/* Outer filter wrapper so drop-shadow follows the cut diagonal corner cleanly */}
+      {/* Outer filter wrapper so drop-shadow follows the curved top-right scoop cleanly */}
       <div style={{ filter: "var(--nubi-card-drop)" }} className="relative h-full">
         <div
           data-slot="card"
           style={{
             background: "var(--nubi-card-bg)",
             boxShadow: "var(--nubi-card-shadow)",
-            maskImage: "linear-gradient(225deg, transparent 36px, #000 36.6px)",
-            WebkitMaskImage: "linear-gradient(225deg, transparent 36px, #000 36.6px)",
+            maskImage: "radial-gradient(circle 27px at calc(100% - 16px) 16px, transparent 26.5px, #000 27.3px)",
+            WebkitMaskImage: "radial-gradient(circle 27px at calc(100% - 16px) 16px, transparent 26.5px, #000 27.3px)",
           }}
           className="relative flex h-full flex-col justify-between gap-5 overflow-hidden rounded-[22px] py-6 px-6 pr-12"
         >
@@ -127,31 +125,6 @@ export function GlazedKpiCard({
             </div>
           )}
         </div>
-
-        {/* Folded corner flap sitting right at the diagonal crease (52x52px matching 36.6 * sqrt(2)) */}
-        <svg
-          aria-hidden
-          viewBox="0 0 52 52"
-          className="pointer-events-none absolute top-0 right-0 z-10 size-[52px] overflow-visible"
-        >
-          <defs>
-            <linearGradient id={`fold-${uid}`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="var(--nubi-fold-top)" />
-              <stop offset="100%" stopColor="var(--nubi-fold-bottom)" />
-            </linearGradient>
-            <filter id={`fold-shadow-${uid}`} x="-30%" y="-20%" width="160%" height="160%">
-              <feDropShadow dx="-2" dy="3" stdDeviation="2.5" floodColor="#0F172A" floodOpacity="0.16" />
-            </filter>
-          </defs>
-          {/* Folded triangular flap with soft bottom-left tip */}
-          <path
-            d="M 0 0 L 0 43 Q 0 52 9 52 L 52 52 Z"
-            fill={`url(#fold-${uid})`}
-            stroke="var(--nubi-fold-stroke)"
-            strokeWidth="1"
-            filter={`url(#fold-shadow-${uid})`}
-          />
-        </svg>
       </div>
     </div>
   );
