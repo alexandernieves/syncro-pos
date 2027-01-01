@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'syncro-shell-v2';
-const STATIC_CACHE = 'syncro-static-v2';
+const SHELL_CACHE = 'syncro-shell-v3';
+const STATIC_CACHE = 'syncro-static-v3';
 const CONFIG_CACHE = 'syncro-config';
 
 const CORE_ROUTES = [
@@ -48,7 +48,7 @@ function normalizeRouteKey(url) {
 
 async function precacheRoute(url) {
   try {
-    const req = new Request(url, { credentials: 'same-origin' });
+    const req = new Request(url, { credentials: 'same-origin', cache: 'no-cache' });
     const res = await fetch(req);
     if (!res || !res.ok) return;
     const contentType = res.headers.get('content-type') || '';
@@ -113,7 +113,7 @@ async function networkFirstWithTimeout(request, cacheKey, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(request, { signal: controller.signal });
+    const res = await fetch(request, { signal: controller.signal, cache: 'no-cache' });
     clearTimeout(timer);
     if (res && res.ok) {
       void shellCache.put(cacheKey, res.clone());
@@ -148,9 +148,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io')) return;
 
-  // Navigation requests (HTML routes + Next RSC / prefetch): fast 2.5s timeout -> cached shell
+  // Navigation requests (HTML routes + Next RSC / prefetch): fast 5s timeout -> cached shell
   if (req.mode === 'navigate') {
-    event.respondWith(networkFirstWithTimeout(req, normalizeRouteKey(req.url), 2500));
+    event.respondWith(networkFirstWithTimeout(req, normalizeRouteKey(req.url), 5000));
     return;
   }
 

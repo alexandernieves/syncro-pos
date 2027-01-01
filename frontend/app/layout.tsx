@@ -125,8 +125,16 @@ export default function RootLayout({
                     __html: `
                       if ('serviceWorker' in navigator) {
                         window.addEventListener('load', function() {
-                          navigator.serviceWorker.register('/sw.js').then(function(registration) {
-                            console.log('ServiceWorker registration successful');
+                          var hadController = !!navigator.serviceWorker.controller;
+                          var reloaded = false;
+                          navigator.serviceWorker.addEventListener('controllerchange', function() {
+                            if (hadController && !reloaded) {
+                              reloaded = true;
+                              window.location.reload();
+                            }
+                          });
+                          navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function(registration) {
+                            registration.update().catch(function() {});
                           }, function(err) {
                             console.log('ServiceWorker registration failed: ', err);
                           });
