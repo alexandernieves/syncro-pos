@@ -587,6 +587,8 @@ export class ProductsService {
           const cost = typeof v.cost === 'number' && !isNaN(v.cost) ? v.cost : (v.cost !== null && v.cost !== undefined && v.cost !== '') ? Number(v.cost) : null;
           const promoPrice = typeof v.promoPrice === 'number' && !isNaN(v.promoPrice) ? v.promoPrice : (v.promoPrice !== null && v.promoPrice !== undefined && v.promoPrice !== '') ? Number(v.promoPrice) : null;
           const bulkPrice = typeof v.bulkPrice === 'number' && !isNaN(v.bulkPrice) ? v.bulkPrice : (v.bulkPrice !== null && v.bulkPrice !== undefined && v.bulkPrice !== '') ? Number(v.bulkPrice) : null;
+          const hasStock = v.stock !== undefined && v.stock !== null && v.stock !== '';
+          const hasMinStock = v.minStock !== undefined && v.minStock !== null && v.minStock !== '';
           const stock = typeof v.stock === 'number' && !isNaN(v.stock) ? v.stock : parseFloat(v.stock) || 0;
           const minStock = typeof v.minStock === 'number' && !isNaN(v.minStock) ? v.minStock : parseFloat(v.minStock) || 0;
 
@@ -599,8 +601,8 @@ export class ProductsService {
             cost: isNaN(cost as number) ? null : cost,
             promoPrice: isNaN(promoPrice as number) ? null : promoPrice,
             bulkPrice: isNaN(bulkPrice as number) ? null : bulkPrice,
-            stock,
-            minStock,
+            ...(hasStock ? { stock } : {}),
+            ...(hasMinStock ? { minStock } : {}),
             ...(v.showOnSyncroShop !== undefined ? { showOnSyncroShop: Boolean(v.showOnSyncroShop) } : {}),
           };
 
@@ -613,6 +615,8 @@ export class ProductsService {
             await tx.productVariant.create({
               data: {
                 ...variantData,
+                stock: hasStock ? stock : 0,
+                minStock: hasMinStock ? minStock : 5,
                 productId: id
               } as any
             });

@@ -86,6 +86,7 @@ import { RemoteAssistHost } from "@/components/remote/remote-assist-host";
 import { MascotPet } from "@/components/mascot/mascot-pet";
 import { PosAccountMenu } from "@/components/pos/pos-account-menu";
 import { LoanDisburseButton } from "@/components/pos/loan-disburse-dialog";
+import { PosProductQuickEdit, type QuickEditProduct } from "@/components/pos/pos-product-quick-edit";
 import { isPosOnlyUser, signOutAndReload } from "@/lib/auth-helpers";
 import { type Currency as CashCurrency, CURRENCY_META, cashChange, cashDue, formatMoney, fromUsd, toUsd } from "@/lib/currency";
 
@@ -101,12 +102,18 @@ type Product = {
     id: string;
     name: string;
     price: number;
+    cost?: number | null;
     stock: number;
+    minStock?: number;
     sku: string;
     barcode?: string;
     secondaryBarcodes?: string[];
+    promoPrice?: number | null;
+    bulkPrice?: number | null;
+    showOnSyncroShop?: boolean;
   }>;
   image?: string;
+  images?: Array<{ url: string; position?: number }>;
   category?: { name: string };
   isWeighable?: boolean;
 };
@@ -555,13 +562,17 @@ const POS_HISTORY_PAGE_SIZE = 50;
 const PosProductCard = React.memo(function PosProductCard({
   product,
   isSelected,
+  isEditing,
   onSelect,
   onHover,
+  onContextEdit,
 }: {
   product: any;
   isSelected: boolean;
+  isEditing?: boolean;
   onSelect: (product: any) => void;
   onHover: () => void;
+  onContextEdit?: (product: any, x: number, y: number) => void;
 }) {
   return (
     <Card
@@ -569,9 +580,16 @@ const PosProductCard = React.memo(function PosProductCard({
         "group overflow-hidden rounded-xl border-none bg-card hover:ring-2 hover:ring-primary/40 transition-shadow cursor-pointer shadow-sm relative [content-visibility:auto] [contain-intrinsic-size:210px]",
         product.totalStock <= 0 && "opacity-60",
         isSelected && "ring-2 ring-primary",
+        isEditing && "ring-2 ring-primary",
       )}
       onMouseEnter={onHover}
       onClick={() => onSelect(product)}
+      onContextMenu={(e) => {
+        if (!onContextEdit) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onContextEdit(product, e.clientX, e.clientY);
+      }}
     >
       {product.totalStock <= 0 && (
         <div className="absolute top-2 right-2 z-10">
@@ -632,6 +650,7 @@ export default function POSPage() {
   );
 
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [quickEditTarget, setQuickEditTarget] = useState<{ product: QuickEditProduct; anchor: { x: number; y: number } } | null>(null);
   const [processing, setProcessing] = useState(false);
   const { theme: colourTheme } = useSyncroTheme();
   const santaTheme = colourTheme.id === "santa";
@@ -1490,7 +1509,7 @@ export default function POSPage() {
     const MAX_GAP_MS = 50; // between keys of the same scan
     const MAX_AVG_MS = 35; // average per character for a real scanner
     const onKeyDown = (e: KeyboardEvent) => {
-      if (scannerOpen || isReceiveModalOpen) return; // these windows handle scans themselves
+      if (scannerOpen || isReceiveModalOpen || Boolean(document.querySelector('[data-quick-edit-open="true"]'))) return; // these windows handle scans themselves
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const field = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target : null;
@@ -3561,6 +3580,33 @@ export default function POSPage() {
   const handleHoverProductCard = useCallback(() => {
     setGridIndex((prev) => (prev >= 0 ? -1 : prev));
   }, []);
+  const handleContextEditProduct = useCallback((p: QuickEditProduct, x: number, y: number) => {
+    playUiSound("options");
+    setQuickEditTarget({ product: p, anchor: { x, y } });
+  }, []);
+  const handleQuickEditSaved = useCallback((updated: QuickEditProduct) => {
+    setProducts((prev) => prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)));
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.product.id !== updated.id) return item;
+        const matchedVar =
+          updated.variants?.find((v) => v.id === item.product.variantId) || updated.variants?.[0];
+        if (!matchedVar) return item;
+        const nextPrice = Number(matchedVar.price ?? item.product.price);
+        return {
+          ...item,
+          product: {
+            ...item.product,
+            name: updated.name,
+            price: nextPrice,
+            sku: matchedVar.sku,
+            barcode: matchedVar.barcode,
+          },
+          subtotal: roundCents(nextPrice * item.quantity),
+        };
+      }),
+    );
+  }, []);
 
   // Keyboard: arrows move through the product grid, Enter adds the selected one to the cart.
   // From the search box, arrow down enters the grid.
@@ -3588,7 +3634,7 @@ export default function POSPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (document.querySelector('[role=dialog][data-state=open], [role=alertdialog][data-state=open], [role=menu][data-state=open]')) return;
+      if (document.querySelector('[role=dialog][data-state=open], [role=alertdialog][data-state=open], [role=menu][data-state=open], [data-quick-edit-open="true"]')) return;
       const { products: list, index, add, checkout } = gridState.current;
       const el = document.activeElement as HTMLElement | null;
       const inSearch = !!el?.matches('input[placeholder^="Buscar producto"]');
@@ -4240,8 +4286,10 @@ export default function POSPage() {
                         key={p.id}
                         product={p}
                         isSelected={i === gridIndex}
+                        isEditing={quickEditTarget?.product.id === p.id}
                         onSelect={handleSelectProductCard}
                         onHover={handleHoverProductCard}
+                        onContextEdit={handleContextEditProduct}
                       />
                     ))}
                   </div>
@@ -7567,6 +7615,13 @@ export default function POSPage() {
       {isNumpadOpen && !linkCode && !waitlistOpen && !isReceiveModalOpen && !scannerOpen && (
         <PosNumpad onClose={() => setIsNumpadOpen(false)} onEnter={handleNumpadEnter} />
       )}
+      <PosProductQuickEdit
+        product={quickEditTarget?.product ?? null}
+        anchor={quickEditTarget?.anchor ?? null}
+        exchangeRate={currentExchangeRate}
+        onClose={() => setQuickEditTarget(null)}
+        onSaved={handleQuickEditSaved}
+      />
     </div>
   );
 }
