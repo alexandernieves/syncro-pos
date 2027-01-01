@@ -9,7 +9,7 @@
 @source "../lib/**/*.{js,ts,jsx,tsx,mdx}";
 @source "../context/**/*.{js,ts,jsx,tsx,mdx}";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.dark *, [data-mode="dark"] *));
 
 /* Scrolls but shows no scrollbar (boards and chip rows) */
 @utility scrollbar-none {
@@ -417,6 +417,9 @@ html[data-mode="dark"] img[src="/syncro.png"] {
 }
 
 @layer utilities {
+  .ui-page {
+    @apply flex flex-1 flex-col gap-5 px-4 py-5 md:gap-6 md:py-6 lg:px-6;
+  }
   .ui-page-title {
     @apply text-2xl font-bold tracking-[-0.02em] text-foreground leading-tight;
   }

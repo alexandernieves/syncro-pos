@@ -272,7 +272,7 @@ export default function FiscalCenterPage() {
   const shiftsCount = exportData?.resumenTurnos?.length || 0;
 
   return (
-    <div className="flex flex-1 flex-col gap-6 p-4 md:p-6 max-w-7xl w-full mx-auto">
+    <div className="ui-page max-w-7xl w-full mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-4 no-print">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="icon" asChild className="rounded-xl">
@@ -281,11 +281,11 @@ export default function FiscalCenterPage() {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <h1 className="ui-page-title flex items-center gap-2">
               <IconFileSpreadsheet size={24} className="text-primary" />
               Centro fiscal, cierres y tasas
             </h1>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground mt-0.5">
               Cierra meses contables para auditoría y entrega a tu contador los libros listos en 1 clic.
             </p>
           </div>

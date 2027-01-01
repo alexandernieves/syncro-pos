@@ -22,6 +22,7 @@ import { enqueueOfflineAction, readLocalCache, saveLocalCache } from "@/lib/db";
 import { useCurrency } from "@/context/CurrencyContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -319,7 +320,7 @@ export default function TreasuryPage() {
   });
 
   return (
-    <div className="flex flex-1 flex-col gap-6 p-4 md:p-6 max-w-7xl w-full mx-auto">
+    <div className="ui-page max-w-7xl w-full mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="icon" asChild className="rounded-xl">
@@ -328,11 +329,11 @@ export default function TreasuryPage() {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <h1 className="ui-page-title flex items-center gap-2">
               <IconBuildingBank size={24} className="text-primary" />
               Cajas, bancos y billeteras
             </h1>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground mt-0.5">
               Control real de tu dinero disponible por cuenta. Las transferencias entre cuentas no duplican ingresos ni gastos.
             </p>
           </div>
@@ -366,11 +367,11 @@ export default function TreasuryPage() {
       </div>
 
       {/* Total Consolidated Banner */}
-      <Card className="bg-primary/5 border-primary/20">
+      <Card tier="hero">
         <CardContent className="p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold text-muted-foreground">Disponibilidad total consolidada (Cajas + Bancos + Billeteras)</p>
-            <p className="text-3xl font-black text-primary tabular-nums mt-1">
+            <p className="text-xs font-semibold text-primary">Disponibilidad total consolidada (Cajas + Bancos + Billeteras)</p>
+            <p className="ui-kpi-value text-3xl text-primary mt-1.5">
               ${totalCashUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
             </p>
           </div>
@@ -478,9 +479,11 @@ export default function TreasuryPage() {
         </CardHeader>
         <CardContent>
           {filteredTx.length === 0 ? (
-            <div className="py-12 text-center text-sm text-muted-foreground">
-              Aún no hay movimientos registrados en esta vista. Cada venta, gasto, pago a proveedor o traslado aparecerá aquí automáticamente.
-            </div>
+            <EmptyState
+              icon={<IconBuildingBank size={22} />}
+              title="Sin movimientos en esta vista"
+              description="Cada venta POS, gasto, pago a proveedor o traslado interno aparecerá aquí automáticamente."
+            />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

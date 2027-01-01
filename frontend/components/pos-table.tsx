@@ -41,6 +41,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
   Table,
   TableBody,
@@ -167,9 +168,9 @@ export function PosTable<TData>({
       </div>
 
       {/* ── Table ── */}
-      <div className="rounded-lg border overflow-hidden">
+      <div className="rounded-xl border border-border bg-card shadow-[var(--card-shadow)] overflow-hidden">
         <Table>
-          <TableHeader className="bg-muted sticky top-0 z-10">
+          <TableHeader className="bg-[var(--surface-inset)] sticky top-0 z-10 border-b border-border">
             {table.getHeaderGroups().map(hg => (
               <TableRow key={hg.id}>
                 {hg.headers.map(header => (
@@ -210,9 +211,9 @@ export function PosTable<TData>({
                 </TableRow>
               ))
             ) : (
-              <TableRow>
-                <TableCell colSpan={columns.length} className="h-28 text-center text-muted-foreground">
-                  {emptyMessage}
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={columns.length} className="p-0">
+                  <EmptyState compact title={emptyMessage} />
                 </TableCell>
               </TableRow>
             )}

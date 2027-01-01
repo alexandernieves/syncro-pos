@@ -17,6 +17,7 @@ import { API_URL } from "@/lib/constants";
 import { enqueueOfflineAction, readLocalCache, saveLocalCache } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -176,7 +177,7 @@ export default function PayablesReceivablesPage() {
   const accounts = data?.accounts || [];
 
   return (
-    <div className="flex flex-1 flex-col gap-6 p-4 md:p-6 max-w-7xl w-full mx-auto">
+    <div className="ui-page max-w-7xl w-full mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="icon" asChild className="rounded-xl">
@@ -185,11 +186,11 @@ export default function PayablesReceivablesPage() {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <h1 className="ui-page-title flex items-center gap-2">
               <IconScale size={24} className="text-primary" />
               Cuentas por pagar y por cobrar
             </h1>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground mt-0.5">
               Controla facturas pendientes con proveedores y deudas de clientes conectadas directo a tus cajas y bancos.
             </p>
           </div>
@@ -270,10 +271,11 @@ export default function PayablesReceivablesPage() {
               </CardHeader>
               <CardContent>
                 {(data?.payables || []).length === 0 ? (
-                  <div className="py-12 text-center text-sm text-muted-foreground">
-                    <IconCheck size={28} className="mx-auto mb-2 text-emerald-500" />
-                    No tienes facturas pendientes por pagar a proveedores.
-                  </div>
+                  <EmptyState
+                    icon={<IconCheck size={22} className="text-emerald-600" />}
+                    title="Estás al día con tus proveedores"
+                    description="No tienes facturas pendientes ni vencidas por pagar en este momento."
+                  />
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
@@ -344,10 +346,11 @@ export default function PayablesReceivablesPage() {
               </CardHeader>
               <CardContent>
                 {(data?.receivables || []).length === 0 ? (
-                  <div className="py-12 text-center text-sm text-muted-foreground">
-                    <IconCheck size={28} className="mx-auto mb-2 text-emerald-500" />
-                    No tienes clientes con saldo pendiente.
-                  </div>
+                  <EmptyState
+                    icon={<IconCheck size={22} className="text-emerald-600" />}
+                    title="Sin saldos pendientes por cobrar"
+                    description="Todos tus clientes están al día o no tienen compras a crédito abiertas."
+                  />
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
