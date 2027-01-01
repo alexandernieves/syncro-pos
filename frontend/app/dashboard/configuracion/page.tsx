@@ -314,6 +314,11 @@ export default function ConfiguracionPage() {
     const res = await fetch(`${API}/settings`, { method: "PUT", headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token")}` }, body: JSON.stringify({ businessLogo: url }) });
     if (!res.ok) throw new Error("No se pudo guardar el logo");
     setBizLogo(url);
+    try {
+      if (url) localStorage.setItem("businessLogo", url);
+      else localStorage.removeItem("businessLogo");
+      window.dispatchEvent(new Event("settingsUpdated"));
+    } catch {}
     toast.success(url ? "Logo actualizado" : "Logo quitado");
   };
   const [scRates, setScRates] = useState({ usd: 0, eur: 0, cop: 0, custom: 0 });

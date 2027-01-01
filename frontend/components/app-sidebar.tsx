@@ -269,6 +269,8 @@ const data = {
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const [user, setUser] = React.useState(data.user);
   const [businessName, setBusinessName] = React.useState("SYNCRO CRM");
+  const [businessLogo, setBusinessLogo] = React.useState<string | null>(null);
+  const [logoFailed, setLogoFailed] = React.useState(false);
   const [businessType, setBusinessType] = React.useState<string>("GENERAL");
   const [enabledModules, setEnabledModules] = React.useState<string[]>([]);
   const [isSyncroVendor, setIsSyncroVendor] = React.useState(false);
@@ -309,6 +311,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       const storedBusinessName = localStorage.getItem("businessName");
       if (storedBusinessName) {
         setBusinessName(storedBusinessName);
+      }
+
+      const storedBusinessLogo = localStorage.getItem("businessLogo");
+      if (storedBusinessLogo) {
+        setBusinessLogo(storedBusinessLogo);
       }
 
       const storedBusinessType = localStorage.getItem("businessType");
@@ -358,6 +365,15 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 localStorage.setItem("businessType", config.businessType);
               }
 
+              if (config.businessLogo) {
+                setBusinessLogo(config.businessLogo);
+                setLogoFailed(false);
+                localStorage.setItem("businessLogo", config.businessLogo);
+              } else {
+                setBusinessLogo(null);
+                localStorage.removeItem("businessLogo");
+              }
+
               if (config.enabledModules && Array.isArray(config.enabledModules)) {
                 setEnabledModules(config.enabledModules);
                 localStorage.setItem(
@@ -376,6 +392,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         if (storedVendor !== null) {
           setIsSyncroVendor(storedVendor === "true");
         }
+        const nextLogo = localStorage.getItem("businessLogo");
+        setBusinessLogo(nextLogo || null);
+        setLogoFailed(false);
         fetchConfig();
       };
       window.addEventListener("settingsUpdated", handleUpdate);
@@ -497,7 +516,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                 >
                   <div className="flex aspect-square size-8 items-center justify-center rounded-lg overflow-hidden shrink-0">
-                    <img src="/syncro.png" alt="Logo" className="size-full object-cover rounded-md" />
+                    <img
+                      src={!logoFailed && businessLogo ? businessLogo : "/syncro.png"}
+                      alt="Logo"
+                      className="size-full object-cover rounded-md"
+                      onError={() => setLogoFailed(true)}
+                    />
                   </div>
                   <div className="grid flex-1 text-left text-sm leading-tight min-w-0">
                     <div className="flex items-center gap-1.5">
