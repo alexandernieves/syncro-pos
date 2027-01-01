@@ -145,45 +145,47 @@ export default function AlmacenPage() {
       
       {/* Metrics Header */}
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-3">
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          <Card tier="hero" className="@container/card">
             <CardHeader>
-              <CardDescription>Valor del almacén</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+              <CardDescription className="text-xs font-medium text-primary">Valor del almacén</CardDescription>
+              <CardTitle className="ui-kpi-value text-primary mt-1">
                 {formatPrice(stats.value)}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1">
-                  <IconTrendingUp className="size-3 text-emerald-500" />
-                  +2.4%
+                <Badge variant="outline" className="gap-1 border-primary/25 text-primary bg-primary/10">
+                  <IconTrendingUp className="size-3" />
+                  Inventario
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium">
-                Incremento de stock este mes
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
+                Valorizado a precio de venta
               </div>
               <div className="text-muted-foreground">
-                Basado en ingresos recientes
+                Basado en stock disponible
               </div>
             </CardFooter>
           </Card>
 
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription>Alertas de stock</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl text-rose-600">
+              <CardDescription className="text-xs font-medium">Alertas de stock</CardDescription>
+              <CardTitle className={`ui-kpi-value mt-1 ${stats.alerts > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
                 {stats.alerts}
               </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1 text-rose-600 border-rose-500/20 bg-rose-500/5">
-                  <IconTrendingDown className="size-3 text-rose-500" />
-                  Crítico
-                </Badge>
-              </CardAction>
+              {stats.alerts > 0 && (
+                <CardAction>
+                  <Badge variant="destructive" className="gap-1">
+                    <IconTrendingDown className="size-3" />
+                    Crítico
+                  </Badge>
+                </CardAction>
+              )}
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium text-rose-600">
-                Variantes que requieren atención
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className={`line-clamp-1 flex gap-2 font-semibold ${stats.alerts > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
+                {stats.alerts > 0 ? "Variantes que requieren atención" : "Niveles de stock saludables"}
               </div>
               <div className="text-muted-foreground">
                 Reabastecimiento sugerido
@@ -191,21 +193,21 @@ export default function AlmacenPage() {
             </CardFooter>
           </Card>
 
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription>Variantes activas</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+              <CardDescription className="text-xs font-medium">Variantes activas</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 {stats.total}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1">
-                  <IconCheck className="size-3 text-emerald-500" />
-                  Verificado
+                <Badge variant="success" className="gap-1">
+                  <IconCheck className="size-3" />
+                  Activo
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium">
+            <CardFooter className="flex-col items-start gap-1 text-xs">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
                 Catálogo operativo vigente
               </div>
               <div className="text-muted-foreground">
@@ -218,8 +220,8 @@ export default function AlmacenPage() {
       <div className="px-4 lg:px-6 space-y-2">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
               <div>
-                <h2 className="text-xl font-bold tracking-tight text-foreground">Gestión de inventario</h2>
-                <p className="text-sm text-muted-foreground font-medium">Control avanzado de existencias, variantes técnicas y parámetros de reabastecimiento.</p>
+                <h2 className="ui-page-title">Gestión de inventario</h2>
+                <p className="text-sm text-muted-foreground mt-0.5">Control de existencias, variantes y parámetros de reabastecimiento.</p>
               </div>
               
               {isMainBranch && (

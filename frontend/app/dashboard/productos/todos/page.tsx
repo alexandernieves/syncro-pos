@@ -1275,7 +1275,7 @@ export default function ProductosPage() {
           <div className="flex flex-col">
             <span className="font-bold text-sm text-foreground">{formatPrice(price)}</span>
             {currency !== "VES" && (
-              <span className="text-[9px] text-muted-foreground font-medium tracking-tight">
+              <span className="text-[11px] text-muted-foreground font-medium tabular-nums">
                 Bs {(price * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2 })}
               </span>
             )}
@@ -1952,26 +1952,26 @@ export default function ProductosPage() {
                                <Badge className="bg-primary/10 text-primary border-primary/20">{selectedProduct.supplier.name}</Badge>
                             )}
                          </div>
-                         <SheetTitle className="text-3xl font-black leading-none mb-2">{selectedProduct.name}</SheetTitle>
+                         <SheetTitle className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] leading-tight mb-2">{selectedProduct.name}</SheetTitle>
                          <p className="text-muted-foreground text-sm line-clamp-2">{selectedProduct.description || "Sin descripción de producto disponible."}</p>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
-                     <div className="bg-primary/5 p-4 rounded-2xl border border-primary/10">
-                       <p className="text-[10px] font-bold text-primary mb-1">Stock total</p>
-                       <p className="text-2xl font-black">{selectedProduct.totalStock}</p>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5 mt-6">
+                     <div className="bg-[var(--surface-elevated)] p-4 rounded-2xl border border-primary/20">
+                       <p className="text-xs font-semibold text-primary mb-1">Stock total</p>
+                       <p className="text-2xl font-bold tabular-nums">{selectedProduct.totalStock}</p>
                      </div>
-                     <div className="bg-muted/50 p-4 rounded-2xl border">
-                       <p className="text-[10px] font-bold text-muted-foreground mb-1">Costo estim.</p>
-                       <p className="text-2xl font-black">${selectedProduct.variants?.[0]?.cost || 0}</p>
+                     <div className="bg-[var(--surface-inset)] p-4 rounded-2xl border border-border/70">
+                       <p className="text-xs font-medium text-muted-foreground mb-1">Costo estim.</p>
+                       <p className="text-2xl font-bold tabular-nums">${selectedProduct.variants?.[0]?.cost || 0}</p>
                      </div>
-                     <div className="bg-muted/50 p-4 rounded-2xl border">
-                       <p className="text-[10px] font-bold text-muted-foreground mb-1">Ventas (7d)</p>
-                       <p className="text-2xl font-black">{stats?.totalSoldLast7Days || 0}</p>
+                     <div className="bg-[var(--surface-inset)] p-4 rounded-2xl border border-border/70">
+                       <p className="text-xs font-medium text-muted-foreground mb-1">Ventas (7d)</p>
+                       <p className="text-2xl font-bold tabular-nums">{stats?.totalSoldLast7Days || 0}</p>
                      </div>
-                     <div className="bg-muted/50 p-4 rounded-2xl border">
-                       <p className="text-[10px] font-bold text-muted-foreground mb-1">Margen</p>
-                       <p className="text-2xl font-black">
+                     <div className="bg-[var(--surface-inset)] p-4 rounded-2xl border border-border/70">
+                       <p className="text-xs font-medium text-muted-foreground mb-1">Margen</p>
+                       <p className="text-2xl font-bold tabular-nums">
                          {selectedProduct.variants?.[0]?.cost 
                             ? `${Math.round(((selectedProduct.variants[0].price - selectedProduct.variants[0].cost) / selectedProduct.variants[0].price) * 100)}%` 
                             : "0%"}
@@ -1981,45 +1981,45 @@ export default function ProductosPage() {
                   </SheetHeader>
 
                   <Tabs defaultValue="variantes">
-                    <TabsList className="w-full bg-muted/30 p-1 rounded-xl">
-                      <TabsTrigger value="variantes" className="flex-1 rounded-lg">Variantes</TabsTrigger>
-                      <TabsTrigger value="stats" className="flex-1 rounded-lg">Inteligencia</TabsTrigger>
+                    <TabsList className="w-full">
+                      <TabsTrigger value="variantes" className="flex-1">Variantes</TabsTrigger>
+                      <TabsTrigger value="stats" className="flex-1">Inteligencia</TabsTrigger>
                     </TabsList>
 
                     <TabsContent value="variantes" className="mt-6 space-y-4">
                       {selectedProduct.variants?.map((v: any, idx) => (
-                         <div key={v.id || v.sku || idx} className="p-5 rounded-2xl border bg-card hover:border-primary/40 transition-all flex flex-col gap-4 group">
+                         <div key={v.id || v.sku || idx} className="p-5 rounded-2xl border border-border bg-card shadow-[var(--card-shadow)] hover:border-primary/40 transition-all flex flex-col gap-4 group">
                            <div className="flex items-center justify-between">
                               <div className="flex items-center gap-4">
-                                <div className="size-12 bg-muted rounded-xl flex items-center justify-center font-black text-sm text-primary">
+                                <div className="size-12 bg-[var(--surface-inset)] rounded-xl flex items-center justify-center font-bold text-sm text-primary">
                                   {v.name.substring(0,2).toUpperCase()}
                                 </div>
                                 <div>
-                                  <p className="font-black text-sm tracking-tight">{v.name}</p>
-                                  <p className="text-[10px] text-muted-foreground font-mono flex items-center gap-2">
-                                    <IconBarcode size={12}/> {v.sku} {v.barcode && `| ${v.barcode}`}
+                                  <p className="font-bold text-sm tracking-tight">{v.name}</p>
+                                  <p className="text-xs text-muted-foreground font-mono flex items-center gap-2 mt-0.5">
+                                    <IconBarcode size={13}/> {v.sku} {v.barcode && `| ${v.barcode}`}
                                   </p>
                                 </div>
                               </div>
                               <div className="text-right">
-                                 <p className="text-[10px] font-bold text-muted-foreground/60">Precio unit.</p>
-                                 <p className="font-black text-xl text-primary leading-none">${v.price}</p>
+                                 <p className="text-xs font-medium text-muted-foreground">Precio unit.</p>
+                                 <p className="font-bold text-xl text-primary tabular-nums leading-none mt-0.5">${v.price}</p>
                               </div>
                            </div>
 
-                           <div className="grid grid-cols-3 gap-2 py-3 border-y border-dashed">
+                           <div className="grid grid-cols-3 gap-2 py-3 border-y border-dashed border-border">
                               <div>
-                                <p className="text-[9px] font-bold text-muted-foreground">Costo</p>
-                                <p className="font-bold text-sm text-foreground">${v.cost || 0}</p>
+                                <p className="text-xs font-medium text-muted-foreground">Costo</p>
+                                <p className="font-semibold text-sm text-foreground tabular-nums">${v.cost || 0}</p>
                               </div>
                               <div>
-                                <p className="text-[9px] font-bold text-muted-foreground">Utilidad</p>
-                                <p className="font-bold text-sm text-green-600">${(v.price - (v.cost || 0)).toFixed(2)}</p>
+                                <p className="text-xs font-medium text-muted-foreground">Utilidad</p>
+                                <p className="font-semibold text-sm text-emerald-600 dark:text-emerald-400 tabular-nums">${(v.price - (v.cost || 0)).toFixed(2)}</p>
                               </div>
                               <div className="text-right">
-                                <p className="text-[9px] font-bold text-muted-foreground">Existencia</p>
+                                <p className="text-xs font-medium text-muted-foreground">Existencia</p>
                                 <p className={cn(
-                                  "font-bold text-sm",
+                                  "font-semibold text-sm tabular-nums",
                                   v.stock <= v.minStock ? "text-destructive" : "text-foreground"
                                 )}>{v.stock} unid.</p>
                               </div>
@@ -2027,10 +2027,10 @@ export default function ProductosPage() {
 
                            {v.secondaryBarcodes && v.secondaryBarcodes.length > 0 && (
                               <div className="space-y-2">
-                                 <p className="text-[9px] font-bold text-muted-foreground">Códigos adicionales</p>
+                                 <p className="text-xs font-medium text-muted-foreground">Códigos adicionales</p>
                                  <div className="flex flex-wrap gap-1.5">
                                     {v.secondaryBarcodes.map((bc: string) => (
-                                       <Badge key={bc} variant="secondary" className="text-[9px] font-mono py-0 px-2 rounded-md bg-muted/50 border-none">
+                                       <Badge key={bc} variant="secondary" className="text-[11px] font-mono py-0.5 px-2 rounded-md border-none">
                                           {bc}
                                        </Badge>
                                     ))}

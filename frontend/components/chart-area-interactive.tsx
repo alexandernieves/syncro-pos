@@ -35,11 +35,11 @@ export const description = "Gráfico interactivo de ventas y órdenes"
 const chartConfig = {
   revenue: {
     label: "Ventas ($)",
-    color: "#79716b",
+    color: "var(--chart-1)",
   },
   orders: {
     label: "Órdenes",
-    color: "#10b981",
+    color: "var(--chart-3)",
   },
 } satisfies ChartConfig
 
@@ -65,11 +65,11 @@ export function ChartAreaInteractive({ data = [] }: { data?: any[] }) {
   }, [data, timeRange]);
 
   return (
-    <Card className="@container/card border-none shadow-sm bg-card/50 overflow-hidden">
+    <Card className="@container/card overflow-hidden">
       <CardHeader className="flex flex-row items-center justify-between pb-2">
         <div className="grid gap-1">
-          <CardTitle className="text-sm font-black text-[#79716b]">Tendencia de ventas</CardTitle>
-          <CardDescription className="text-[10px] font-bold text-muted-foreground/60">
+          <CardTitle className="ui-section-title">Tendencia de ventas</CardTitle>
+          <CardDescription className="text-xs">
             Ingresos vs volumen de órdenes diarias
           </CardDescription>
         </div>
@@ -79,11 +79,11 @@ export function ChartAreaInteractive({ data = [] }: { data?: any[] }) {
             value={timeRange}
             onValueChange={(v) => v && setTimeRange(v)}
             variant="outline"
-            className="hidden *:data-[slot=toggle-group-item]:!px-3 @[767px]/card:flex border-[#79716b]/10 scale-90"
+            className="hidden *:data-[slot=toggle-group-item]:!px-3 @[767px]/card:flex border-border"
           >
-            <ToggleGroupItem value="7d" className="text-[10px] font-black">7D</ToggleGroupItem>
-            <ToggleGroupItem value="30d" className="text-[10px] font-black">30D</ToggleGroupItem>
-            <ToggleGroupItem value="90d" className="text-[10px] font-black">90D</ToggleGroupItem>
+            <ToggleGroupItem value="7d" className="text-xs font-semibold">7D</ToggleGroupItem>
+            <ToggleGroupItem value="30d" className="text-xs font-semibold">30D</ToggleGroupItem>
+            <ToggleGroupItem value="90d" className="text-xs font-semibold">90D</ToggleGroupItem>
           </ToggleGroup>
         </CardAction>
       </CardHeader>

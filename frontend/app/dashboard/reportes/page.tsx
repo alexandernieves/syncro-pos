@@ -125,8 +125,8 @@ export default function ReportsPage() {
       {/* Header with Dashboard Style Actions */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 px-4 lg:px-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Reportes de inteligencia</h1>
-          <p className="text-sm text-muted-foreground font-medium">Análisis de rendimiento, ventas y métricas clave en tiempo real.</p>
+          <h1 className="ui-page-title">Reportes de inteligencia</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">Análisis de rendimiento, ventas y métricas clave en tiempo real.</p>
         </div>
         <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" className="gap-2 h-9">
@@ -152,95 +152,95 @@ export default function ReportsPage() {
       {/* Main Interactive Chart */}
       <div className="px-4 lg:px-6">
         <ChartAreaInteractive data={chartData} />
-      </div>      {/* Optimized Metric Cards - NEW PREMIUM PATTERN */}
-      <div className="grid grid-cols-1 gap-4 px-4 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4 dark:*:data-[slot=card]:bg-card text-secondary-foreground">
-          <Card className="@container/card shadow-sm border-none">
+      </div>      {/* Optimized Metric Cards - Uniform theme hierarchy */}
+      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
+          <Card tier="hero" className="@container/card">
             <CardHeader>
-              <CardDescription className="text-[10px] font-black text-muted-foreground">Ventas totales</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums @[250px]/card:text-3xl">
+              <CardDescription className="text-xs font-medium text-primary">Ventas totales</CardDescription>
+              <CardTitle className="ui-kpi-value text-primary mt-1">
                 ${totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-primary/20 text-primary bg-primary/5">
+                <Badge variant="outline" className="gap-1 border-primary/25 text-primary bg-primary/10">
                   <IconTrendingUp size={12} />
-                  +12.5%
+                  Ingresos
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-[10px] pb-5">
-              <div className="line-clamp-1 flex gap-2 font-bold text-muted-foreground tracking-tight">
-                Crecimiento mensual sostenido <IconTrendingUp className="size-3 text-primary" />
+            <CardFooter className="flex-col items-start gap-1 text-xs pb-5">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
+                Acumulado del período <IconTrendingUp className="size-3.5 text-primary" />
               </div>
-              <div className="text-muted-foreground/60 font-medium italic">
-                Rendimiento proyectado superado
+              <div className="text-muted-foreground">
+                Basado en ventas activas
               </div>
             </CardFooter>
           </Card>
 
-          <Card className="@container/card shadow-sm border-none">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription className="text-[10px] font-black text-muted-foreground">Órdenes realizadas</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums @[250px]/card:text-3xl text-emerald-600">
+              <CardDescription className="text-xs font-medium">Órdenes realizadas</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 {totalOrders}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-emerald-500/20 text-emerald-600 bg-emerald-500/5">
-                  <IconTrendingUp size={12} />
-                  +5%
+                <Badge variant="outline" className="gap-1 text-muted-foreground">
+                  <IconShoppingCart size={12} />
+                  Tickets
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-[10px] pb-5">
-              <div className="line-clamp-1 flex gap-2 font-bold text-muted-foreground tracking-tight">
-                Volumen de transacciones <IconCheck className="size-3 text-emerald-500" />
+            <CardFooter className="flex-col items-start gap-1 text-xs pb-5">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
+                Volumen de transacciones <IconCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" />
               </div>
-              <div className="text-muted-foreground/60 font-medium italic">
-                Procesamiento estable sin demoras
+              <div className="text-muted-foreground">
+                Procesamiento completado
               </div>
             </CardFooter>
           </Card>
 
-          <Card className="@container/card shadow-sm border-none">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription className="text-[10px] font-black text-muted-foreground">Ticket promedio</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums @[250px]/card:text-3xl text-amber-600">
+              <CardDescription className="text-xs font-medium">Ticket promedio</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 ${avgTicket.toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-amber-500/20 text-amber-600 bg-amber-500/5">
-                  <IconTrendingUp size={12} />
-                  +4.5%
+                <Badge variant="outline" className="gap-1 text-muted-foreground">
+                  <IconTarget size={12} />
+                  Promedio
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-[10px] pb-5">
-              <div className="line-clamp-1 flex gap-2 font-bold text-muted-foreground tracking-tight">
-                Aumento en valor de cesta <IconTrendingUp className="size-3 text-amber-500" />
+            <CardFooter className="flex-col items-start gap-1 text-xs pb-5">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
+                Valor medio por compra
               </div>
-              <div className="text-muted-foreground/60 font-medium italic">
-                Estrategias de venta cruzada efectivas
+              <div className="text-muted-foreground">
+                Calculado sobre ventas válidas
               </div>
             </CardFooter>
           </Card>
 
-          <Card className="@container/card shadow-sm border-none">
+          <Card className="@container/card">
             <CardHeader>
-              <CardDescription className="text-[10px] font-black text-muted-foreground">Clientes registrados</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums @[250px]/card:text-3xl text-primary font-black">
+              <CardDescription className="text-xs font-medium">Clientes con compras</CardDescription>
+              <CardTitle className="ui-kpi-value text-foreground mt-1">
                 {Array.from(new Set(sales.map(s => s.clientId))).filter(Boolean).length || 0}
               </CardTitle>
               <CardAction>
-                <Badge variant="outline" className="gap-1 border-primary/20 text-primary bg-primary/5">
+                <Badge variant="outline" className="gap-1 text-muted-foreground">
                    <IconUsers size={12} />
-                   Verificado
+                   Activos
                 </Badge>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-col items-start gap-1 text-[10px] pb-5">
-              <div className="line-clamp-1 flex gap-2 font-bold text-muted-foreground tracking-tight">
-                Cartera de clientes con compras <IconCheck className="size-3 text-primary" />
+            <CardFooter className="flex-col items-start gap-1 text-xs pb-5">
+              <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
+                Cartera identificada <IconCheck className="size-3.5 text-primary" />
               </div>
-              <div className="text-muted-foreground/60 font-medium italic">
+              <div className="text-muted-foreground">
                 Basado en transacciones reales
               </div>
             </CardFooter>
