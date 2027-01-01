@@ -67,13 +67,17 @@ export function BranchSwitcher({ disabled }: { disabled?: boolean }) {
   if (!mounted || branches.length === 0) return null;
 
   return (
-    <div className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg border border-[#DAD5CC] bg-[#FAF7F2] hover:bg-[#F5F1E8] transition-all shadow-xs min-w-0 ${disabled ? 'opacity-60 grayscale' : ''}`}>
-      <IconMapPin size={14} className="text-[#6B665B] shrink-0" />
+    <div className={disabled ? "opacity-60 grayscale" : undefined}>
       <Select value={selectedBranch} onValueChange={handleBranchChange} disabled={disabled}>
-        <SelectTrigger className="h-full w-[108px] sm:w-[160px] text-[11px] sm:text-xs font-bold border-none bg-transparent hover:bg-transparent focus:ring-0 shadow-none px-0 text-[#16140F] truncate">
-          <SelectValue placeholder="Seleccionar sucursal" />
+        <SelectTrigger className="h-8 sm:h-9 w-[136px] sm:w-[188px] gap-1.5 sm:gap-2 rounded-md border border-border/40 bg-muted/20 dark:bg-muted/20 hover:bg-muted/40 dark:hover:bg-muted/40 px-2.5 sm:px-3 py-0 data-[size=default]:h-8 sm:data-[size=default]:h-9 text-[11px] sm:text-xs font-semibold text-foreground shadow-none focus-visible:ring-1 focus-visible:ring-ring/40">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+            <IconMapPin size={14} className="shrink-0 text-muted-foreground" />
+            <span className="truncate">
+              <SelectValue placeholder="Seleccionar sucursal" />
+            </span>
+          </span>
         </SelectTrigger>
-        <SelectContent className="bg-white border border-[#DAD5CC] rounded-lg shadow-xl">
+        <SelectContent className="rounded-xl border border-border bg-popover shadow-xl">
           {branches.map((b, index) => (
             <SelectItem key={b.id || `branch-${index}-${b.name}`} value={b.id || `branch-${index}`} className="text-xs font-semibold cursor-pointer">
               {b.name}
