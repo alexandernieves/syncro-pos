@@ -52,7 +52,7 @@ export function SiteHeader() {
   };
 
   return (
-    <header className="min-h-(--header-height) bg-background border-b px-2.5 sm:px-4 lg:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-10 shrink-0">
+    <header className="min-h-(--header-height) ui-glass-bar border-b px-2.5 sm:px-4 lg:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-10 shrink-0">
       <div className="flex items-center gap-2 sm:gap-4">
         <SidebarTrigger className="-ml-1" />
         <Separator

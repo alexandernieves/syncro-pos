@@ -5,9 +5,9 @@ import { cn } from "@/lib/utils"
 type CardTier = "default" | "hero" | "inset";
 
 const CARD_TIER: Record<CardTier, string> = {
-  default: "bg-card text-card-foreground border shadow-[var(--card-shadow)]",
-  hero: "bg-[var(--surface-elevated)] text-card-foreground border border-primary/25 shadow-[var(--card-shadow-hero)]",
-  inset: "bg-[var(--surface-inset)] text-card-foreground border border-border/60 shadow-none",
+  default: "bg-[var(--glass-card)] text-card-foreground border border-[var(--glass-border)] shadow-[var(--glass-shadow-card)]",
+  hero: "bg-[var(--surface-elevated)] [background-image:var(--glass-card-hero)] text-card-foreground border border-primary/30 shadow-[var(--glass-shadow-hero)]",
+  inset: "bg-[var(--surface-inset)] text-card-foreground border border-[var(--glass-border)] shadow-none",
 };
 
 function Card({ className, tier = "default", ...props }: React.ComponentProps<"div"> & { tier?: CardTier }) {

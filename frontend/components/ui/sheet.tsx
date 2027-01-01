@@ -36,7 +36,7 @@ function SheetOverlay({
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/50",
+        "fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px]",
         className
       )}
       {...props}
@@ -59,7 +59,7 @@ function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "bg-background fixed z-50 flex flex-col gap-4 shadow-lg",
+          "ui-glass-floating text-card-foreground fixed z-50 flex flex-col gap-4",
           side === "right" && "inset-y-0 right-0 h-full w-3/4 border-l sm:max-w-sm",
           side === "left" && "inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm",
           side === "top" && "inset-x-0 top-0 h-auto border-b",

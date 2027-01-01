@@ -3920,20 +3920,20 @@ export default function POSPage() {
 
   // MAIN POS INTERFACE
   return (
-    <div data-pos-root="true" className="flex flex-col h-screen bg-muted/20 print:bg-white p-0">
+    <div data-pos-root="true" className="ui-glass-canvas flex flex-col h-screen print:bg-white p-0">
 
       {/* Animated ticket after the sale */}
       <ReceiptPrinter receipt={receipt} design={invoiceDesign} business={invoiceBusiness} onDone={resetAfterSale} />
 
-      <header className="min-h-13 h-auto bg-[#FAF7F2] border-b border-[#E8E4DC] px-2.5 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-1.5 sticky top-0 z-10 shrink-0 print:hidden text-xs shadow-xs">
+      <header className="min-h-13 h-auto ui-glass-bar border-b px-2.5 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-1.5 sticky top-0 z-10 shrink-0 print:hidden text-xs">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           {canAccessDashboard && (
-            <Button data-kbd-ignore variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 rounded-lg hover:bg-[#F5F1E8] shrink-0">
-              <IconArrowLeft className="size-4 text-[#16140F]" />
+            <Button data-kbd-ignore variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 rounded-lg hover:bg-muted shrink-0">
+              <IconArrowLeft className="size-4 text-foreground" />
             </Button>
           )}
           <div className="flex items-center gap-2 min-w-0">
-            <h1 className="font-bold text-sm tracking-tight whitespace-nowrap text-[#16140F]">
+            <h1 className="font-bold text-sm tracking-tight whitespace-nowrap text-foreground">
               Syncro<span className="hidden sm:inline"> CRM</span>
             </h1>
             <Badge variant={isOnline ? "success" : "destructive"} className="hidden sm:inline-flex">
@@ -3944,25 +3944,25 @@ export default function POSPage() {
                 variant="outline"
                 onClick={() => isOnline && void syncPendingSales()}
                 title={isOnline ? "Sincronizando cambios pendientes" : "Se sincronizará automáticamente al volver el internet"}
-                className="hidden sm:inline-flex cursor-pointer text-[9px] h-4.5 py-0 px-1.5 font-bold rounded-md bg-amber-500/10 text-amber-700 border-amber-500/30"
+                className="hidden sm:inline-flex cursor-pointer text-xs py-0.5 px-2 font-semibold rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30"
               >
                 {pendingCount} pendiente{pendingCount === 1 ? "" : "s"}
               </Badge>
             )}
           </div>
 
-          <Separator orientation="vertical" className="hidden sm:block h-5 mx-1 bg-[#DAD5CC]" />
+          <Separator orientation="vertical" className="hidden sm:block h-5 mx-1" />
 
           {/* Cajero & Date Info moved to the left */}
           <div className="hidden md:flex items-center gap-3">
             <div className="flex flex-col justify-center">
-              <span className="text-[9px] text-[#6B665B] font-bold leading-none">Cajero</span>
-              <span className="text-xs font-bold text-[#16140F] leading-none mt-0.5">{user?.name || "Administrador"}</span>
+              <span className="text-xs text-muted-foreground font-semibold leading-none">Cajero</span>
+              <span className="text-xs font-bold text-foreground leading-none mt-0.5">{user?.name || "Administrador"}</span>
             </div>
             {(bcvDate && bcvDate !== "No disponible" ? bcvDate : settings?.bcvUpdateDate) && (
-              <div className="flex flex-col justify-center border-l border-[#DAD5CC]/60 pl-3">
-                <span className="text-[9px] text-[#6B665B] font-bold leading-none">Fecha</span>
-                <span className="text-xs font-semibold text-[#6B665B] leading-none mt-0.5">
+              <div className="flex flex-col justify-center border-l border-border/60 pl-3">
+                <span className="text-xs text-muted-foreground font-semibold leading-none">Fecha</span>
+                <span className="text-xs font-semibold text-muted-foreground leading-none mt-0.5">
                   {bcvDate && bcvDate !== "No disponible" ? bcvDate : settings.bcvUpdateDate}
                 </span>
               </div>
@@ -3977,16 +3977,16 @@ export default function POSPage() {
           {/* Base Currency Select Dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="h-8 px-2 sm:px-2.5 gap-1 font-bold text-[11px] sm:text-xs bg-[#FAF7F2] border-[#DAD5CC] text-[#16140F] hover:bg-[#F5F1E8] rounded-lg transition-all shadow-xs">
-                {baseCurrency} <IconChevronDown size={13} strokeWidth={2.5} className="text-[#6B665B]" />
+              <Button variant="outline" className="h-8 px-2 sm:px-2.5 gap-1 font-bold text-xs rounded-lg transition-all">
+                {baseCurrency} <IconChevronDown size={13} strokeWidth={2.5} className="text-muted-foreground" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-24 border border-[#DAD5CC] shadow-xl rounded-xl p-1 bg-white">
+            <DropdownMenuContent align="end" className="w-24 p-1">
               {(["USD", "EUR"] as const).map((c) => (
                 <DropdownMenuItem
                   key={c}
                   onClick={() => setBaseCurrency(c)}
-                  className="text-xs font-bold py-1.5 rounded-lg cursor-pointer hover:bg-[#FAF7F2]"
+                  className="text-xs font-bold py-1.5 rounded-lg cursor-pointer"
                 >
                   {c}
                 </DropdownMenuItem>
@@ -4445,7 +4445,7 @@ export default function POSPage() {
 
         {/* SECCIÓN DERECHA: CARRITO Y PAGO */}
         <div className={cn(
-          "w-full lg:w-[390px] xl:w-[410px] min-h-0 flex-1 lg:flex-none flex-col lg:h-full bg-[var(--surface-inset)] border border-border rounded-2xl overflow-hidden shadow-[var(--card-shadow)] shrink-0",
+          "w-full lg:w-[390px] xl:w-[410px] min-h-0 flex-1 lg:flex-none flex-col lg:h-full bg-[var(--glass-card)] border border-[var(--glass-border)] rounded-2xl overflow-hidden shadow-[var(--glass-shadow-card)] shrink-0",
           mobilePosTab === "cart" ? "flex" : "hidden lg:flex"
         )}>
           <div className="p-4 border-b border-border bg-card/60 shrink-0">
