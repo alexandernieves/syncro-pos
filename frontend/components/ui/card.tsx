@@ -6,7 +6,7 @@ type CardTier = "default" | "hero" | "inset";
 
 const CARD_TIER: Record<CardTier, string> = {
   default: "bg-[var(--glass-card)] text-card-foreground border border-[var(--glass-border)] shadow-[var(--glass-shadow-card)]",
-  hero: "bg-[var(--surface-elevated)] [background-image:var(--glass-card-hero)] text-card-foreground border border-primary/30 shadow-[var(--glass-shadow-hero)]",
+  hero: "bg-[var(--surface-elevated)] [background-image:var(--glass-card-hero)] text-card-foreground border border-[var(--glass-border-floating)] shadow-[var(--glass-shadow-hero)]",
   inset: "bg-[var(--surface-inset)] text-card-foreground border border-[var(--glass-border)] shadow-none",
 };
 

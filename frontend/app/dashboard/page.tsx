@@ -723,7 +723,7 @@ export default function Page() {
       <div className="ui-kpi-grid">
         <Card tier="hero" className="@container/card">
           <CardHeader>
-            <CardDescription className="text-xs font-medium text-primary">Ingresos totales</CardDescription>
+            <CardDescription className="text-xs font-medium">Ingresos totales</CardDescription>
             <CardTitle className="ui-kpi-value text-primary mt-1">
               {formatPrice(stats?.revenue || 0)}
               {currency === "USD" && (

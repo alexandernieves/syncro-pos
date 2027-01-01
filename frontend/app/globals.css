@@ -97,25 +97,23 @@
   --input: #E5E1D9;
   --ring: #F26B3A;
 
-  /* Jerarquía visual global (3 escalones de superficie + vidrio en capas por tema) */
-  --surface-elevated: color-mix(in oklab, var(--primary) 4.5%, var(--card));
+  /* Jerarquía visual global (3 escalones de superficie + vidrio neutro por tema) */
+  --surface-elevated: #FFFFFF;
   --surface-inset: color-mix(in oklab, var(--muted) 72%, var(--background));
   --card-shadow: 0 1px 2px rgba(26, 24, 21, 0.04), 0 4px 12px rgba(26, 24, 21, 0.025);
-  --card-shadow-hero: 0 2px 6px rgba(26, 24, 21, 0.05), 0 10px 26px color-mix(in oklab, var(--primary) 8%, transparent);
+  --card-shadow-hero: 0 4px 12px -2px rgba(26, 24, 21, 0.06), 0 14px 28px -8px rgba(26, 24, 21, 0.09);
 
-  /* Capa 0 (luz ambiental), Capa 1 (placas satinadas) y Capa 2 (vidrio flotante con blur GPU) */
-  --ambient-bg:
-    radial-gradient(900px 420px at 88% -8%, color-mix(in oklab, var(--primary) 7%, transparent), transparent 65%),
-    radial-gradient(720px 380px at 10% 0%, color-mix(in oklab, var(--chart-2) 4%, transparent), transparent 62%);
-  --glass-highlight: rgba(255, 255, 255, 0.72);
-  --glass-border: color-mix(in oklab, var(--border) 82%, transparent);
-  --glass-border-floating: color-mix(in oklab, var(--foreground) 11%, transparent);
+  /* Capa 0 (luz ambiental neutra), Capa 1 (placas satinadas) y Capa 2 (vidrio flotante con blur GPU) */
+  --ambient-bg: radial-gradient(960px 420px at 86% -8%, rgba(255, 255, 255, 0.6), transparent 65%);
+  --glass-highlight: rgba(255, 255, 255, 0.82);
+  --glass-border: color-mix(in oklab, var(--border) 85%, transparent);
+  --glass-border-floating: color-mix(in oklab, var(--foreground) 12%, transparent);
   --glass-card: color-mix(in oklab, var(--card) 92%, transparent);
-  --glass-card-hero: linear-gradient(155deg, color-mix(in oklab, var(--surface-elevated) 97%, #FFFFFF 3%), color-mix(in oklab, var(--surface-elevated) 88%, transparent));
-  --glass-floating: color-mix(in oklab, var(--popover) 84%, transparent);
-  --glass-bar: color-mix(in oklab, var(--background) 82%, transparent);
+  --glass-card-hero: linear-gradient(160deg, rgba(255, 255, 255, 0.96), color-mix(in oklab, var(--card) 90%, transparent));
+  --glass-floating: color-mix(in oklab, var(--popover) 86%, transparent);
+  --glass-bar: color-mix(in oklab, var(--background) 84%, transparent);
   --glass-shadow-card: inset 0 1px 0 var(--glass-highlight), 0 1px 2px rgba(26, 24, 21, 0.04), 0 6px 18px -4px rgba(26, 24, 21, 0.055);
-  --glass-shadow-hero: inset 0 1px 0 var(--glass-highlight), 0 2px 6px rgba(26, 24, 21, 0.05), 0 14px 32px -8px color-mix(in oklab, var(--primary) 15%, transparent);
+  --glass-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 4px 12px -2px rgba(26, 24, 21, 0.06), 0 16px 32px -10px rgba(26, 24, 21, 0.095);
   --glass-shadow-floating: inset 0 1px 0 var(--glass-highlight), 0 20px 50px -12px rgba(26, 24, 21, 0.18), 0 4px 14px rgba(26, 24, 21, 0.06);
 
   --chart-1: #F26B3A;
@@ -163,22 +161,20 @@ html[data-syncro-theme="oscuro"] {
   --border: #35322D;
   --input: #3A3631;
   --ring: #F26B3A;
-  --surface-elevated: color-mix(in oklab, var(--primary) 7%, #252320);
+  --surface-elevated: #272522;
   --surface-inset: #1C1A18;
   --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 2px 8px rgba(0, 0, 0, 0.28);
-  --card-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 22px rgba(0, 0, 0, 0.42);
-  --ambient-bg:
-    radial-gradient(960px 440px at 88% -6%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 65%),
-    radial-gradient(760px 400px at 8% 0%, color-mix(in oklab, var(--chart-2) 5%, transparent), transparent 62%);
+  --card-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 24px -4px rgba(0, 0, 0, 0.45);
+  --ambient-bg: radial-gradient(960px 440px at 86% -6%, rgba(255, 255, 255, 0.03), transparent 65%);
   --glass-highlight: rgba(255, 255, 255, 0.085);
   --glass-border: rgba(255, 255, 255, 0.085);
-  --glass-border-floating: rgba(255, 255, 255, 0.13);
+  --glass-border-floating: rgba(255, 255, 255, 0.14);
   --glass-card: color-mix(in oklab, var(--card) 88%, transparent);
-  --glass-card-hero: linear-gradient(155deg, color-mix(in oklab, var(--surface-elevated) 94%, #FFFFFF 3%), color-mix(in oklab, var(--card) 82%, transparent));
-  --glass-floating: color-mix(in oklab, var(--popover) 78%, transparent);
-  --glass-bar: color-mix(in oklab, var(--background) 78%, transparent);
+  --glass-card-hero: linear-gradient(160deg, color-mix(in oklab, var(--surface-elevated) 95%, #FFFFFF 3%), color-mix(in oklab, var(--card) 86%, transparent));
+  --glass-floating: color-mix(in oklab, var(--popover) 80%, transparent);
+  --glass-bar: color-mix(in oklab, var(--background) 80%, transparent);
   --glass-shadow-card: inset 0 1px 0 var(--glass-highlight), 0 4px 16px -4px rgba(0, 0, 0, 0.36);
-  --glass-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 12px 32px -6px rgba(0, 0, 0, 0.52), 0 0 24px -10px color-mix(in oklab, var(--primary) 22%, transparent);
+  --glass-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 34px -6px rgba(0, 0, 0, 0.54);
   --glass-shadow-floating: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 24px 60px -12px rgba(0, 0, 0, 0.65);
 
   --chart-1: #F26B3A;
@@ -220,22 +216,20 @@ html[data-syncro-theme="atardecer"] {
   --border: #524C45;
   --input: #575049;
   --ring: #EA6838;
-  --surface-elevated: color-mix(in oklab, var(--primary) 7%, #3B3732);
+  --surface-elevated: #3D3934;
   --surface-inset: #292622;
   --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 2px 8px rgba(0, 0, 0, 0.22);
-  --card-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 6px 22px rgba(0, 0, 0, 0.34);
-  --ambient-bg:
-    radial-gradient(960px 440px at 88% -6%, color-mix(in oklab, var(--primary) 8%, transparent), transparent 65%),
-    radial-gradient(760px 400px at 8% 0%, color-mix(in oklab, var(--chart-2) 4.5%, transparent), transparent 62%);
+  --card-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 8px 24px -4px rgba(0, 0, 0, 0.36);
+  --ambient-bg: radial-gradient(960px 440px at 86% -6%, rgba(255, 255, 255, 0.03), transparent 65%);
   --glass-highlight: rgba(255, 255, 255, 0.095);
   --glass-border: rgba(255, 255, 255, 0.1);
-  --glass-border-floating: rgba(255, 255, 255, 0.15);
+  --glass-border-floating: rgba(255, 255, 255, 0.16);
   --glass-card: color-mix(in oklab, var(--card) 89%, transparent);
-  --glass-card-hero: linear-gradient(155deg, color-mix(in oklab, var(--surface-elevated) 94%, #FFFFFF 3%), color-mix(in oklab, var(--card) 84%, transparent));
-  --glass-floating: color-mix(in oklab, var(--popover) 80%, transparent);
-  --glass-bar: color-mix(in oklab, var(--background) 80%, transparent);
+  --glass-card-hero: linear-gradient(160deg, color-mix(in oklab, var(--surface-elevated) 95%, #FFFFFF 3%), color-mix(in oklab, var(--card) 86%, transparent));
+  --glass-floating: color-mix(in oklab, var(--popover) 82%, transparent);
+  --glass-bar: color-mix(in oklab, var(--background) 82%, transparent);
   --glass-shadow-card: inset 0 1px 0 var(--glass-highlight), 0 4px 16px -4px rgba(0, 0, 0, 0.28);
-  --glass-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 12px 32px -6px rgba(0, 0, 0, 0.42), 0 0 24px -10px color-mix(in oklab, var(--primary) 20%, transparent);
+  --glass-shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 14px 34px -6px rgba(0, 0, 0, 0.44);
   --glass-shadow-floating: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 24px 60px -12px rgba(0, 0, 0, 0.55);
 
   --chart-1: #EA6838;
@@ -296,9 +290,7 @@ html[data-syncro-theme="navidad"] {
   --sidebar-accent-foreground: #1F3A2B;
   --sidebar-border: #DCD0BC;
   --sidebar-ring: #C3302C;
-  --ambient-bg:
-    radial-gradient(900px 420px at 88% -8%, rgba(195, 48, 44, 0.055), transparent 65%),
-    radial-gradient(720px 380px at 10% 0%, rgba(46, 122, 78, 0.045), transparent 62%);
+  --ambient-bg: radial-gradient(960px 420px at 86% -8%, rgba(255, 255, 255, 0.55), transparent 65%);
 }
 
 /* Santa (temporada): los datos sobre fondo claro, como en Navidad, y un marco
@@ -341,9 +333,7 @@ html[data-syncro-theme="santa"] {
   --sidebar-accent-foreground: #FFFFFF;
   --sidebar-border: #1E4838;
   --sidebar-ring: #D93035;
-  --ambient-bg:
-    radial-gradient(900px 420px at 88% -8%, rgba(200, 38, 44, 0.055), transparent 65%),
-    radial-gradient(720px 380px at 10% 0%, rgba(46, 122, 78, 0.055), transparent 62%);
+  --ambient-bg: radial-gradient(960px 420px at 86% -8%, rgba(255, 255, 255, 0.55), transparent 65%);
 }
 /* El menu es de noche: sus textos y lineas se aclaran (solo dentro del menu). */
 html[data-syncro-theme="santa"] [data-slot="sidebar"] {
