@@ -21,6 +21,14 @@ const ICON_COLOR: Record<GlazedAccent, string> = {
   bad: "text-rose-600 dark:text-rose-400",
 };
 
+const TINT_BY_ACCENT: Record<GlazedAccent, string> = {
+  primary: "color-mix(in oklab, var(--primary) 6.5%, transparent)",
+  neutral: "color-mix(in oklab, var(--primary) 5.5%, transparent)",
+  good: "rgba(16, 185, 129, 0.065)",
+  warn: "rgba(245, 158, 11, 0.065)",
+  bad: "rgba(244, 63, 94, 0.065)",
+};
+
 export interface GlazedKpiCardProps {
   label: React.ReactNode;
   value: React.ReactNode;
@@ -81,7 +89,7 @@ export function GlazedKpiCard({
         <div
           data-slot="card"
           style={{
-            background: "var(--nubi-card-bg)",
+            background: `linear-gradient(to top, ${TINT_BY_ACCENT[accent]} 0%, transparent 62%), var(--nubi-card-bg)`,
             boxShadow: "var(--nubi-card-shadow)",
             maskImage: "radial-gradient(circle 27px at calc(100% - 16px) 16px, transparent 26.5px, #000 27.3px)",
             WebkitMaskImage: "radial-gradient(circle 27px at calc(100% - 16px) 16px, transparent 26.5px, #000 27.3px)",
