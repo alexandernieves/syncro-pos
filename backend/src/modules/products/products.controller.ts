@@ -177,6 +177,22 @@ export class ProductsController {
     return this.productsService.linkBarcode(variantId, body?.barcode ?? '', { id: req.user?.id || req.user?.sub, businessId: req.user?.businessId });
   }
 
+  /** Removes a linked barcode from a variant (used by Undo in Quick Scan) */
+  @UseGuards(JwtAuthGuard)
+  @Post('variants/:variantId/barcodes/remove')
+  unlinkBarcode(@Param('variantId') variantId: string, @Body() body: { barcode?: string }, @Request() req: any) {
+    assertStaff(req.user);
+    return this.productsService.unlinkBarcode(variantId, body?.barcode ?? '', { id: req.user?.id || req.user?.sub, businessId: req.user?.businessId });
+  }
+
+  /** Bulk-assigns barcodes from Excel/CSV in one batch without touching stock or prices */
+  @UseGuards(JwtAuthGuard)
+  @Post('barcodes/bulk')
+  bulkAssignBarcodes(@Body() body: { items?: any[] }, @Request() req: any) {
+    assertStaff(req.user);
+    return this.productsService.bulkAssignBarcodes(body?.items ?? [], { id: req.user?.id || req.user?.sub, businessId: req.user?.businessId });
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('validate-barcode/:barcode') validateBarcode(@Param('barcode') barcode: string, @Request() req: any) {
     assertStaff(req.user);

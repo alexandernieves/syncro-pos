@@ -189,9 +189,9 @@ export class ProductsService {
 
   async quickCreate(data: { 
     name: string, 
-    price: number, 
+    price?: number, 
     cost?: number,
-    stock: number, 
+    stock?: number, 
     barcodes: string[], 
     branchId?: string, 
     sku?: string,
@@ -288,19 +288,21 @@ export class ProductsService {
         existingVariant.id,
       );
 
+      const nextStock = data.stock !== undefined ? data.stock : existingVariant.stock;
+      const nextPrice = data.price !== undefined ? data.price : existingVariant.price;
       const updatedVariant = await this.prisma.productVariant.update({
         where: { id: existingVariant.id },
         data: {
-          price: data.price,
+          price: nextPrice,
           cost: data.cost !== undefined ? data.cost : existingVariant.cost,
-          stock: data.stock,
+          stock: nextStock,
           sku: sku || existingVariant.sku,
           barcode: nextPrimary,
           secondaryBarcodes: nextSecondary
         }
       });
 
-      if (data.branchId) {
+      if (data.branchId && data.stock !== undefined) {
         const existingInventory = await this.prisma.inventory.findFirst({
           where: {
             variantId: existingVariant.id,
@@ -859,9 +861,10 @@ export class ProductsService {
     // Enforce global non-duplicability (exact + leading-zero equivalent) across the business
     await this.assertUniqueBarcodes(user.businessId, [{ barcode: code }], undefined, variantId);
 
+    const isPrimaryEmpty = !variant.barcode?.trim();
     const updated = await this.prisma.productVariant.update({
       where: { id: variantId },
-      data: { secondaryBarcodes: { push: code } },
+      data: isPrimaryEmpty ? { barcode: code } : { secondaryBarcodes: { push: code } },
       include: { product: { select: { id: true, name: true } } },
     });
     try {
@@ -876,7 +879,175 @@ export class ProductsService {
       console.error('[ProductsService] Failed to log LINK_BARCODE:', e);
     }
     await this.invalidateProductsCache(user.businessId, variant.product.id);
+    return { ...updated, assignedField: isPrimaryEmpty ? 'barcode' : 'secondaryBarcodes' };
+  }
+
+  /** Removes a barcode (primary or secondary) from a variant, used by Undo in Quick Scan. */
+  async unlinkBarcode(variantId: string, rawCode: string, user: { id?: string; businessId?: string | null }) {
+    const code = String(rawCode ?? '').trim();
+    if (!user?.businessId) throw new NotFoundException('Producto no encontrado');
+    if (!code) throw new BadRequestException('Código requerido');
+    const variant = await this.prisma.productVariant.findFirst({
+      where: { id: variantId, product: { businessId: user.businessId } },
+      include: { product: { select: { id: true, name: true } } },
+    });
+    if (!variant) throw new NotFoundException('Producto no encontrado');
+
+    const targetKey = this.normalizeBarcodeKey(code);
+    const nextSecondary = (Array.isArray(variant.secondaryBarcodes) ? variant.secondaryBarcodes : []).filter(
+      (c) => this.normalizeBarcodeKey(c) !== targetKey,
+    );
+    const removingPrimary = this.normalizeBarcodeKey(variant.barcode) === targetKey;
+
+    const updated = await this.prisma.productVariant.update({
+      where: { id: variantId },
+      data: {
+        ...(removingPrimary ? { barcode: nextSecondary[0] ?? null } : {}),
+        secondaryBarcodes: removingPrimary ? nextSecondary.slice(1) : nextSecondary,
+      },
+      include: { product: { select: { id: true, name: true } } },
+    });
+    await this.invalidateProductsCache(user.businessId, variant.product.id);
     return updated;
+  }
+
+  /**
+   * Batch-assigns barcodes from Excel/CSV without modifying stock, prices, or costs.
+   * Matches existing variants by variantId, productId, SKU, or normalized product name.
+   */
+  async bulkAssignBarcodes(
+    items: Array<{ productId?: string; variantId?: string; sku?: string; name?: string; barcodes?: string[] }>,
+    user: { id?: string; businessId?: string | null },
+  ) {
+    if (!user?.businessId) throw new BadRequestException('Business ID requerido');
+    if (!Array.isArray(items) || items.length === 0) {
+      return { updated: 0, skipped: 0, notFound: 0, conflicts: [] as string[] };
+    }
+
+    const allVariants = await this.prisma.productVariant.findMany({
+      where: { product: { businessId: user.businessId } },
+      select: {
+        id: true,
+        productId: true,
+        sku: true,
+        barcode: true,
+        secondaryBarcodes: true,
+        product: { select: { id: true, name: true } },
+      },
+    });
+
+    const normText = (v?: string | null) =>
+      String(v ?? '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ');
+
+    const byVariantId = new Map<string, (typeof allVariants)[number]>();
+    const byProductId = new Map<string, (typeof allVariants)[number]>();
+    const bySku = new Map<string, (typeof allVariants)[number]>();
+    const byName = new Map<string, (typeof allVariants)[number]>();
+    const ownerByBarcode = new Map<string, { variantId: string; productName: string }>();
+
+    for (const v of allVariants) {
+      byVariantId.set(v.id, v);
+      if (!byProductId.has(v.productId)) byProductId.set(v.productId, v);
+      const skuKey = String(v.sku ?? '').trim().toLowerCase();
+      if (skuKey && !bySku.has(skuKey)) bySku.set(skuKey, v);
+      const nameKey = normText(v.product?.name);
+      if (nameKey && !byName.has(nameKey)) byName.set(nameKey, v);
+      const existingCodes = [v.barcode, ...(Array.isArray(v.secondaryBarcodes) ? v.secondaryBarcodes : [])];
+      for (const c of existingCodes) {
+        const k = this.normalizeBarcodeKey(c);
+        if (k && !ownerByBarcode.has(k)) ownerByBarcode.set(k, { variantId: v.id, productName: v.product?.name || '' });
+      }
+    }
+
+    let updated = 0;
+    let skipped = 0;
+    let notFound = 0;
+    const conflicts: string[] = [];
+    const pendingUpdates = new Map<string, { barcode: string | null; secondaryBarcodes: string[] }>();
+
+    for (const row of items) {
+      const codes = (Array.isArray(row.barcodes) ? row.barcodes : [])
+        .map((c) => String(c ?? '').trim())
+        .filter((c) => c && c.length <= 64 && !/\s/.test(c));
+      if (!codes.length) {
+        skipped++;
+        continue;
+      }
+
+      const target =
+        (row.variantId && byVariantId.get(String(row.variantId).trim())) ||
+        (row.productId && byProductId.get(String(row.productId).trim())) ||
+        (row.sku && bySku.get(String(row.sku).trim().toLowerCase())) ||
+        (row.name && byName.get(normText(row.name))) ||
+        null;
+
+      if (!target) {
+        notFound++;
+        continue;
+      }
+
+      const state = pendingUpdates.get(target.id) ?? {
+        barcode: target.barcode?.trim() || null,
+        secondaryBarcodes: Array.isArray(target.secondaryBarcodes) ? [...target.secondaryBarcodes] : [],
+      };
+
+      let changed = false;
+      for (const rawCode of codes) {
+        const key = this.normalizeBarcodeKey(rawCode);
+        if (!key) continue;
+        const owner = ownerByBarcode.get(key);
+        if (owner && owner.variantId !== target.id) {
+          conflicts.push(`${rawCode} ya pertenece a "${owner.productName}"`);
+          continue;
+        }
+        if (owner && owner.variantId === target.id) continue;
+
+        if (!state.barcode) state.barcode = rawCode;
+        else state.secondaryBarcodes.push(rawCode);
+        ownerByBarcode.set(key, { variantId: target.id, productName: target.product?.name || '' });
+        changed = true;
+      }
+
+      if (changed) {
+        pendingUpdates.set(target.id, state);
+        updated++;
+      } else {
+        skipped++;
+      }
+    }
+
+    const entries = Array.from(pendingUpdates.entries());
+    for (let i = 0; i < entries.length; i += 100) {
+      const chunk = entries.slice(i, i + 100);
+      await this.prisma.$transaction(
+        chunk.map(([id, data]) =>
+          this.prisma.productVariant.update({
+            where: { id },
+            data: { barcode: data.barcode, secondaryBarcodes: data.secondaryBarcodes },
+          }),
+        ),
+      );
+    }
+
+    if (entries.length > 0) {
+      try {
+        await this.historyService.logAction({
+          userId: user.id!,
+          action: 'LINK_BARCODE',
+          entity: 'PRODUCT',
+          entityId: user.businessId,
+          details: { name: `Asignación masiva por Excel (${updated} productos)` },
+        });
+      } catch {}
+      await this.invalidateProductsCache(user.businessId);
+    }
+
+    return { updated, skipped, notFound, conflicts: conflicts.slice(0, 20) };
   }
 
   async validateBarcode(barcode: string, businessId?: string) {

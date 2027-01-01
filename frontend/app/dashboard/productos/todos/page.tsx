@@ -35,6 +35,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SyncroShopBadges } from "@/components/syncro-shop/syncro-shop-badges";
 import { SyncroShopPublishPanel } from "@/components/syncro-shop/syncro-shop-publish-panel";
 import { ProductImportModal } from "@/components/syncro-shop/product-import-modal";
+import { QuickBarcodeAssignDialog } from "@/components/products/quick-barcode-assign-dialog";
 import { SpecificationsEditor, type Specification } from "@/components/syncro-shop/specifications-editor";
 import { ProductGalleryEditor, MAX_PRODUCT_IMAGES } from "@/components/syncro-shop/product-gallery-editor";
 import { LandingBlocksEditor, type LandingBlock } from "@/components/syncro-shop/landing-blocks-editor";
@@ -101,8 +102,10 @@ export default function ProductosPage() {
   const [manualBarcodeOpen, setManualBarcodeOpen] = useState(false);
   const [manualBarcodeValue, setManualBarcodeValue] = useState("");
   const [importOpen, setImportOpen] = useState(false);
+  const [importBarcodeOnly, setImportBarcodeOnly] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
+  const [quickBarcodeOpen, setQuickBarcodeOpen] = useState(false);
   const scannerInputRef = React.useRef<HTMLInputElement>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [useCamera, setUseCamera] = useState(false);
@@ -1396,39 +1399,114 @@ export default function ProductosPage() {
         const workbook = XLSX.read(data, { type: 'binary' });
         const sheetName = workbook.SheetNames[0];
         const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName]);
-
-        console.log("Importing rows:", rows);
-        
-        let successCount = 0;
         const token = localStorage.getItem("token");
-        const total = rows.length;
 
-        for (let i = 0; i < total; i++) {
-          const rawRow = rows[i] as any;
+        const normalizeRows = rows.map((rawRow: any) => {
           const row: any = {};
           for (const key in rawRow) {
             const cleanKey = key.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, '_');
             row[cleanKey] = rawRow[key];
           }
+          return row;
+        });
 
-          const parseNumber = (val: any) => {
-            if (typeof val === 'number') return val;
-            if (typeof val === 'string') {
-              const cleaned = val.replace(/[^\d,\.-]/g, '').replace(',', '.');
-              const num = Number(cleaned);
-              return isNaN(num) ? 0 : num;
+        if (importBarcodeOnly) {
+          const items = normalizeRows.map((row) => {
+            const rawBarcodes = String(row.codigo_de_barras ?? row.codigo_barras ?? row.barcode ?? "").trim();
+            const barcodes = rawBarcodes
+              .split(/[;,]+/)
+              .map((c) => c.trim())
+              .filter(Boolean);
+            return {
+              productId: row.id ? String(row.id).trim() : undefined,
+              sku: row.codigo || row.sku ? String(row.codigo || row.sku).trim() : undefined,
+              name: row.nombre || row.producto || row.name ? String(row.nombre || row.producto || row.name).trim() : undefined,
+              barcodes,
+            };
+          }).filter((it) => it.barcodes.length > 0 && (it.productId || it.sku || it.name));
+
+          if (items.length === 0) {
+            toast.info("No se encontraron códigos de barras válidos en el archivo (usa la columna Codigo_Barras).");
+            return;
+          }
+
+          setImportProgress(40);
+
+          if (!navigator.onLine) {
+            const normText = (s?: string) => String(s || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            let queued = 0;
+            for (const item of items) {
+              const target = products.find((p) =>
+                (item.productId && p.id === item.productId) ||
+                (item.sku && p.variants?.some((v) => String(v.sku || "").trim().toLowerCase() === item.sku!.toLowerCase())) ||
+                (item.name && normText(p.name) === normText(item.name)),
+              );
+              const v = target?.variants?.[0];
+              if (!target || !v) continue;
+              for (const code of item.barcodes) {
+                await enqueueOfflineAction("LINK_BARCODE", { variantId: v.id, barcode: code });
+                applyQuickBarcodeChange(target.id, v.id, code, "assign");
+                queued++;
+              }
             }
-            return 0;
-          };
+            setImportProgress(100);
+            toast.success(`${queued} código(s) encolados offline para sincronizar al volver internet`);
+            setImportOpen(false);
+            return;
+          }
 
-          const payload = {
+          const res = await fetch(`${API}/products/barcodes/bulk`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${token}`,
+            },
+            body: JSON.stringify({ items }),
+          });
+          const summary = await res.json().catch(() => null);
+          if (!res.ok) throw new Error(summary?.message || "No se pudo actualizar los códigos");
+          setImportProgress(100);
+          toast.success(
+            `Códigos actualizados: ${summary.updated} producto(s)` +
+            (summary.notFound ? ` · ${summary.notFound} no encontrados` : "") +
+            (summary.conflicts?.length ? ` · ${summary.conflicts.length} repetido(s)` : ""),
+          );
+          if (summary.conflicts?.length) {
+            toast.warning(`Códigos repetidos omitidos: ${summary.conflicts.slice(0, 3).join(", ")}`);
+          }
+          setImportOpen(false);
+          load();
+          return;
+        }
+
+        let successCount = 0;
+        const total = normalizeRows.length;
+
+        const parseNumber = (val: any) => {
+          if (typeof val === 'number') return val;
+          if (typeof val === 'string') {
+            const cleaned = val.replace(/[^\d,\.-]/g, '').replace(',', '.');
+            const num = Number(cleaned);
+            return isNaN(num) ? 0 : num;
+          }
+          return 0;
+        };
+
+        for (let i = 0; i < total; i++) {
+          const row = normalizeRows[i];
+          const rawPrice = row.precio_de_venta ?? row.precio_venta ?? row.precio_usd ?? row.precio ?? row.price;
+          const rawCost = row.precio_de_costo ?? row.precio_costo ?? row.costo_usd ?? row.costo ?? row.cost;
+          const rawStock = row.stock ?? row.stock_total ?? row.existencia ?? row.cantidad;
+          const rawBarcode = row.codigo_de_barras ?? row.codigo_barras ?? row.barcode;
+
+          const payload: any = {
             name: row.nombre || row.producto || row.name || "Sin nombre",
-            price: parseNumber(row.precio_de_venta || row.precio_venta || row.precio_usd || row.precio || row.price || 0),
-            cost: parseNumber(row.precio_de_costo || row.precio_costo || row.costo_usd || row.costo || row.cost || 0),
-            stock: parseNumber(row.stock || row.existencia || row.cantidad || 0),
+            price: rawPrice !== undefined && rawPrice !== "" ? parseNumber(rawPrice) : undefined,
+            cost: rawCost !== undefined && rawCost !== "" ? parseNumber(rawCost) : undefined,
+            stock: rawStock !== undefined && rawStock !== "" ? parseNumber(rawStock) : undefined,
             minStock: parseNumber(row.stock_minimo || row.min_stock || 1),
             sku: String(row.codigo || row.sku || ""),
-            barcodes: (row.codigo_de_barras || row.codigo_barras || row.barcode || row.codigo) ? [String(row.codigo_de_barras || row.codigo_barras || row.barcode || row.codigo)] : [],
+            barcodes: rawBarcode ? [String(rawBarcode).trim()] : [],
             categoryName: row.categoria || row.category || "",
             supplierName: row.proveedor || row.supplier || "",
             isWeighable: !!(row.pesable || row.isweighable || false),
@@ -1452,8 +1530,8 @@ export default function ProductosPage() {
         toast.success(`Importación finalizada: ${successCount} productos procesados (creados/actualizados)`);
         setImportOpen(false);
         load();
-      } catch (err) {
-        toast.error("Error al procesar el archivo");
+      } catch (err: any) {
+        toast.error(err?.message || "Error al procesar el archivo");
       } finally {
         setIsImporting(false);
         setImportProgress(0);
@@ -1461,6 +1539,47 @@ export default function ProductosPage() {
     };
     reader.readAsBinaryString(file);
   };
+
+  const applyQuickBarcodeChange = useCallback(
+    (productId: string, variantId: string, code: string, action: "assign" | "unassign") => {
+      setProducts((prev) =>
+        prev.map((p) => {
+          if (p.id !== productId) return p;
+          const nextVariants = (p.variants || []).map((v) => {
+            if (v.id !== variantId) return v;
+            if (action === "assign") {
+              const hasPrimary = !!v.barcode?.trim();
+              if (!hasPrimary) return { ...v, barcode: code };
+              const nextSec = Array.isArray(v.secondaryBarcodes) ? [...v.secondaryBarcodes] : [];
+              if (!nextSec.some((c) => sameBarcode(c, code))) nextSec.push(code);
+              return { ...v, secondaryBarcodes: nextSec };
+            }
+            const remainingSec = (v.secondaryBarcodes || []).filter((c) => !sameBarcode(c, code));
+            const removingPrimary = sameBarcode(v.barcode, code);
+            return {
+              ...v,
+              barcode: removingPrimary ? (remainingSec[0] || "") : v.barcode,
+              secondaryBarcodes: removingPrimary ? remainingSec.slice(1) : remainingSec,
+            };
+          });
+          void db.products.update(productId, { variants: nextVariants } as any).catch(() => {});
+          return { ...p, variants: nextVariants };
+        }),
+      );
+    },
+    [],
+  );
+
+  const missingBarcodeCount = React.useMemo(
+    () =>
+      products.filter(
+        (p) =>
+          p.variants?.length > 0 &&
+          !p.variants[0].barcode?.trim() &&
+          !(Array.isArray(p.variants[0].secondaryBarcodes) && p.variants[0].secondaryBarcodes.some((c) => c?.trim())),
+      ).length,
+    [products],
+  );
 
   const downloadTemplate = () => {
     const template = [
@@ -1548,6 +1667,14 @@ export default function ProductosPage() {
           </Button>
           <Button variant="outline" size="sm" className="h-9 gap-1.5 border-primary/20 text-primary text-xs sm:text-sm" onClick={handleStartScanner}>
             <IconScan size={15} /> Escaneo
+          </Button>
+          <Button variant="outline" size="sm" className="h-9 gap-1.5 border-primary/30 text-primary text-xs sm:text-sm" onClick={() => setQuickBarcodeOpen(true)}>
+            <IconBarcode size={15} /> Pistolear códigos
+            {missingBarcodeCount > 0 && (
+              <Badge className="ml-0.5 h-4 px-1.5 text-[10px] bg-primary/15 text-primary border border-primary/25 tabular-nums">
+                {missingBarcodeCount}
+              </Badge>
+            )}
           </Button>
           <Button variant="outline" size="sm" className="h-9 gap-1.5 border-primary/20 text-orange-500 hover:bg-orange-500/10 text-xs sm:text-sm" onClick={loadWaitlist}>
             <IconList size={15} /> Lista de espera 
@@ -2918,7 +3045,36 @@ export default function ProductosPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-6 py-4">
+          <div className="space-y-5 py-3">
+            {!isImporting && (
+              <div className="grid grid-cols-2 gap-2 rounded-xl border bg-muted/30 p-1">
+                <button
+                  type="button"
+                  onClick={() => setImportBarcodeOnly(false)}
+                  className={cn(
+                    "rounded-lg px-3 py-2 text-xs font-semibold transition-all text-center",
+                    !importBarcodeOnly ? "bg-card text-foreground shadow-sm border border-border/60" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  Catálogo completo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImportBarcodeOnly(true)}
+                  className={cn(
+                    "rounded-lg px-3 py-2 text-xs font-semibold transition-all text-center",
+                    importBarcodeOnly ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  Solo códigos de barras
+                </button>
+              </div>
+            )}
+            {importBarcodeOnly && !isImporting && (
+              <p className="rounded-xl border border-primary/25 bg-primary/10 px-3 py-2 text-xs text-foreground">
+                Modo seguro: asigna la columna <b>Codigo_Barras</b> buscando por <b>ID</b>, <b>SKU</b> o <b>Nombre</b> en un solo lote rápido, <b>sin tocar stock ni precios</b>.
+              </p>
+            )}
             {isImporting ? (
               <div className="flex flex-col items-center justify-center p-8 gap-5">
                 <div className="relative size-24 flex items-center justify-center">
@@ -2982,12 +3138,20 @@ export default function ProductosPage() {
                 <IconDownload size={14} /> Descargar plantilla de ejemplo
               </Button>
               <p className="text-[9px] text-muted-foreground italic leading-relaxed">
-                * El sistema es flexible: detectará automáticamente columnas como "nombre", "precio" y "stock". Las variantes y códigos adicionales son detectados si existen.
+                * El sistema es flexible: detectará automáticamente columnas como "nombre", "precio", "stock" / "stock_total" y "codigo_barras". Si activas "Solo códigos de barras", procesa +1,000 filas en un lote sin modificar stock ni precios.
               </p>
             </div>
           </div>
         </DialogContent>
       </Dialog>
+
+      <QuickBarcodeAssignDialog
+        open={quickBarcodeOpen}
+        onOpenChange={setQuickBarcodeOpen}
+        products={products}
+        onAssigned={(productId, variantId, code) => applyQuickBarcodeChange(productId, variantId, code, "assign")}
+        onUnassigned={(productId, variantId, code) => applyQuickBarcodeChange(productId, variantId, code, "unassign")}
+      />
 
       {/* DIALOG: WAITLIST MANAGEMENT */}
       <Dialog open={waitlistOpen} onOpenChange={setWaitlistOpen}>
