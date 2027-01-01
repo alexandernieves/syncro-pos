@@ -57,7 +57,7 @@ export class SettingsController {
     if (body?.scope !== 'pos') {
       assertManager(req.user, 'Solo el dueño cambia el tema del negocio');
     }
-    return this.settingsService.saveTheme(req.user.businessId, req.user.id, body);
+    return this.settingsService.saveTheme(req.user.businessId, req.user.id, body, req.user.email);
   }
 
   /** Checks a supervisor PIN typed in the POS without ever sending the PIN to the browser. */
