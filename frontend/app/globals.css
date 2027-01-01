@@ -429,17 +429,41 @@ html[data-mode="dark"] img[src="/syncro.png"] {
   .ui-kpi-grid-3 {
     @apply grid grid-cols-1 gap-4 @xl/main:grid-cols-2 @5xl/main:grid-cols-3;
   }
+  .ui-type-caption {
+    font-size: var(--type-caption);
+    line-height: 1.45;
+  }
+  .ui-type-body {
+    font-size: var(--type-body);
+    line-height: 1.5;
+  }
+  .ui-type-heading {
+    font-size: var(--type-heading);
+    line-height: 1.3;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .ui-type-display {
+    font-size: var(--type-display);
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
   .ui-page-title {
-    @apply text-2xl font-bold tracking-[-0.02em] text-foreground leading-tight;
+    font-size: var(--type-display);
+    @apply font-bold tracking-[-0.02em] text-foreground leading-tight;
   }
   .ui-section-title {
-    @apply text-base font-semibold tracking-[-0.01em] text-foreground leading-snug;
+    font-size: var(--type-heading);
+    @apply font-semibold tracking-[-0.015em] text-foreground leading-snug;
   }
   .ui-kpi-value {
-    @apply text-2xl sm:text-3xl font-bold tracking-[-0.025em] tabular-nums leading-none;
+    font-size: var(--type-display);
+    @apply font-bold tracking-[-0.025em] tabular-nums leading-none;
   }
   .ui-meta {
-    @apply text-xs font-medium text-muted-foreground leading-normal;
+    font-size: var(--type-caption);
+    @apply font-medium text-muted-foreground leading-normal;
   }
   [data-slot="collapsible-content"] {
     overflow: hidden;
@@ -487,6 +511,11 @@ body {
   --space-4: 1rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
+  /* Escala tipográfica estricta: 4 niveles en toda la interfaz */
+  --type-caption: 0.75rem;   /* 12px - Etiquetas, badges, cabeceras de tabla, meta */
+  --type-body: 0.875rem;     /* 14px - Cuerpo base, botones, celdas, inputs */
+  --type-heading: 1.125rem;  /* 18px - Subtítulos de sección, tarjetas, modales */
+  --type-display: 1.5rem;    /* 24px - Títulos de página y cifras KPI */
 }
 
 .theme-scaled {
@@ -751,6 +780,40 @@ html.syncro-credit h3 { letter-spacing: -0.015em; }
 [data-slot="sidebar-wrapper"] h3 {
   line-height: 1.22;
   text-wrap: pretty;
+}
+
+/* Consolidación estricta a 4 tamaños tipográficos (12 / 14 / 18 / 24 px)
+   dentro del Dashboard, modales, drawers y POS, preservando recibos
+   imprimibles (.syi), atajos (<kbd>), SVG e inputs móviles (<640px). */
+:is([data-slot="sidebar-wrapper"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-pos-root="true"]) :is(
+  .text-\[5px\], .text-\[7px\], .text-\[8px\], .text-\[9px\], .text-\[10px\], .text-\[11px\], .text-\[12px\], .text-xs
+):not(.syi, .syi *, kbd, kbd *, svg, .no-type-scale) {
+  font-size: var(--type-caption);
+}
+
+:is([data-slot="sidebar-wrapper"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-pos-root="true"]) :is(
+  .text-\[13px\], .text-\[14px\], .text-\[15px\], .text-sm
+):not(.syi, .syi *, kbd, kbd *, svg, .no-type-scale) {
+  font-size: var(--type-body);
+}
+
+:is([data-slot="sidebar-wrapper"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-pos-root="true"]) .text-base:not(
+  h1, h2, h3, [data-slot="card-title"], [data-slot="dialog-title"], [data-slot="sheet-title"], input, textarea, select, [role="combobox"], .syi, .syi *, svg, .no-type-scale
+) {
+  font-size: var(--type-body);
+}
+
+:is([data-slot="sidebar-wrapper"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-pos-root="true"]) :is(
+  .text-\[16px\], .text-\[17px\], .text-\[18px\], .text-\[19px\], .text-\[20px\], .text-lg, .text-xl,
+  h2.text-base, h3.text-base, [data-slot="card-title"].text-base, [data-slot="dialog-title"].text-base, [data-slot="sheet-title"].text-base
+):not(.syi, .syi *, input, textarea, select, [role="combobox"], svg, .no-type-scale) {
+  font-size: var(--type-heading);
+}
+
+:is([data-slot="sidebar-wrapper"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-pos-root="true"]) :is(
+  .text-\[22px\], .text-\[24px\], .text-\[26px\], .text-\[28px\], .text-\[30px\], .text-2xl, .text-3xl, .text-4xl
+):not(.syi, .syi *, .sc-hero, .sc-hero *, svg, .no-type-scale) {
+  font-size: var(--type-display);
 }
 
 

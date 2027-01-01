@@ -617,7 +617,7 @@ export default function AccountingPage() {
              <Card tier="hero">
                 <CardHeader className="pb-2 text-center">
                    <CardDescription className="text-xs font-semibold text-primary">Ganancia neta final (utilidad)</CardDescription>
-                   <CardTitle className="text-3xl sm:text-4xl font-bold tracking-[-0.03em] tabular-nums text-primary mt-1">${(stats?.profitability.netProfit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</CardTitle>
+                   <CardTitle className="ui-kpi-value text-primary mt-1">${(stats?.profitability.netProfit || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</CardTitle>
                 </CardHeader>
                 <CardContent className="pb-6">
                    <div className="space-y-3">
@@ -667,13 +667,13 @@ export default function AccountingPage() {
                 <CardContent>
                    <div className="space-y-2">
                       {Object.entries(stats?.payments || {}).map(([method, amount]: any) => (
-                        <div key={method} className="flex justify-between items-center text-[11px]">
+                        <div key={method} className="flex justify-between items-center text-xs">
                            <span className="font-medium text-muted-foreground">{method}</span>
                            <span className="font-bold tabular-nums">${amount.toLocaleString()}</span>
                         </div>
                       ))}
                       {Object.keys(stats?.payments || {}).length === 0 && (
-                        <p className="text-center text-[10px] text-muted-foreground italic">No hay pagos registrados</p>
+                        <p className="text-center text-xs text-muted-foreground italic">No hay pagos registrados</p>
                       )}
                    </div>
                 </CardContent>
@@ -683,11 +683,11 @@ export default function AccountingPage() {
 
       {/* 🏆 TOP PRODUCTOS RENTABLES */}
       <div>
-        <Card className="border-none shadow-sm overflow-hidden">
+        <Card className="overflow-hidden">
           <CardHeader className="bg-muted/10 pb-4">
             <div className="flex justify-between items-center">
               <div>
-                <CardTitle className="text-lg font-bold">Top 5 productos más rentables</CardTitle>
+                <CardTitle className="ui-section-title">Top 5 productos más rentables</CardTitle>
                 <CardDescription>Productos que dejan más utilidad neta al negocio</CardDescription>
               </div>
               <IconTrendingUp className="text-emerald-500" size={24} />
@@ -696,7 +696,7 @@ export default function AccountingPage() {
           <CardContent className="p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="bg-muted/30 text-[10px] font-black text-muted-foreground border-b">
+                <thead className="bg-muted/30 text-xs font-semibold text-muted-foreground border-b">
                   <tr>
                     <th className="px-6 py-3">Producto</th>
                     <th className="px-6 py-3 text-center">Unid. Vendidas</th>

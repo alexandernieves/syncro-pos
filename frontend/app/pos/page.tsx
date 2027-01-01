@@ -206,27 +206,27 @@ const CreditRadial = ({ client }: { client: any }) => {
   }
 
   return (
-    <div className={`p-3 rounded-xl border ${bgLight} flex items-center justify-between gap-3 transition-all duration-300 font-sans shadow-sm`}>
+    <div className={`p-4 rounded-xl border ${bgLight} flex items-center justify-between gap-3 transition-all duration-300 font-sans shadow-sm`}>
       <div className="flex flex-col gap-1 flex-1 min-w-0">
-        <span className="text-[9px] font-extrabold text-muted-foreground/80 flex items-center gap-1">
-          <IconCreditCard size={12} className={textColor} stroke={2.5} /> SyncroCredit activo
+        <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
+          <IconCreditCard size={13} className={textColor} stroke={2.5} /> SyncroCredit activo
         </span>
         <div className="flex flex-col">
-          <span className="text-[10px] font-semibold text-muted-foreground/80 leading-none">Cupo disponible:</span>
-          <span className="text-base font-black text-foreground tabular-nums mt-0.5">${available.toFixed(2)}</span>
+          <span className="text-xs font-medium text-muted-foreground leading-none">Cupo disponible:</span>
+          <span className="text-lg font-bold text-foreground tabular-nums mt-1">${available.toFixed(2)}</span>
         </div>
-        <div className="flex items-center gap-2.5 mt-1 pt-1.5 border-t border-border/40 text-[9px] font-bold text-muted-foreground/80">
+        <div className="flex items-center gap-3 mt-1 pt-2 border-t border-border/40 text-xs font-semibold text-muted-foreground">
           <div className="flex flex-col">
-            <span className="text-[7px] font-medium text-muted-foreground/60 leading-none">Límite</span>
-            <span className="text-foreground/95 mt-0.5">${limit.toFixed(2)}</span>
+            <span className="text-xs font-medium text-muted-foreground leading-none">Límite</span>
+            <span className="text-foreground mt-0.5 tabular-nums">${limit.toFixed(2)}</span>
           </div>
           <div className="flex flex-col">
-            <span className="text-[7px] font-medium text-muted-foreground/60 leading-none">Deuda</span>
-            <span className="text-amber-600/90 mt-0.5">${debt.toFixed(2)}</span>
+            <span className="text-xs font-medium text-muted-foreground leading-none">Deuda</span>
+            <span className="text-amber-600 mt-0.5 tabular-nums">${debt.toFixed(2)}</span>
           </div>
           <div className="flex flex-col">
-            <span className="text-[7px] font-medium text-muted-foreground/60 leading-none">Score</span>
-            <span className="text-blue-500 mt-0.5">{score.toFixed(0)} pts</span>
+            <span className="text-xs font-medium text-muted-foreground leading-none">Score</span>
+            <span className="text-blue-500 mt-0.5 tabular-nums">{score.toFixed(0)} pts</span>
           </div>
         </div>
       </div>
@@ -257,8 +257,7 @@ const CreditRadial = ({ client }: { client: any }) => {
         </svg>
         {/* Inside circle text */}
         <div className="absolute flex flex-col items-center justify-center text-center w-full px-1">
-          <span className="text-[8px] font-extrabold text-foreground tabular-nums leading-none">${available.toFixed(2)}</span>
-          <span className="text-[5px] font-extrabold text-muted-foreground leading-none mt-0.5">Disponible</span>
+          <span className="text-xs font-bold text-foreground tabular-nums leading-none">{Math.round(percentage)}%</span>
         </div>
       </div>
     </div>
@@ -576,7 +575,7 @@ const PosProductCard = React.memo(function PosProductCard({
     >
       {product.totalStock <= 0 && (
         <div className="absolute top-2 right-2 z-10">
-          <Badge variant="destructive" className="text-[8px] font-bold px-1.5 h-4">Agotado</Badge>
+          <Badge variant="destructive" className="text-xs font-semibold px-2 h-5">Agotado</Badge>
         </div>
       )}
       <SyncroShopBadges
@@ -3921,7 +3920,7 @@ export default function POSPage() {
 
   // MAIN POS INTERFACE
   return (
-    <div className="flex flex-col h-screen bg-muted/20 print:bg-white p-0">
+    <div data-pos-root="true" className="flex flex-col h-screen bg-muted/20 print:bg-white p-0">
 
       {/* Animated ticket after the sale */}
       <ReceiptPrinter receipt={receipt} design={invoiceDesign} business={invoiceBusiness} onDone={resetAfterSale} />
@@ -3937,10 +3936,7 @@ export default function POSPage() {
             <h1 className="font-bold text-sm tracking-tight whitespace-nowrap text-[#16140F]">
               Syncro<span className="hidden sm:inline"> CRM</span>
             </h1>
-            <Badge variant="outline" className={cn(
-              "hidden sm:inline-flex text-[9px] h-4.5 py-0 px-1.5 font-bold rounded-md",
-              isOnline ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" : "bg-rose-500/10 text-rose-600 border-rose-500/20"
-            )}>
+            <Badge variant={isOnline ? "success" : "destructive"} className="hidden sm:inline-flex">
               {isOnline ? 'Online' : 'Offline'}
             </Badge>
             {pendingCount > 0 && (
@@ -5488,7 +5484,7 @@ export default function POSPage() {
                             <div className="p-6 rounded-xl bg-blue-500/5 border border-blue-500/20 flex flex-col items-center gap-2.5 shadow-sm">
                               <span className="text-[12px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
                               <div className="flex flex-col items-center gap-2 text-center">
-                                <span className="text-4xl sm:text-5xl font-black text-blue-600 tabular-nums tracking-tighter leading-none">
+                                <span className="text-2xl font-bold text-blue-600 tabular-nums tracking-tight leading-none">
                                   {formatAmountForCur(liveChangeDue, primaryCur, true)}
                                 </span>
                                 {secondaryCurs.length > 0 && (
@@ -5548,7 +5544,7 @@ export default function POSPage() {
                         <div className="p-6 rounded-xl bg-amber-500/5 border border-amber-500/20 flex flex-col items-center gap-2.5 shadow-sm">
                           <span className="text-[12px] font-semibold text-amber-600 tracking-tight">Pendiente por cobrar</span>
                           <div className="flex flex-col items-center gap-2 text-center">
-                            <span className="text-4xl sm:text-5xl font-black text-amber-500 tabular-nums tracking-tighter leading-none">
+                            <span className="text-2xl font-bold text-amber-500 tabular-nums tracking-tight leading-none">
                               {formatAmountForCur(livePendingUsd, primaryCur, false)}
                             </span>
                             {secondaryCurs.length > 0 && (

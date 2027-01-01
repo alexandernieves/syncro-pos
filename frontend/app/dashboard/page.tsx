@@ -305,37 +305,37 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
                   onClick={() => handleRowClick(sale)}
                   className="hover:bg-muted/30 border-[#79716b]/5 transition-colors group cursor-pointer"
                 >
-                  <TableCell className="px-4 py-3 font-mono text-[10px] text-primary">{sale.id?.substring(0, 8) || 'N/A'}</TableCell>
-                  <TableCell className="px-4 py-3 text-xs font-bold text-white tracking-tight">
+                  <TableCell className="px-4 py-3 font-mono text-xs text-primary">{sale.id?.substring(0, 8) || 'N/A'}</TableCell>
+                  <TableCell className="px-4 py-3 text-sm font-semibold text-foreground tracking-tight">
                     <div>
                       <span>{sale.client || 'Consumidor final'}</span>
                       {sale.clientDocument && (
-                        <span className="block text-[9px] font-normal font-mono text-zinc-500 tracking-tight mt-0.5">{sale.clientDocument}</span>
+                        <span className="block text-xs font-normal font-mono text-muted-foreground mt-0.5">{sale.clientDocument}</span>
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="px-4 py-3 text-xs text-zinc-300 font-semibold">
+                  <TableCell className="px-4 py-3 text-xs text-muted-foreground font-medium">
                     {sale.seller || 'Desconocido'}
                   </TableCell>
                   <TableCell className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                     {getPaymentMethodBadge(sale.payments)}
                   </TableCell>
-                  <TableCell className="px-4 py-3 text-right font-black tabular-nums text-white text-sm">
+                  <TableCell className="px-4 py-3 text-right font-bold tabular-nums text-foreground text-sm">
                     {formatPrice(sale.total)}
                   </TableCell>
                   <TableCell className="px-4 py-3">
                      <div className="flex items-center gap-1.5">
                         <div className={cn(
-                          "size-1.5 rounded-full shadow-[0_0_8px_rgba(16,185,129,0.5)]",
-                          sale.status === 'CANCELLED' ? "bg-rose-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]" : "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]"
+                          "size-1.5 rounded-full",
+                          sale.status === 'CANCELLED' ? "bg-rose-500" : "bg-emerald-500"
                         )} />
                         <span className={cn(
-                          "text-[9px] font-black tracking-tight",
-                          sale.status === 'CANCELLED' ? "text-rose-500" : "text-emerald-500"
+                          "text-xs font-semibold",
+                          sale.status === 'CANCELLED' ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400"
                         )}>{sale.status === 'CANCELLED' ? 'Anulada' : 'Completada'}</span>
                      </div>
                   </TableCell>
-                  <TableCell className="px-4 py-3 text-right text-[10px] font-semibold text-zinc-400">
+                  <TableCell className="px-4 py-3 text-right text-xs font-medium text-muted-foreground">
                     {format(new Date(sale.date), "dd MMM., hh:mm a", { locale: es })}
                   </TableCell>
                 </TableRow>
@@ -347,15 +347,15 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
 
       {/* Detail Modal Dialog */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="rounded-2xl p-6 max-w-lg border-[#79716b]/20 bg-[#121110]! text-white">
-          <DialogHeader className="border-b border-[#79716b]/10 pb-4">
+        <DialogContent className="rounded-2xl p-6 max-w-lg">
+          <DialogHeader className="border-b border-border pb-4">
             <div className="flex items-center gap-3">
-              <div className="size-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center border border-emerald-500/20">
+              <div className="size-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
                 <IconReceipt size={20} />
               </div>
               <div>
-                <DialogTitle className="text-base font-bold tracking-tight text-white">Detalle de la orden</DialogTitle>
-                <DialogDescription className="text-zinc-500 text-[10px] font-mono mt-0.5">
+                <DialogTitle className="text-lg font-semibold text-foreground">Detalle de la orden</DialogTitle>
+                <DialogDescription className="text-muted-foreground text-xs font-mono mt-0.5">
                   ID: {selectedSale?.id}
                 </DialogDescription>
               </div>
@@ -363,17 +363,17 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
           </DialogHeader>
 
           {/* Client & Date Info */}
-          <div className="grid grid-cols-2 gap-4 py-4 border-b border-[#79716b]/10 text-xs">
+          <div className="grid grid-cols-2 gap-4 py-4 border-b border-border text-sm">
             <div className="space-y-1">
-              <span className="text-zinc-500 text-[10px] font-bold">Cliente</span>
-              <div className="font-bold text-white">{selectedSale?.client || "Consumidor final"}</div>
+              <span className="text-muted-foreground text-xs font-semibold">Cliente</span>
+              <div className="font-semibold text-foreground">{selectedSale?.client || "Consumidor final"}</div>
               {selectedSale?.clientDocument && (
-                <div className="text-zinc-500 font-mono text-[10px]">{selectedSale.clientDocument}</div>
+                <div className="text-muted-foreground font-mono text-xs">{selectedSale.clientDocument}</div>
               )}
               {selectedSale?.seller && (
-                <div className="text-[10px] text-zinc-400 mt-2">
-                  <span className="font-semibold text-zinc-500 text-[9px] block">Cajero / vendedor</span>
-                  <span className="font-bold text-zinc-200">{selectedSale.seller}</span>
+                <div className="text-xs text-muted-foreground mt-2">
+                  <span className="font-medium text-muted-foreground text-xs block">Cajero / vendedor</span>
+                  <span className="font-semibold text-foreground">{selectedSale.seller}</span>
                 </div>
               )}
             </div>

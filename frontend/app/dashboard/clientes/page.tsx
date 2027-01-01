@@ -720,37 +720,37 @@ export default function ClientsPage() {
             <div className="rounded-2xl border overflow-hidden bg-card shadow-xs">
               {/* Table Header */}
               <div className="grid grid-cols-[1fr_1fr_120px_130px_110px] gap-4 px-5 py-3 bg-muted/40 border-b">
-                <span className="text-[10px] font-black text-muted-foreground">Cliente</span>
-                <span className="text-[10px] font-black text-muted-foreground">Referencia / fecha</span>
-                <span className="text-[10px] font-black text-muted-foreground text-right">Monto</span>
-                <span className="text-[10px] font-black text-muted-foreground text-center">Estado</span>
-                <span className="text-[10px] font-black text-muted-foreground text-right">Acción</span>
+                <span className="text-xs font-semibold text-muted-foreground">Cliente</span>
+                <span className="text-xs font-semibold text-muted-foreground">Referencia / fecha</span>
+                <span className="text-xs font-semibold text-muted-foreground text-right">Monto</span>
+                <span className="text-xs font-semibold text-muted-foreground text-center">Estado</span>
+                <span className="text-xs font-semibold text-muted-foreground text-right">Acción</span>
               </div>
               <div className="divide-y divide-border/50">
                 {submissions.map((sub) => (
                   <div key={sub.id} className="grid grid-cols-[1fr_1fr_120px_130px_110px] gap-4 px-5 py-4 items-center hover:bg-muted/20 transition-colors">
                     {/* Client */}
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="size-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-600 font-black text-[10px] border border-amber-500/20 shrink-0">
+                      <div className="size-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-600 font-bold text-xs border border-amber-500/20 shrink-0">
                         {sub.client.name.substring(0, 2).toUpperCase()}
                       </div>
                       <div className="min-w-0">
                         <p className="text-sm font-semibold truncate tracking-tight">{sub.client.name}</p>
-                        <p className="text-[10px] font-mono text-muted-foreground">{sub.client.documentId}</p>
+                        <p className="text-xs font-mono text-muted-foreground">{sub.client.documentId}</p>
                       </div>
                     </div>
                     {/* Reference + Date */}
                     <div className="flex flex-col gap-0.5">
                       <span className="text-xs font-bold font-mono text-foreground">{sub.referenceNumber || '—'}</span>
-                      <span className="text-[10px] text-muted-foreground">{new Date(sub.createdAt).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })}</span>
+                      <span className="text-xs text-muted-foreground">{new Date(sub.createdAt).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })}</span>
                     </div>
                     {/* Amount */}
                     <div className="text-right">
-                      <span className="text-sm font-black tabular-nums text-emerald-600">${sub.amount.toFixed(2)}</span>
+                      <span className="text-sm font-bold tabular-nums text-emerald-600">${sub.amount.toFixed(2)}</span>
                     </div>
                     {/* Status Badge */}
                     <div className="flex justify-center">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black   border ${
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
                         sub.status === 'PENDING' ? 'bg-amber-500/10 text-amber-600 border-amber-500/20' :
                         sub.status === 'APPROVED' ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' :
                         'bg-rose-500/10 text-rose-600 border-rose-500/20'

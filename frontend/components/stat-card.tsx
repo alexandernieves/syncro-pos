@@ -33,7 +33,7 @@ export function StatCard({ label, value, title, hint, icon, tone = "default", on
     >
       <CardHeader>
         <CardDescription className="text-xs font-medium">{label}</CardDescription>
-        <CardTitle className={cn("text-2xl font-bold tracking-[-0.025em] tabular-nums @[250px]/card:text-3xl leading-none mt-1", TONE[tone])}>{value}</CardTitle>
+        <CardTitle className={cn("ui-kpi-value mt-1", TONE[tone])}>{value}</CardTitle>
         {icon && <CardAction className={cn("text-muted-foreground/60", tone !== "default" && TONE[tone])}>{icon}</CardAction>}
       </CardHeader>
       {(title || hint) && (
