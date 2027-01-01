@@ -5,6 +5,7 @@ import { API_URL } from "@/lib/constants"
 import { 
   Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction, CardFooter
 } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { Button } from "@/components/ui/button";
 import { 
   IconTruck, IconPlus, IconAlertTriangle, IconClock, IconReceipt, IconTrendingUp, IconDownload, IconBox
@@ -206,77 +207,40 @@ export default function PurchaseOrdersPage() {
   return (
     <div className="flex flex-col gap-6 py-4 md:gap-8 md:py-6 font-sans">
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 md:grid-cols-2 lg:grid-cols-4">
-        {/* Metrica 1: OC Pendientes */}
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-[10px] font-black text-muted-foreground opacity-60">Logística</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-              {stats.pending}
-            </CardTitle>
-            <CardAction>
-              <Badge variant="outline" className="gap-1 animate-pulse border-none bg-amber-500/10 text-amber-600 font-bold text-[9px]">
-                En proceso
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1.5 text-[11px] font-medium text-muted-foreground pt-0">
-             Órdenes pendientes por recepción
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          accent="warn"
+          label="Logística"
+          value={stats.pending}
+          icon={<IconClock size={18} />}
+          footerTitle="En proceso"
+          footerHint="Órdenes pendientes por recepción"
+        />
 
-        {/* Metrica 2: Inversión Mes */}
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-[10px] font-black text-muted-foreground opacity-60">Capitalización</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-              {formatPrice(stats.totalMonth)}
-            </CardTitle>
-            <CardAction>
-              <Badge variant="outline" className="gap-1 border-none bg-emerald-500/10 text-emerald-600 font-bold text-[9px]">
-                Mes actual
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1.5 text-[11px] font-medium text-muted-foreground pt-0">
-            Inversión liquidada en stock
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          accent="good"
+          label="Capitalización"
+          value={formatPrice(stats.totalMonth)}
+          icon={<IconTrendingUp size={18} />}
+          footerTitle="Mes actual"
+          footerHint="Inversión liquidada en stock"
+        />
 
-        {/* Metrica 3: Recepciones */}
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-[10px] font-black text-muted-foreground opacity-60">Stock auditado</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-              {orders.filter(o => o.status === 'RECEIVED').length}
-            </CardTitle>
-            <CardAction>
-              <Badge variant="outline" className="gap-1 border-none bg-blue-500/10 text-blue-600 font-bold text-[9px]">
-                Recepciones
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1.5 text-[11px] font-medium text-muted-foreground pt-0">
-            Cargas validadas con éxito
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          accent="primary"
+          label="Stock auditado"
+          value={orders.filter(o => o.status === 'RECEIVED').length}
+          icon={<IconBox size={18} />}
+          footerTitle="Recepciones"
+          footerHint="Cargas validadas con éxito"
+        />
 
-        {/* Metrica 4: Total */}
-        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-          <CardHeader>
-            <CardDescription className="text-[10px] font-black text-muted-foreground opacity-60">Procura</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-              {orders.length}
-            </CardTitle>
-            <CardAction>
-              <Badge variant="outline" className="gap-1 border-none bg-slate-900/10 text-slate-900 dark:text-slate-100 font-bold text-[9px]">
-                Total oc
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1.5 text-[11px] font-medium text-muted-foreground pt-0">
-            Documentos emitidos a la fecha
-          </CardFooter>
-        </Card>
+        <GlazedKpiCard
+          label="Procura"
+          value={orders.length}
+          icon={<IconReceipt size={18} />}
+          footerTitle="Total OC"
+          footerHint="Documentos emitidos a la fecha"
+        />
       </div>
 
       <div className="flex items-center justify-between px-4 lg:px-6">

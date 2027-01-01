@@ -4,6 +4,7 @@ import React, { useState, useEffect, Suspense } from "react";
 import { API_URL } from "@/lib/constants"
 import { useSearchParams, useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction, CardFooter } from "@/components/ui/card";
+import { GlazedKpiCard } from "@/components/ui/glazed-card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -320,93 +321,40 @@ function SupplierDetailContent() {
       {/* Stats */}
       {stats && (
         <div className="grid grid-cols-1 gap-4 px-0 lg:px-0 @xl/main:grid-cols-2 @5xl/main:grid-cols-4 md:grid-cols-2 lg:grid-cols-4">
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription>Compras totales</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                {formatCurrency(stats.purchaseStats.totalPurchased)}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1">
-                  <IconTrendingUp className="size-3 text-emerald-500" />
-                  +12.5%
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium">
-                {stats.purchaseStats.totalOrders} órdenes procesadas
-              </div>
-              <div className="text-muted-foreground">
-                Inversión bruta histórica
-              </div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            accent="primary"
+            label="Compras totales"
+            value={formatCurrency(stats.purchaseStats.totalPurchased)}
+            icon={<IconCurrencyDollar size={18} />}
+            footerTitle={`${stats.purchaseStats.totalOrders} órdenes procesadas`}
+            footerHint="Inversión bruta histórica"
+          />
 
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription>Balance pendiente</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                {formatCurrency(stats.financialStats.outstandingBalance)}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1">
-                  <IconTrendingDown className="size-3 text-rose-500" />
-                  -5.2%
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium">
-                {stats.financialStats.paymentCompletionRate.toFixed(1)}% liquidado
-              </div>
-              <div className="text-muted-foreground">
-                Cuentas por pagar activas
-              </div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            accent={stats.financialStats.outstandingBalance > 0 ? "warn" : "good"}
+            label="Balance pendiente"
+            value={formatCurrency(stats.financialStats.outstandingBalance)}
+            icon={<IconClock size={18} />}
+            footerTitle={`${stats.financialStats.paymentCompletionRate.toFixed(1)}% liquidado`}
+            footerHint="Cuentas por pagar activas"
+          />
 
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription>Tasa de devolución</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                {stats.returnStats.returnRate.toFixed(1)}%
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1">
-                  <IconTrendingUp className="size-3 text-emerald-500" />
-                  Estable
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium">
-                {stats.returnStats.totalReturns} incidencias registradas
-              </div>
-              <div className="text-muted-foreground">Calidad del suministro</div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            accent={stats.returnStats.returnRate > 5 ? "bad" : "good"}
+            label="Tasa de devolución"
+            value={`${stats.returnStats.returnRate.toFixed(1)}%`}
+            icon={<IconAlertTriangle size={18} />}
+            footerTitle={`${stats.returnStats.totalReturns} incidencias registradas`}
+            footerHint="Calidad del suministro"
+          />
 
-          <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
-            <CardHeader>
-              <CardDescription>Inversión en mercancía</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                {formatCurrency(stats.purchaseStats.totalPurchased)}
-              </CardTitle>
-              <CardAction>
-                <Badge variant="outline" className="gap-1">
-                  <IconTrendingUp className="size-3 text-emerald-500" />
-                  +4.5%
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              <div className="line-clamp-1 flex gap-2 font-medium">
-                Valorización de inventario
-              </div>
-              <div className="text-muted-foreground">Stock actual valorado</div>
-            </CardFooter>
-          </Card>
+          <GlazedKpiCard
+            label="Inversión en mercancía"
+            value={formatCurrency(stats.purchaseStats.totalPurchased)}
+            icon={<IconPackage size={18} />}
+            footerTitle="Valorización de inventario"
+            footerHint="Stock actual valorado"
+          />
         </div>
       )}
 
