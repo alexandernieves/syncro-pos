@@ -5,12 +5,6 @@ import { API_URL } from "@/lib/constants"
 import { db, saveLocalCache, readLocalCache } from "@/lib/db";
 import { useRouter } from "next/navigation";
 import { ChartAreaInteractive } from "@/components/chart-area-interactive";
-import {
-  RevenueSparkArtifact,
-  OrdersTrackArtifact,
-  ClientsNodesArtifact,
-  WarehouseBlocksArtifact,
-} from "@/components/dashboard/kpi-metric-artifact";
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
@@ -727,7 +721,7 @@ export default function Page() {
       
       {/* Hero + Operational Dashboard Metrics (uniform hierarchy & 8pt rhythm across all themes) */}
       <div className="ui-kpi-grid">
-        <Card className="group @container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Ingresos totales</CardDescription>
             <CardTitle className="ui-kpi-value text-primary mt-1">
@@ -744,14 +738,6 @@ export default function Page() {
               </span>
             </CardAction>
           </CardHeader>
-          <CardContent className="pt-0">
-            <RevenueSparkArtifact
-              chartData={stats?.chartData}
-              revenue={stats?.revenue || 0}
-              goal={stats?.settings?.showSalesGoal ? Number(stats?.settings?.salesGoal || 0) : undefined}
-              formatPrice={formatPrice}
-            />
-          </CardContent>
           <CardFooter className="flex-col items-start gap-1 text-xs">
             <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
               Actividad del negocio
@@ -762,7 +748,7 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="group @container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Ventas (órdenes)</CardDescription>
             <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -774,12 +760,6 @@ export default function Page() {
               </span>
             </CardAction>
           </CardHeader>
-          <CardContent className="pt-0">
-            <OrdersTrackArtifact
-              chartData={stats?.chartData}
-              salesCount={stats?.salesCount || 0}
-            />
-          </CardContent>
           <CardFooter className="flex-col items-start gap-1 text-xs">
             <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
               Procesamiento de órdenes
@@ -790,7 +770,7 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="group @container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Total clientes</CardDescription>
             <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -802,9 +782,6 @@ export default function Page() {
               </span>
             </CardAction>
           </CardHeader>
-          <CardContent className="pt-0">
-            <ClientsNodesArtifact clientsCount={stats?.clientsCount || 0} />
-          </CardContent>
           <CardFooter className="flex-col items-start gap-1 text-xs">
             <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
               Base de datos de clientes
@@ -815,7 +792,7 @@ export default function Page() {
           </CardFooter>
         </Card>
 
-        <Card className="group @container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
+        <Card className="@container/card bg-gradient-to-t from-primary/5 to-card shadow-xs">
           <CardHeader>
             <CardDescription className="text-xs font-medium">Productos en almacén</CardDescription>
             <CardTitle className="ui-kpi-value text-foreground mt-1">
@@ -827,9 +804,6 @@ export default function Page() {
               </span>
             </CardAction>
           </CardHeader>
-          <CardContent className="pt-0">
-            <WarehouseBlocksArtifact productsCount={stats?.productsCount || 0} />
-          </CardContent>
           <CardFooter className="flex-col items-start gap-1 text-xs">
             <div className="line-clamp-1 flex gap-2 font-semibold text-foreground">
               Monitoreo de stock activo
