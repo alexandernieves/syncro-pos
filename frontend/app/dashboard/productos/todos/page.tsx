@@ -3149,8 +3149,27 @@ export default function ProductosPage() {
         open={quickBarcodeOpen}
         onOpenChange={setQuickBarcodeOpen}
         products={products}
+        branchId={typeof window !== "undefined" ? localStorage.getItem("currentBranchId") || "" : ""}
         onAssigned={(productId, variantId, code) => applyQuickBarcodeChange(productId, variantId, code, "assign")}
         onUnassigned={(productId, variantId, code) => applyQuickBarcodeChange(productId, variantId, code, "unassign")}
+        onStockAdjusted={(productId, variantId, stock) => {
+          setProducts((prev) =>
+            prev.map((p) => {
+              if (p.id !== productId) return p;
+              const nextVariants = (p.variants || []).map((v) => (v.id !== variantId ? v : { ...v, stock }));
+              const nextTotal = nextVariants.reduce((sum, v) => sum + Number(v.stock || 0), 0);
+              return { ...p, variants: nextVariants, totalStock: nextTotal };
+            }),
+          );
+        }}
+        onClearedAll={() => {
+          const clearProd = (p: Product): Product => ({
+            ...p,
+            variants: (p.variants || []).map((v) => ({ ...v, barcode: "", secondaryBarcodes: [] })),
+          });
+          setProducts((prev) => prev.map(clearProd));
+          void db.products.toArray().then((rows) => db.products.bulkPut(rows.map(clearProd as any))).catch(() => {});
+        }}
       />
 
       {/* DIALOG: WAITLIST MANAGEMENT */}

@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LinkBarcodeDialog } from "@/components/pos/link-barcode-dialog";
+import { QuickBarcodeAssignDialog } from "@/components/products/quick-barcode-assign-dialog";
 
 type Variant = {
   id: string;
@@ -63,6 +64,9 @@ export function PosReceiveDialog({
   branchId,
   onCompleted,
   onProductLinked,
+  onProductUnassigned,
+  onStockAdjusted,
+  onClearedAll,
   onNewProductRequest,
 }: {
   open: boolean;
@@ -71,9 +75,13 @@ export function PosReceiveDialog({
   branchId: string;
   onCompleted: () => Promise<void> | void;
   onProductLinked: (productId: string, variantId: string, code: string) => void;
+  onProductUnassigned?: (productId: string, variantId: string, code: string) => void;
+  onStockAdjusted?: (productId: string, variantId: string, stock: number) => void;
+  onClearedAll?: () => void;
   onNewProductRequest: (code: string) => void;
 }) {
   const [mode, setMode] = useState<"receive" | "count">("receive");
+  const [guidedOpen, setGuidedOpen] = useState(false);
   const [entry, setEntry] = useState("");
   const [active, setActive] = useState(0);
   const [lines, setLines] = useState<Line[]>([]);
@@ -82,6 +90,17 @@ export function PosReceiveDialog({
   const [linkCode, setLinkCode] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const missingBarcodeCount = useMemo(
+    () =>
+      products.filter(
+        (p) =>
+          p.variants?.length > 0 &&
+          !p.variants[0].barcode?.trim() &&
+          !(Array.isArray(p.variants[0].secondaryBarcodes) && p.variants[0].secondaryBarcodes.some((c) => c?.trim())),
+      ).length,
+    [products],
+  );
+
   useEffect(() => {
     if (open) {
       setEntry("");
@@ -89,6 +108,7 @@ export function PosReceiveDialog({
       window.setTimeout(() => inputRef.current?.focus(), 60);
     } else {
       setLinkCode(null);
+      setGuidedOpen(false);
     }
   }, [open]);
 
@@ -267,7 +287,7 @@ export function PosReceiveDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid grid-cols-2 rounded-xl bg-muted p-1">
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
             <button
               type="button"
               onClick={() => {
@@ -275,12 +295,12 @@ export function PosReceiveDialog({
                 window.setTimeout(() => inputRef.current?.focus(), 40);
               }}
               className={cn(
-                "flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all",
+                "flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-bold transition-all",
                 mode === "receive" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
               )}
             >
               <IconPackageImport size={15} />
-              Sumar entrada
+              <span className="truncate">Sumar entrada</span>
             </button>
             <button
               type="button"
@@ -289,12 +309,25 @@ export function PosReceiveDialog({
                 window.setTimeout(() => inputRef.current?.focus(), 40);
               }}
               className={cn(
-                "flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all",
+                "flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-bold transition-all",
                 mode === "count" ? "bg-background text-primary shadow-xs" : "text-muted-foreground hover:text-foreground",
               )}
             >
               <IconClipboardCheck size={15} />
-              Conteo físico (stock real)
+              <span className="truncate">Conteo físico</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGuidedOpen(true)}
+              className="flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-bold text-primary transition-all hover:bg-background/80"
+            >
+              <IconBarcode size={15} />
+              <span className="truncate">Guiado + código</span>
+              {missingBarcodeCount > 0 && (
+                <span className="rounded-full bg-primary/15 px-1.5 py-0.2 text-[10px] font-bold tabular-nums text-primary">
+                  {missingBarcodeCount}
+                </span>
+              )}
             </button>
           </div>
 
@@ -359,6 +392,18 @@ export function PosReceiveDialog({
                     ? "Cada pasada cuenta 1 unidad (o escribe el total contado). Si el producto no tenía código, lo vinculas al instante."
                     : "Cada pasada suma 1 unidad (o ajusta la cantidad de la caja abajo)."}
                 </p>
+                {mode === "count" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-2 gap-1.5 text-xs border-primary/30 text-primary"
+                    onClick={() => setGuidedOpen(true)}
+                  >
+                    <IconBarcode size={14} />
+                    Pistoleo guiado (código + stock){missingBarcodeCount > 0 ? ` (${missingBarcodeCount} sin código)` : ""}
+                  </Button>
+                )}
               </div>
             ) : (
               <ul className="divide-y">
@@ -504,6 +549,21 @@ export function PosReceiveDialog({
           const variant = prod?.variants?.find((v) => v.id === variantId);
           if (prod && variant) addLine(prod, variant, 1);
         }}
+      />
+
+      <QuickBarcodeAssignDialog
+        open={guidedOpen}
+        onOpenChange={(next) => {
+          setGuidedOpen(next);
+          if (!next) window.setTimeout(() => inputRef.current?.focus(), 60);
+        }}
+        products={products as any}
+        branchId={branchId}
+        defaultAdjustStock
+        onAssigned={onProductLinked}
+        onUnassigned={(productId, variantId, code) => onProductUnassigned?.(productId, variantId, code)}
+        onStockAdjusted={onStockAdjusted}
+        onClearedAll={onClearedAll}
       />
     </>
   );

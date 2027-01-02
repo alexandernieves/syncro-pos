@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { 
+  IconBarcode,
   IconClipboardCheck, 
   IconReload, 
   IconDeviceFloppy, 
@@ -22,6 +23,7 @@ import {
 } from "@tabler/icons-react";
 import { UniversalTable } from "@/components/universal-table";
 import { conteoColumns } from "@/components/conteo-columns";
+import { QuickBarcodeAssignDialog } from "@/components/products/quick-barcode-assign-dialog";
 import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -39,6 +41,7 @@ export default function ConteoPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [categories, setCategories] = useState<any[]>([]);
+  const [guidedScanOpen, setGuidedScanOpen] = useState(false);
 
   const buildAuditRows = (data: any[]) =>
     data.flatMap((p: any) =>
@@ -219,7 +222,11 @@ export default function ConteoPage() {
           </h1>
           <p className="text-sm text-muted-foreground font-medium">Auditoría física de existencias para conciliación de stocks.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" className="gap-2 h-9 shadow-sm border-primary/30 text-primary" onClick={() => setGuidedScanOpen(true)} disabled={loading}>
+                <IconBarcode size={16} />
+                <span>Pistoleo guiado (código + stock)</span>
+            </Button>
             <Button variant="outline" size="sm" className="gap-2 h-9 shadow-sm" onClick={fetchProducts} disabled={loading}>
                 <IconReload size={16} /> 
                 <span className="hidden lg:inline">Recargar listado</span>
@@ -359,12 +366,90 @@ export default function ConteoPage() {
                   </CardContent>
               </Card>
 
-              <Button variant="outline" className="w-full h-11 border-dashed hover:border-primary/50 hover:bg-primary/5 transition-all text-sm font-bold gap-2">
-                  <IconQrcode size={18} /> Modo escáner (QR)
+              <Button variant="outline" className="w-full h-11 border-dashed hover:border-primary/50 hover:bg-primary/5 transition-all text-sm font-bold gap-2" onClick={() => setGuidedScanOpen(true)} disabled={loading}>
+                  <IconQrcode size={18} /> Pistoleo guiado (código + stock)
               </Button>
           </div>
       </div>
 
+      <QuickBarcodeAssignDialog
+        open={guidedScanOpen}
+        onOpenChange={setGuidedScanOpen}
+        products={products}
+        branchId={typeof window !== "undefined" ? localStorage.getItem("currentBranchId") || "" : ""}
+        defaultAdjustStock
+        onAssigned={(productId, variantId, code) => {
+          setProducts((prev) =>
+            prev.map((p) =>
+              p.id !== productId
+                ? p
+                : {
+                    ...p,
+                    variants: (p.variants || []).map((v: any) =>
+                      v.id !== variantId
+                        ? v
+                        : !v.barcode?.trim()
+                          ? { ...v, barcode: code }
+                          : { ...v, secondaryBarcodes: [...(v.secondaryBarcodes || []), code] },
+                    ),
+                  },
+            ),
+          );
+        }}
+        onUnassigned={(productId, variantId, code) => {
+          setProducts((prev) =>
+            prev.map((p) =>
+              p.id !== productId
+                ? p
+                : {
+                    ...p,
+                    variants: (p.variants || []).map((v: any) => {
+                      if (v.id !== variantId) return v;
+                      const remSec = (v.secondaryBarcodes || []).filter((c: string) => c !== code);
+                      const rmPrimary = v.barcode === code;
+                      return {
+                        ...v,
+                        barcode: rmPrimary ? (remSec[0] || "") : v.barcode,
+                        secondaryBarcodes: rmPrimary ? remSec.slice(1) : remSec,
+                      };
+                    }),
+                  },
+            ),
+          );
+        }}
+        onStockAdjusted={(productId, variantId, stock) => {
+          setProducts((prev) =>
+            prev.map((p) =>
+              p.id !== productId
+                ? p
+                : {
+                    ...p,
+                    variants: (p.variants || []).map((v: any) => (v.id !== variantId ? v : { ...v, stock })),
+                  },
+            ),
+          );
+          setAuditData((prev) =>
+            prev.map((row) =>
+              row.id !== variantId
+                ? row
+                : {
+                    ...row,
+                    target: stock,
+                    limit: stock,
+                    status: stock === 0 ? "Agotado" : stock <= 5 ? "Stock Bajo" : "En Stock",
+                  },
+            ),
+          );
+        }}
+        onClearedAll={() => {
+          const cleared = (p: any) => ({
+            ...p,
+            variants: (p.variants || []).map((v: any) => ({ ...v, barcode: "", secondaryBarcodes: [] })),
+          });
+          setProducts((prev) => prev.map(cleared));
+          void db.products.toArray().then((rows) => db.products.bulkPut(rows.map(cleared))).catch(() => {});
+        }}
+      />
     </div>
   );
 }

@@ -6,6 +6,8 @@ import {
   IconBarcode,
   IconCheck,
   IconChecks,
+  IconClipboardCheck,
+  IconEraser,
   IconLoader2,
   IconPackage,
   IconPlayerSkipForward,
@@ -15,14 +17,26 @@ import {
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
 import { findBarcodeOwner } from "@/lib/barcodes";
-import { enqueueOfflineAction } from "@/lib/db";
+import { applyLocalStockChanges, enqueueOfflineAction } from "@/lib/db";
 import { playUiSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 
 export type QuickBarcodeVariant = {
   id: string;
@@ -50,43 +64,82 @@ type SessionEntry = {
   code: string;
 };
 
+type PendingStockStep = {
+  productId: string;
+  variantId: string;
+  productName: string;
+  code: string;
+};
+
 const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const hasAnyBarcode = (v?: QuickBarcodeVariant) =>
   Boolean(v?.barcode?.trim() || (Array.isArray(v?.secondaryBarcodes) && v.secondaryBarcodes.some((c) => c?.trim())));
 
+function canManageAllBarcodes(): boolean {
+  try {
+    const raw = localStorage.getItem("user") || sessionStorage.getItem("user");
+    const u = raw ? JSON.parse(raw) : null;
+    const role = String(u?.role || "").toLowerCase();
+    return ["ownerpos", "owner", "admin", "superadmin"].includes(role);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Hands-free continuous barcode assignment dialog for catalogs with 1,000+ products.
  * Displays one un-barcoded product at a time; scanning a barcode saves it immediately,
- * plays confirmation feedback, and advances straight to the next product with zero clicks.
+ * optionally prompts for real physical stock count, and advances to the next product.
  */
 export function QuickBarcodeAssignDialog({
   open,
   onOpenChange,
   products,
+  branchId,
+  defaultAdjustStock = false,
   onAssigned,
   onUnassigned,
+  onStockAdjusted,
+  onClearedAll,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   products: QuickBarcodeProduct[];
+  branchId?: string;
+  defaultAdjustStock?: boolean;
   onAssigned: (productId: string, variantId: string, code: string) => void;
   onUnassigned: (productId: string, variantId: string, code: string) => void;
+  onStockAdjusted?: (productId: string, variantId: string, stock: number) => void;
+  onClearedAll?: () => void;
 }) {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [adjustStock, setAdjustStock] = useState<boolean>(defaultAdjustStock);
   const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
   const [scanInput, setScanInput] = useState("");
+  const [stockInput, setStockInput] = useState("");
+  const [pendingStockStep, setPendingStockStep] = useState<PendingStockStep | null>(null);
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState<SessionEntry[]>([]);
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [clearConfirmText, setClearConfirmText] = useState("");
+  const [clearingAll, setClearingAll] = useState(false);
+  const [allowClear, setAllowClear] = useState(false);
 
   const scanRef = useRef<HTMLInputElement>(null);
+  const stockRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const missingProducts = useMemo(
     () => products.filter((p) => p.variants?.length > 0 && !hasAnyBarcode(p.variants[0])),
+    [products],
+  );
+
+  const barcodedCount = useMemo(
+    () => products.filter((p) => p.variants?.some((v) => hasAnyBarcode(v))).length,
     [products],
   );
 
@@ -117,8 +170,15 @@ export function QuickBarcodeAssignDialog({
     });
   }, [missingProducts, categoryFilter, skippedIds, pinnedId]);
 
-  const current = queue[0] ?? null;
-  const currentVariant = current?.variants?.[0] ?? null;
+  const pendingProduct = useMemo(
+    () => (pendingStockStep ? products.find((p) => p.id === pendingStockStep.productId) ?? null : null),
+    [pendingStockStep, products],
+  );
+
+  const current = pendingProduct ?? queue[0] ?? null;
+  const currentVariant = pendingStockStep
+    ? current?.variants?.find((v) => v.id === pendingStockStep.variantId) ?? current?.variants?.[0] ?? null
+    : current?.variants?.[0] ?? null;
 
   const pickerMatches = useMemo(() => {
     const q = norm(pickerQuery.trim());
@@ -133,10 +193,18 @@ export function QuickBarcodeAssignDialog({
       .slice(0, 25);
   }, [missingProducts, pickerQuery]);
 
-  // Keep scanner focused automatically while dialog is open (unless user opened manual product search)
-  const focusScanner = () => {
+  const activeBranchId =
+    branchId || (typeof window !== "undefined" ? localStorage.getItem("currentBranchId") || "" : "");
+
+  const focusMainField = () => {
     requestAnimationFrame(() => {
-      if (!pickerOpen) scanRef.current?.focus();
+      if (pickerOpen || clearConfirmOpen) return;
+      if (pendingStockStep) {
+        stockRef.current?.focus();
+        stockRef.current?.select();
+      } else {
+        scanRef.current?.focus();
+      }
     });
   };
 
@@ -144,27 +212,39 @@ export function QuickBarcodeAssignDialog({
     if (open) {
       setBanner(null);
       setScanInput("");
+      setPendingStockStep(null);
+      setAdjustStock(defaultAdjustStock);
+      setAllowClear(canManageAllBarcodes());
       setTimeout(() => scanRef.current?.focus(), 60);
     } else {
       setPickerOpen(false);
       setPickerQuery("");
       setPinnedId(null);
+      setPendingStockStep(null);
+      setClearConfirmOpen(false);
+      setClearConfirmText("");
     }
-  }, [open]);
+  }, [open, defaultAdjustStock]);
 
   useEffect(() => {
-    if (open && !pickerOpen) focusScanner();
-  }, [open, current?.id, pickerOpen]);
+    if (!pendingStockStep && currentVariant) {
+      setStockInput(String(currentVariant.stock ?? 0));
+    }
+  }, [current?.id, currentVariant?.id, pendingStockStep]);
+
+  useEffect(() => {
+    if (open && !pickerOpen && !clearConfirmOpen) focusMainField();
+  }, [open, current?.id, pickerOpen, pendingStockStep, clearConfirmOpen]);
 
   const submitBarcode = async (raw: string) => {
     const code = raw.trim();
-    if (!code || !current || !currentVariant || saving) return;
+    if (!code || !current || !currentVariant || saving || pendingStockStep) return;
 
     if (code.length > 64 || /\s/.test(code)) {
       playUiSound("tap-soft");
       setBanner({ kind: "err", text: "Código no válido (sin espacios y máximo 64 caracteres)." });
       setScanInput("");
-      focusScanner();
+      focusMainField();
       return;
     }
 
@@ -173,7 +253,7 @@ export function QuickBarcodeAssignDialog({
       playUiSound("tap-soft");
       setBanner({ kind: "err", text: `Ese código (${code}) ya pertenece a "${owner.product.name}".` });
       setScanInput("");
-      focusScanner();
+      focusMainField();
       return;
     }
 
@@ -181,23 +261,41 @@ export function QuickBarcodeAssignDialog({
     const targetProduct = current;
     const targetVariant = currentVariant;
 
-    const finishSuccess = (offline: boolean) => {
+    const finishBarcode = (offline: boolean) => {
       playUiSound("slide-confirm");
       onAssigned(targetProduct.id, targetVariant.id, code);
-      setHistory((prev) => [{ productId: targetProduct.id, variantId: targetVariant.id, productName: targetProduct.name, code }, ...prev.slice(0, 49)]);
+      setHistory((prev) => [
+        { productId: targetProduct.id, variantId: targetVariant.id, productName: targetProduct.name, code },
+        ...prev.slice(0, 49),
+      ]);
       setPinnedId((prev) => (prev === targetProduct.id ? null : prev));
       setSkippedIds((prev) => prev.filter((id) => id !== targetProduct.id));
-      setBanner({
-        kind: "ok",
-        text: `${targetProduct.name} → ${code}${offline ? " (guardado offline)" : ""}`,
-      });
       setScanInput("");
+
+      if (adjustStock) {
+        setStockInput(String(targetVariant.stock ?? 0));
+        setPendingStockStep({
+          productId: targetProduct.id,
+          variantId: targetVariant.id,
+          productName: targetProduct.name,
+          code,
+        });
+        setBanner({
+          kind: "ok",
+          text: `Código vinculado (${code})${offline ? " offline" : ""}. Escribe el stock real y presiona Enter.`,
+        });
+      } else {
+        setBanner({
+          kind: "ok",
+          text: `${targetProduct.name} → ${code}${offline ? " (guardado offline)" : ""}`,
+        });
+      }
     };
 
     try {
       if (!navigator.onLine) {
         await enqueueOfflineAction("LINK_BARCODE", { variantId: targetVariant.id, barcode: code });
-        finishSuccess(true);
+        finishBarcode(true);
         return;
       }
       const token = localStorage.getItem("token") || "";
@@ -213,23 +311,86 @@ export function QuickBarcodeAssignDialog({
         setScanInput("");
         return;
       }
-      finishSuccess(false);
+      finishBarcode(false);
     } catch {
       await enqueueOfflineAction("LINK_BARCODE", { variantId: targetVariant.id, barcode: code });
-      finishSuccess(true);
+      finishBarcode(true);
     } finally {
       setSaving(false);
-      focusScanner();
+    }
+  };
+
+  const submitStockAdjustment = async (skipStock = false) => {
+    if (!pendingStockStep || saving) return;
+    if (skipStock) {
+      setBanner({ kind: "ok", text: `Código ${pendingStockStep.code} guardado para ${pendingStockStep.productName}.` });
+      setPendingStockStep(null);
+      return;
+    }
+
+    const qty = parseFloat(stockInput.replace(",", "."));
+    if (!Number.isFinite(qty) || qty < 0) {
+      playUiSound("tap-soft");
+      setBanner({ kind: "err", text: "Escribe una cantidad de stock válida (0 o mayor)." });
+      stockRef.current?.focus();
+      stockRef.current?.select();
+      return;
+    }
+    if (!activeBranchId) {
+      toast.warning("Selecciona una sucursal para guardar el ajuste de stock");
+      setPendingStockStep(null);
+      return;
+    }
+
+    const step = pendingStockStep;
+    const payload = { branchId: activeBranchId, items: [{ variantId: step.variantId, quantity: qty }] };
+
+    const completeOffline = async () => {
+      await enqueueOfflineAction("INVENTORY_RECONCILE", payload);
+      await applyLocalStockChanges([{ variantId: step.variantId, mode: "set", quantity: qty }]);
+      onStockAdjusted?.(step.productId, step.variantId, qty);
+      playUiSound("slide-confirm");
+      setBanner({ kind: "ok", text: `${step.productName} → ${step.code} · Stock: ${qty} (offline)` });
+      setPendingStockStep(null);
+    };
+
+    setSaving(true);
+    try {
+      if (!navigator.onLine) {
+        await completeOffline();
+        return;
+      }
+      const token = localStorage.getItem("token") || "";
+      const res = await fetch(`${API_URL}/inventory/reconcile`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        playUiSound("tap-soft");
+        setBanner({ kind: "err", text: data?.message || "No se pudo guardar el stock." });
+        return;
+      }
+      await applyLocalStockChanges([{ variantId: step.variantId, mode: "set", quantity: qty }]);
+      onStockAdjusted?.(step.productId, step.variantId, qty);
+      playUiSound("slide-confirm");
+      setBanner({ kind: "ok", text: `${step.productName} → ${step.code} · Stock real: ${qty}` });
+      setPendingStockStep(null);
+    } catch {
+      await completeOffline();
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleSkip = () => {
-    if (!current) return;
+    if (!current || pendingStockStep) return;
     setPinnedId((prev) => (prev === current.id ? null : prev));
     setSkippedIds((prev) => [...prev.filter((id) => id !== current.id), current.id]);
     setBanner(null);
     setScanInput("");
-    focusScanner();
+    focusMainField();
   };
 
   const handleUndo = async () => {
@@ -253,6 +414,7 @@ export function QuickBarcodeAssignDialog({
         if (!res.ok) throw new Error("No se pudo deshacer");
       }
       onUnassigned(last.productId, last.variantId, last.code);
+      setPendingStockStep(null);
       setPinnedId(last.productId);
       setHistory((prev) => prev.slice(1));
       setBanner({ kind: "ok", text: `Deshecho: ${last.productName} volvió a la cola.` });
@@ -260,237 +422,394 @@ export function QuickBarcodeAssignDialog({
       toast.error(e?.message || "No se pudo deshacer el último escaneo");
     } finally {
       setSaving(false);
-      focusScanner();
+      focusMainField();
+    }
+  };
+
+  const handleClearAllBarcodes = async () => {
+    if (!navigator.onLine) {
+      toast.error("Necesitas conexión a internet para limpiar todos los códigos de barras");
+      return;
+    }
+    setClearingAll(true);
+    try {
+      const token = localStorage.getItem("token") || "";
+      const res = await fetch(`${API_URL}/products/barcodes/clear-all`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.message || "No se pudieron limpiar los códigos");
+
+      onClearedAll?.();
+      setHistory([]);
+      setSkippedIds([]);
+      setPinnedId(null);
+      setPendingStockStep(null);
+      setClearConfirmOpen(false);
+      setClearConfirmText("");
+      playUiSound("slide-confirm");
+      setBanner({
+        kind: "ok",
+        text: `Todos los códigos eliminados (${data?.cleared ?? barcodedCount} variantes). ¡Listo para empezar desde cero!`,
+      });
+    } catch (e: any) {
+      toast.error(e?.message || "No se pudieron limpiar los códigos");
+    } finally {
+      setClearingAll(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        data-kbd="custom"
-        className="flex max-h-[92dvh] w-[96vw] flex-col gap-4 overflow-hidden p-5 sm:max-w-3xl sm:p-6"
-        onClick={(e) => {
-          const target = e.target as HTMLElement;
-          if (!target.closest("input, button, select, [role='combobox'], [data-picker]")) {
-            focusScanner();
-          }
-        }}
-      >
-        <DialogHeader className="shrink-0">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <DialogTitle className="flex items-center gap-2 text-xl font-bold">
-                <IconBarcode className="size-6 text-primary" />
-                Pistoleo rápido sin teclado
-              </DialogTitle>
-              <DialogDescription className="mt-1">
-                Solo apunta y escanea: al leer el código se guarda solo y salta directo al siguiente producto.
-              </DialogDescription>
+    <>
+      <Dialog open={open} onOpenChange={(next) => !saving && !clearingAll && onOpenChange(next)}>
+        <DialogContent
+          data-kbd="custom"
+          className="flex max-h-[92dvh] w-[96vw] flex-col gap-4 overflow-hidden p-5 sm:max-w-3xl sm:p-6"
+          onClick={(e) => {
+            const target = e.target as HTMLElement;
+            if (!target.closest("input, button, select, label, [role='combobox'], [role='switch'], [data-picker]")) {
+              focusMainField();
+            }
+          }}
+        >
+          <DialogHeader className="shrink-0">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <DialogTitle className="flex items-center gap-2 text-xl font-bold">
+                  <IconBarcode className="size-6 text-primary" />
+                  {adjustStock ? "Pistoleo guiado (código + stock)" : "Pistoleo rápido sin teclado"}
+                </DialogTitle>
+                <DialogDescription className="mt-1">
+                  {adjustStock
+                    ? "Escanea el producto para asignarle su código, confirma el stock real y salta directo al siguiente."
+                    : "Solo apunta y escanea: al leer el código se guarda solo y salta directo al siguiente producto."}
+                </DialogDescription>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge variant="secondary" className="font-semibold tabular-nums">
+                  Pendientes: {queue.length}
+                </Badge>
+                <Badge className="border border-primary/25 bg-primary/15 font-semibold text-primary tabular-nums">
+                  Hoy: {history.length}
+                </Badge>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Badge variant="secondary" className="font-semibold tabular-nums">
-                Pendientes: {queue.length}
-              </Badge>
-              <Badge className="bg-primary/15 text-primary border border-primary/25 font-semibold tabular-nums">
-                Asignados hoy: {history.length}
-              </Badge>
-            </div>
-          </div>
-        </DialogHeader>
+          </DialogHeader>
 
-        {/* Filter bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <Select value={categoryFilter} onValueChange={(v) => { setCategoryFilter(v); focusScanner(); }}>
-            <SelectTrigger className="h-9 w-full sm:w-[250px] text-xs font-medium">
-              <SelectValue placeholder="Filtrar por categoría" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Todas las categorías ({missingProducts.length})</SelectItem>
-              {categories.map(([cat, count]) => (
-                <SelectItem key={cat} value={cat}>{cat} ({count})</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <div className="flex items-center gap-2">
-            {history.length > 0 && (
-              <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5 text-xs" onClick={handleUndo} disabled={saving}>
-                <IconArrowBackUp size={15} /> Deshacer último
-              </Button>
-            )}
-            {missingProducts.length > 1 && (
-              <Button
-                type="button"
-                variant={pickerOpen ? "secondary" : "outline"}
-                size="sm"
-                className="h-9 gap-1.5 text-xs"
-                onClick={() => {
-                  setPickerOpen((v) => !v);
-                  setTimeout(() => (pickerOpen ? scanRef.current?.focus() : searchRef.current?.focus()), 40);
+          {/* Controls row */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={categoryFilter}
+                onValueChange={(v) => {
+                  setCategoryFilter(v);
+                  focusMainField();
                 }}
+                disabled={!!pendingStockStep}
               >
-                <IconSearch size={15} /> {pickerOpen ? "Cerrar buscador" : "Elegir otro en mano"}
-              </Button>
-            )}
-          </div>
-        </div>
+                <SelectTrigger className="h-9 w-full sm:w-[220px] text-xs font-medium">
+                  <SelectValue placeholder="Filtrar por categoría" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todas las categorías ({missingProducts.length})</SelectItem>
+                  {categories.map(([cat, count]) => (
+                    <SelectItem key={cat} value={cat}>{cat} ({count})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-        {/* Optional quick-pick drawer when user brings a different item to counter */}
-        {pickerOpen && (
-          <div data-picker className="rounded-xl border bg-muted/30 p-3 space-y-2 shrink-0">
-            <div className="relative">
-              <IconSearch size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                ref={searchRef}
-                value={pickerQuery}
-                onChange={(e) => setPickerQuery(e.target.value)}
-                placeholder="Escribe 2-3 letras del producto que tienes en la mano..."
-                className="pl-9 pr-8 h-9 text-sm"
-              />
-              {pickerQuery && (
-                <button
+              <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border bg-muted/30 px-3 text-xs font-semibold">
+                <Switch
+                  checked={adjustStock}
+                  onCheckedChange={(v) => {
+                    setAdjustStock(v);
+                    if (!v) setPendingStockStep(null);
+                    focusMainField();
+                  }}
+                />
+                <IconClipboardCheck size={14} className="text-primary" />
+                <span>Ajustar stock</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {history.length > 0 && (
+                <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5 text-xs" onClick={handleUndo} disabled={saving}>
+                  <IconArrowBackUp size={15} /> Deshacer último
+                </Button>
+              )}
+              {missingProducts.length > 1 && !pendingStockStep && (
+                <Button
                   type="button"
-                  onClick={() => setPickerQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  variant={pickerOpen ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-9 gap-1.5 text-xs"
+                  onClick={() => {
+                    setPickerOpen((v) => !v);
+                    setTimeout(() => (pickerOpen ? scanRef.current?.focus() : searchRef.current?.focus()), 40);
+                  }}
                 >
-                  <IconX size={14} />
-                </button>
+                  <IconSearch size={15} /> {pickerOpen ? "Cerrar" : "Elegir otro"}
+                </Button>
+              )}
+              {allowClear && barcodedCount > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 border-rose-500/25 text-xs text-rose-500 hover:bg-rose-500/10 hover:text-rose-500"
+                  onClick={() => {
+                    setClearConfirmText("");
+                    setClearConfirmOpen(true);
+                  }}
+                  disabled={saving || clearingAll}
+                >
+                  <IconEraser size={15} /> Limpiar códigos ({barcodedCount})
+                </Button>
               )}
             </div>
-            <div className="max-h-44 overflow-y-auto divide-y rounded-lg border bg-card">
-              {pickerMatches.length === 0 ? (
-                <p className="p-3 text-center text-xs text-muted-foreground">Sin coincidencias pendientes de código</p>
-              ) : (
-                pickerMatches.map((p) => (
+          </div>
+
+          {/* Optional quick-pick drawer when user brings a different item to counter */}
+          {pickerOpen && (
+            <div data-picker className="rounded-xl border bg-muted/30 p-3 space-y-2 shrink-0">
+              <div className="relative">
+                <IconSearch size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  ref={searchRef}
+                  value={pickerQuery}
+                  onChange={(e) => setPickerQuery(e.target.value)}
+                  placeholder="Escribe 2-3 letras del producto que tienes en la mano..."
+                  className="pl-9 pr-8 h-9 text-sm"
+                />
+                {pickerQuery && (
                   <button
-                    key={p.id}
                     type="button"
-                    onClick={() => {
-                      setPinnedId(p.id);
-                      setSkippedIds((prev) => prev.filter((id) => id !== p.id));
-                      setPickerOpen(false);
-                      setPickerQuery("");
-                      setTimeout(() => scanRef.current?.focus(), 40);
-                    }}
-                    className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-accent transition-colors"
+                    onClick={() => setPickerQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                   >
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">{p.name}</p>
-                      <p className="text-[11px] text-muted-foreground">{p.category?.name || "General"} · SKU {p.variants[0]?.sku || "—"}</p>
-                    </div>
-                    <span className="shrink-0 font-bold text-primary tabular-nums">${Number(p.variants[0]?.price || 0).toFixed(2)}</span>
+                    <IconX size={14} />
                   </button>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Confirmation / error feedback banner */}
-        {banner && (
-          <div
-            className={cn(
-              "flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold shrink-0",
-              banner.kind === "ok"
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
-                : "border-rose-500/30 bg-rose-500/10 text-rose-500",
-            )}
-          >
-            {banner.kind === "ok" ? <IconCheck size={16} className="shrink-0" /> : <IconX size={16} className="shrink-0" />}
-            <span className="truncate">{banner.text}</span>
-          </div>
-        )}
-
-        {/* Active product target card */}
-        {current && currentVariant ? (
-          <div className="flex flex-col gap-4 rounded-2xl border bg-card p-5 shadow-sm">
-            <div className="flex items-start gap-4">
-              <div className="flex size-20 sm:size-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-muted/40">
-                {current.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={current.image} alt={current.name} className="size-full object-cover" />
-                ) : (
-                  <IconPackage size={34} className="text-muted-foreground" />
                 )}
               </div>
+              <div className="max-h-44 overflow-y-auto divide-y rounded-lg border bg-card">
+                {pickerMatches.length === 0 ? (
+                  <p className="p-3 text-center text-xs text-muted-foreground">Sin coincidencias pendientes de código</p>
+                ) : (
+                  pickerMatches.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setPinnedId(p.id);
+                        setSkippedIds((prev) => prev.filter((id) => id !== p.id));
+                        setPickerOpen(false);
+                        setPickerQuery("");
+                        setTimeout(() => scanRef.current?.focus(), 40);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-accent transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold">{p.name}</p>
+                        <p className="text-[11px] text-muted-foreground">{p.category?.name || "General"} · SKU {p.variants[0]?.sku || "—"}</p>
+                      </div>
+                      <span className="shrink-0 font-bold text-primary tabular-nums">${Number(p.variants[0]?.price || 0).toFixed(2)}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
 
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="text-[11px]">{current.category?.name || "Sin categoría"}</Badge>
-                  {currentVariant.sku && (
-                    <span className="text-xs text-muted-foreground font-mono">SKU: {currentVariant.sku}</span>
+          {/* Confirmation / error feedback banner */}
+          {banner && (
+            <div
+              className={cn(
+                "flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold shrink-0",
+                banner.kind === "ok"
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                  : "border-rose-500/30 bg-rose-500/10 text-rose-500",
+              )}
+            >
+              {banner.kind === "ok" ? <IconCheck size={16} className="shrink-0" /> : <IconX size={16} className="shrink-0" />}
+              <span className="truncate">{banner.text}</span>
+            </div>
+          )}
+
+          {/* Active product target card */}
+          {current && currentVariant ? (
+            <div className="flex flex-col gap-4 rounded-2xl border bg-card p-5 shadow-sm">
+              <div className="flex items-start gap-4">
+                <div className="flex size-20 sm:size-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-muted/40">
+                  {current.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={current.image} alt={current.name} className="size-full object-cover" />
+                  ) : (
+                    <IconPackage size={34} className="text-muted-foreground" />
                   )}
                 </div>
-                <h3 className="text-xl sm:text-2xl font-bold leading-snug text-foreground break-words">
-                  {current.name}
-                </h3>
-                <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
-                  <span>Precio: <strong className="text-foreground tabular-nums">${Number(currentVariant.price || 0).toFixed(2)}</strong></span>
-                  <span>Stock: <strong className="text-foreground tabular-nums">{current.totalStock ?? currentVariant.stock ?? 0}</strong></span>
+
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="text-[11px]">{current.category?.name || "Sin categoría"}</Badge>
+                    {currentVariant.sku && (
+                      <span className="text-xs text-muted-foreground font-mono">SKU: {currentVariant.sku}</span>
+                    )}
+                    {pendingStockStep && (
+                      <Badge className="bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 font-mono text-[11px]">
+                        Código: {pendingStockStep.code}
+                      </Badge>
+                    )}
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-bold leading-snug text-foreground break-words">
+                    {current.name}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
+                    <span>Precio: <strong className="text-foreground tabular-nums">${Number(currentVariant.price || 0).toFixed(2)}</strong></span>
+                    <span>Stock actual: <strong className="text-foreground tabular-nums">{currentVariant.stock ?? current.totalStock ?? 0}</strong></span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitBarcode(scanInput);
-              }}
-              className="space-y-2.5"
-            >
-              <div className="relative">
-                <IconBarcode size={20} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-primary" />
-                <Input
-                  ref={scanRef}
-                  autoFocus
-                  value={scanInput}
-                  disabled={saving}
-                  onChange={(e) => setScanInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === " " && !scanInput) {
-                      e.preventDefault();
-                      handleSkip();
-                    }
+              {pendingStockStep ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void submitStockAdjustment(false);
                   }}
-                  placeholder="Listo para pistolear — apunta y dispara el lector..."
-                  className="h-12 pl-11 pr-24 text-base font-mono font-semibold border-primary/50 focus-visible:ring-primary"
-                />
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
-                  {saving ? (
-                    <IconLoader2 size={18} className="animate-spin text-primary mr-2" />
-                  ) : scanInput.trim() ? (
-                    <Button type="submit" size="sm" className="h-8 text-xs">Guardar</Button>
-                  ) : null}
-                </div>
-              </div>
+                  className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5"
+                >
+                  <Label className="flex items-center gap-2 text-xs font-bold text-primary">
+                    <IconClipboardCheck size={15} />
+                    Paso 2: Escribe el stock físico real y presiona Enter
+                  </Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      ref={stockRef}
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={stockInput}
+                      disabled={saving}
+                      onChange={(e) => setStockInput(e.target.value)}
+                      placeholder="Cantidad contada"
+                      className="h-11 w-40 text-lg font-bold tabular-nums"
+                    />
+                    <Button type="submit" className="h-11 gap-1.5" disabled={saving}>
+                      {saving ? <IconLoader2 size={16} className="animate-spin" /> : <IconCheck size={16} />}
+                      Guardar stock y seguir
+                    </Button>
+                    <Button type="button" variant="ghost" className="h-11 text-xs" onClick={() => void submitStockAdjustment(true)} disabled={saving}>
+                      Dejar en {currentVariant.stock ?? 0} y seguir
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void submitBarcode(scanInput);
+                  }}
+                  className="space-y-2.5"
+                >
+                  <div className="relative">
+                    <IconBarcode size={20} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-primary" />
+                    <Input
+                      ref={scanRef}
+                      autoFocus
+                      value={scanInput}
+                      disabled={saving}
+                      onChange={(e) => setScanInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === " " && !scanInput) {
+                          e.preventDefault();
+                          handleSkip();
+                        }
+                      }}
+                      placeholder="Listo para pistolear — apunta y dispara el lector..."
+                      className="h-12 pl-11 pr-24 text-base font-mono font-semibold border-primary/50 focus-visible:ring-primary"
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                      {saving ? (
+                        <IconLoader2 size={18} className="animate-spin text-primary mr-2" />
+                      ) : scanInput.trim() ? (
+                        <Button type="submit" size="sm" className="h-8 text-xs">Guardar</Button>
+                      ) : null}
+                    </div>
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span>El lector envía Enter automático al escanear; no necesitas tocar nada.</span>
-                <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-xs" onClick={handleSkip} disabled={saving}>
-                  <IconPlayerSkipForward size={15} /> Saltar este producto
-                </Button>
-              </div>
-            </form>
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed bg-card/50 p-10 text-center">
-            <div className="flex size-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-500">
-              <IconChecks size={30} />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      {adjustStock
+                        ? "Al escanear te pedirá la cantidad física (Enter) y saltará solo al siguiente."
+                        : "El lector envía Enter automático al escanear; no necesitas tocar nada."}
+                    </span>
+                    <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-xs" onClick={handleSkip} disabled={saving}>
+                      <IconPlayerSkipForward size={15} /> Saltar este producto
+                    </Button>
+                  </div>
+                </form>
+              )}
             </div>
-            <h3 className="text-lg font-bold">¡Todo listo en esta vista!</h3>
-            <p className="max-w-sm text-sm text-muted-foreground">
-              {categoryFilter === "all"
-                ? "Todos tus productos ya tienen un código de barras asignado."
-                : `Todos los productos de "${categoryFilter}" ya tienen código asignado.`}
-            </p>
-            {categoryFilter !== "all" && (
-              <Button type="button" variant="outline" size="sm" onClick={() => setCategoryFilter("all")}>
-                Ver todas las categorías ({missingProducts.length})
-              </Button>
-            )}
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed bg-card/50 p-10 text-center">
+              <div className="flex size-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-500">
+                <IconChecks size={30} />
+              </div>
+              <h3 className="text-lg font-bold">¡Todo listo en esta vista!</h3>
+              <p className="max-w-sm text-sm text-muted-foreground">
+                {categoryFilter === "all"
+                  ? "Todos tus productos ya tienen un código de barras asignado."
+                  : `Todos los productos de "${categoryFilter}" ya tienen código asignado.`}
+              </p>
+              {categoryFilter !== "all" && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setCategoryFilter("all")}>
+                  Ver todas las categorías ({missingProducts.length})
+                </Button>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={clearConfirmOpen} onOpenChange={(next) => !clearingAll && setClearConfirmOpen(next)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Limpiar todos los códigos de barras?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Esto borrará los códigos de barras principales y secundarios de <strong>{barcodedCount} producto(s)</strong> para que puedas reasignarlos desde cero.{" "}
+              <strong>No borra productos, SKU, precios ni inventario.</strong>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="clear-barcodes-confirm" className="text-xs text-muted-foreground">
+              Escribe <strong className="text-foreground">LIMPIAR</strong> para confirmar:
+            </Label>
+            <Input
+              id="clear-barcodes-confirm"
+              value={clearConfirmText}
+              onChange={(e) => setClearConfirmText(e.target.value)}
+              placeholder="LIMPIAR"
+              autoFocus
+            />
           </div>
-        )}
-      </DialogContent>
-    </Dialog>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={clearingAll}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={clearingAll || clearConfirmText.trim().toUpperCase() !== "LIMPIAR"}
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                void handleClearAllBarcodes();
+              }}
+            >
+              {clearingAll ? <IconLoader2 size={16} className="animate-spin mr-1.5" /> : <IconEraser size={16} className="mr-1.5" />}
+              Limpiar todos
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

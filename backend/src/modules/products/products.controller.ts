@@ -5,7 +5,7 @@ import { UploadsService } from '../uploads/uploads.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { assertOwned } from '../../common/ownership';
 import { PrismaService } from '../prisma/prisma.service';
-import { assertPrivilege, assertSafePublicUrl, assertStaff } from '../../common/access';
+import { assertManager, assertPrivilege, assertSafePublicUrl, assertStaff } from '../../common/access';
 
 @Controller('products')
 export class ProductsController {
@@ -191,6 +191,14 @@ export class ProductsController {
   bulkAssignBarcodes(@Body() body: { items?: any[] }, @Request() req: any) {
     assertStaff(req.user);
     return this.productsService.bulkAssignBarcodes(body?.items ?? [], { id: req.user?.id || req.user?.sub, businessId: req.user?.businessId });
+  }
+
+  /** Clears all barcodes across the business so an owner can re-scan from scratch */
+  @UseGuards(JwtAuthGuard)
+  @Post('barcodes/clear-all')
+  clearAllBarcodes(@Request() req: any) {
+    assertManager(req.user, 'Solo el dueño o un administrador puede limpiar todos los códigos de barras');
+    return this.productsService.clearAllBarcodes({ id: req.user?.id || req.user?.sub, businessId: req.user?.businessId });
   }
 
   @UseGuards(JwtAuthGuard)

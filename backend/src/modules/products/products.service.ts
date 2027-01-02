@@ -1050,6 +1050,26 @@ export class ProductsService {
     return { updated, skipped, notFound, conflicts: conflicts.slice(0, 20) };
   }
 
+  /** Removes every primary and secondary barcode across all products of the business. */
+  async clearAllBarcodes(user: { id?: string; businessId?: string | null }) {
+    if (!user?.businessId) throw new BadRequestException('Business ID requerido');
+    const result = await this.prisma.productVariant.updateMany({
+      where: { product: { businessId: user.businessId } },
+      data: { barcode: null, secondaryBarcodes: [] },
+    });
+    try {
+      await this.historyService.logAction({
+        userId: user.id!,
+        action: 'LINK_BARCODE',
+        entity: 'PRODUCT',
+        entityId: user.businessId,
+        details: { name: `Limpieza total de códigos de barras (${result.count} variantes)` },
+      });
+    } catch {}
+    await this.invalidateProductsCache(user.businessId);
+    return { cleared: result.count };
+  }
+
   async validateBarcode(barcode: string, businessId?: string) {
     const targetKey = this.normalizeBarcodeKey(barcode);
     if (!targetKey) return false;

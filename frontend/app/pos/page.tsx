@@ -6769,10 +6769,49 @@ export default function POSPage() {
         onProductLinked={(productId, variantId, code) => {
           const withCode = (p: Product): Product => p.id !== productId ? p : {
             ...p,
-            variants: p.variants.map(v => v.id !== variantId ? v : { ...v, secondaryBarcodes: [...(v.secondaryBarcodes ?? []), code] }),
+            variants: p.variants.map(v => {
+              if (v.id !== variantId) return v;
+              if (!v.barcode?.trim()) return { ...v, barcode: code };
+              return { ...v, secondaryBarcodes: [...(v.secondaryBarcodes ?? []), code] };
+            }),
           };
           setProducts(prev => prev.map(withCode));
           db.products.get(productId).then((p: any) => p && db.products.put({ ...p, ...withCode(p) })).catch(() => {});
+        }}
+        onProductUnassigned={(productId, variantId, code) => {
+          const withoutCode = (p: Product): Product => p.id !== productId ? p : {
+            ...p,
+            variants: p.variants.map(v => {
+              if (v.id !== variantId) return v;
+              const remSec = (v.secondaryBarcodes ?? []).filter(c => c !== code);
+              const rmPrimary = v.barcode === code;
+              return {
+                ...v,
+                barcode: rmPrimary ? (remSec[0] ?? "") : v.barcode,
+                secondaryBarcodes: rmPrimary ? remSec.slice(1) : remSec,
+              };
+            }),
+          };
+          setProducts(prev => prev.map(withoutCode));
+          db.products.get(productId).then((p: any) => p && db.products.put({ ...p, ...withoutCode(p) })).catch(() => {});
+        }}
+        onStockAdjusted={(productId, variantId, stock) => {
+          const withStock = (p: Product): Product => p.id !== productId ? p : {
+            ...p,
+            variants: p.variants.map(v => v.id !== variantId ? v : { ...v, stock }),
+          };
+          setProducts(prev => prev.map(withStock));
+        }}
+        onClearedAll={() => {
+          const cleared = (p: Product): Product => ({
+            ...p,
+            variants: p.variants.map(v => ({ ...v, barcode: "", secondaryBarcodes: [] })),
+          });
+          setProducts(prev => {
+            const next = prev.map(cleared);
+            void db.products.toArray().then((rows) => db.products.bulkPut(rows.map(cleared as any))).catch(() => {});
+            return next;
+          });
         }}
         onNewProductRequest={(code) => {
           setWaitlistData(prev => ({ ...prev, barcode: code }));
