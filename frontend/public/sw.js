@@ -1,6 +1,8 @@
 const SHELL_CACHE = 'syncro-shell-v4';
 const STATIC_CACHE = 'syncro-static-v4';
+const MEDIA_CACHE = 'syncro-media-v1';
 const CONFIG_CACHE = 'syncro-config';
+const MAX_MEDIA_ENTRIES = 600;
 
 const CORE_ROUTES = [
   '/login/',
@@ -34,6 +36,23 @@ const CORE_ROUTES = [
 ];
 
 const STATIC_EXT_RE = /\.(?:js|css|woff2?|ttf|png|jpg|jpeg|webp|svg|ico|mp3|wav)$/i;
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|svg)(?:$|\?)/i;
+
+function isCacheableImageRequest(req, url) {
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io')) return false;
+  return req.destination === 'image' || IMAGE_EXT_RE.test(url.pathname);
+}
+
+async function trimMediaCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_MEDIA_ENTRIES) return;
+    const excess = keys.length - MAX_MEDIA_ENTRIES;
+    await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+  } catch {
+    /* ignore trim errors */
+  }
+}
 
 function normalizeRouteKey(url) {
   try {
@@ -98,7 +117,7 @@ self.addEventListener('activate', (event) => {
     const keys = await caches.keys();
     await Promise.all(
       keys
-        .filter((k) => k !== SHELL_CACHE && k !== STATIC_CACHE && k !== CONFIG_CACHE)
+        .filter((k) => k !== SHELL_CACHE && k !== STATIC_CACHE && k !== MEDIA_CACHE && k !== CONFIG_CACHE)
         .map((k) => caches.delete(k)),
     );
     await clients.claim();
@@ -144,7 +163,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept cross-origin or API requests (API uses IndexedDB offline layer)
+  // Product & UI images (including cross-origin S3/CDN): Cache-First with fast 4.5s timeout for slow/offline terminals
+  if (isCacheableImageRequest(req, url)) {
+    event.respondWith((async () => {
+      const mediaCache = await caches.open(MEDIA_CACHE);
+      const cached = await mediaCache.match(req);
+      if (cached) return cached;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const res = await fetch(req, { signal: controller.signal });
+        clearTimeout(timer);
+        if (res && (res.ok || res.type === 'opaque')) {
+          void mediaCache.put(req, res.clone()).then(() => trimMediaCache(mediaCache));
+        }
+        return res;
+      } catch {
+        clearTimeout(timer);
+        return new Response('', { status: 504 });
+      }
+    })());
+    return;
+  }
+
+  // Never intercept other cross-origin or API requests (API uses IndexedDB offline layer)
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io')) return;
 

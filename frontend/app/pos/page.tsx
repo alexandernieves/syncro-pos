@@ -606,7 +606,7 @@ function PosCalculator({ onClose }: { onClose: () => void }) {
   );
 }
 
-const POS_PRODUCT_PAGE_SIZE = 72;
+const POS_PRODUCT_PAGE_SIZE = 40;
 const POS_HISTORY_PAGE_SIZE = 50;
 
 const PosProductCard = React.memo(function PosProductCard({
@@ -624,10 +624,15 @@ const PosProductCard = React.memo(function PosProductCard({
   onHover: () => void;
   onContextEdit?: (product: any, x: number, y: number) => void;
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [product.image]);
+
   return (
     <Card
       className={cn(
-        "group overflow-hidden rounded-xl border-none bg-card hover:ring-2 hover:ring-primary/40 transition-shadow cursor-pointer shadow-sm relative [content-visibility:auto] [contain-intrinsic-size:210px]",
+        "group overflow-hidden rounded-xl border-none bg-card hover:ring-2 hover:ring-primary/40 transition-shadow cursor-pointer shadow-sm relative [content-visibility:auto] [contain-intrinsic-size:210px] [contain:layout_style]",
         product.totalStock <= 0 && "opacity-60",
         isSelected && "ring-2 ring-primary",
         isEditing && "ring-2 ring-primary",
@@ -653,8 +658,16 @@ const PosProductCard = React.memo(function PosProductCard({
         className="absolute top-2 left-2 z-10 flex-col items-start"
       />
       <div className="aspect-square relative overflow-hidden bg-muted/30">
-        {product.image ? (
-          <img src={product.image} alt={product.name} loading="lazy" decoding="async" className="object-cover w-full h-full" />
+        {product.image && !imgFailed ? (
+          <img
+            src={product.image}
+            alt={product.name}
+            loading="lazy"
+            decoding="async"
+            fetchPriority="low"
+            onError={() => setImgFailed(true)}
+            className="object-cover w-full h-full"
+          />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-muted-foreground/20">
             <IconBox size={40} stroke={1} />
@@ -1383,10 +1396,12 @@ export default function POSPage() {
     if (navigator.onLine) {
       const currentToken = localStorage.getItem("token") || "";
       const h = { Authorization: `Bearer ${currentToken}`, "Content-Type": "application/json" };
+      const settingsController = new AbortController();
+      const settingsTimer = window.setTimeout(() => settingsController.abort(), 7000);
       const [, sRes] = await Promise.all([
         pullRemoteData(),
-        fetch(`${API}/settings`, { headers: h }).catch(() => null),
-      ]);
+        fetch(`${API}/settings`, { headers: h, signal: settingsController.signal }).catch(() => null),
+      ]).finally(() => window.clearTimeout(settingsTimer));
 
       const [updatedProducts, updatedClients] = await Promise.all([
         db.products.toArray(),
@@ -3777,15 +3792,44 @@ export default function POSPage() {
     setProductLimit(POS_PRODUCT_PAGE_SIZE);
   }, [deferredSearchTerm, showOnlyInStock]);
 
+  // Precomputed lowercase search index so filtering thousands of products stays instant on low-end CPUs
+  const productSearchIndex = useMemo(() => {
+    return products.map((p) => {
+      const nameLower = (p.name || "").toLowerCase();
+      const variantTokens: string[] = [];
+      for (const v of p.variants ?? []) {
+        if (v.sku) variantTokens.push(v.sku.toLowerCase());
+        if (v.barcode) variantTokens.push(v.barcode.toLowerCase());
+        if (Array.isArray(v.secondaryBarcodes)) {
+          for (const sb of v.secondaryBarcodes) {
+            if (sb) variantTokens.push(sb.toLowerCase());
+          }
+        }
+      }
+      return { product: p, nameLower, variantTokens };
+    });
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     const q = deferredSearchTerm.trim().toLowerCase();
-    return products.filter(p => {
-      if (showOnlyInStock && p.totalStock <= 0) return false;
-      if (!q) return true;
-      if (p.name.toLowerCase().includes(q)) return true;
-      return !!p.variants?.some(v => variantMatchesQuery(v, q));
-    });
-  }, [products, deferredSearchTerm, showOnlyInStock]);
+    const numericBarcodeFallback = q.length >= 3 && /^\d+$/.test(q);
+    const matches: Product[] = [];
+    for (const entry of productSearchIndex) {
+      if (showOnlyInStock && entry.product.totalStock <= 0) continue;
+      if (!q) {
+        matches.push(entry.product);
+        continue;
+      }
+      if (entry.nameLower.includes(q) || entry.variantTokens.some((tok) => tok.includes(q))) {
+        matches.push(entry.product);
+        continue;
+      }
+      if (numericBarcodeFallback && entry.product.variants?.some((v) => variantMatchesQuery(v, q))) {
+        matches.push(entry.product);
+      }
+    }
+    return matches;
+  }, [productSearchIndex, deferredSearchTerm, showOnlyInStock]);
 
   const visibleProducts = useMemo(
     () => filteredProducts.slice(0, productLimit),
