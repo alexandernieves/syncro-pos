@@ -1955,37 +1955,69 @@ export default function POSPage() {
     }
   }, [scannerOpen, useCamera, ensureMobileScannerSession]);
 
-  // Keep backend + phone synchronized with Escáner siempre activo and modal open state
+  const productsRef = useRef<Product[]>(products);
+  productsRef.current = products;
+  const remoteAddToCartRef = useRef<(productId: string, variantId?: string, quantity?: number) => void>(() => {});
+  remoteAddToCartRef.current = (productId: string, variantId?: string, quantity?: number) => {
+    const product = productsRef.current.find((p) => p.id === productId);
+    if (!product) {
+      toast.warning("Producto recién creado: sincroniza el catálogo para agregarlo.");
+      return;
+    }
+    setIsNumpadOpen(false);
+    addToCart(product, quantity && quantity > 1 ? quantity : undefined, variantId);
+    playUiSound("tap-soft");
+    toast.success(`Agregado desde teléfono: ${product.name}`, { icon: "📸" });
+  };
+
+  // Keep backend + phone synchronized with Escáner siempre activo, modal open state, and Mercancía/Conteo
   useEffect(() => {
     const sessToken = mobileScannerSession?.token;
     if (!sessToken || !token) return;
     fetch(`${API}/pos-scanner/session/${encodeURIComponent(sessToken)}/state`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ alwaysOn: scannerAlwaysOn, scannerOpen }),
+      body: JSON.stringify({ alwaysOn: scannerAlwaysOn, scannerOpen: scannerOpen || isReceiveModalOpen }),
     }).catch(() => {});
-  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen]);
+  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen, isReceiveModalOpen]);
 
-  // Listen to wireless phone barcode scans in real time via Socket.IO + HTTP poll fallback
+  // Listen to wireless phone barcode scans & visual-search picks in real time via Socket.IO + HTTP poll fallback
   useEffect(() => {
     const sessToken = mobileScannerSession?.token;
-    const shouldListen = Boolean(sessToken && token && (scannerAlwaysOn || (scannerOpen && useCamera)));
+    const shouldListen = Boolean(sessToken && token && (scannerAlwaysOn || scannerOpen || isReceiveModalOpen));
     if (!shouldListen || !sessToken || !token) return;
 
     let alive = true;
     let socketReady = false;
-    const handleIncomingScan = (payload: { scanId?: string; code?: string }) => {
-      const code = String(payload?.code || "").trim();
-      if (!code) return;
-      const id = payload?.scanId || `${code}:${Math.floor(Date.now() / 300)}`;
-      if (processedMobileScanIdsRef.current.has(id)) return;
+    const markProcessed = (id: string) => {
+      if (processedMobileScanIdsRef.current.has(id)) return false;
       processedMobileScanIdsRef.current.add(id);
       if (processedMobileScanIdsRef.current.size > 200) {
         const first = processedMobileScanIdsRef.current.values().next().value;
         if (first) processedMobileScanIdsRef.current.delete(first);
       }
+      return true;
+    };
+
+    const handleIncomingScan = (payload: { scanId?: string; code?: string }) => {
+      const code = String(payload?.code || "").trim();
+      if (!code) return;
+      const id = payload?.scanId || `${code}:${Math.floor(Date.now() / 300)}`;
+      if (!markProcessed(id)) return;
       setLastRemoteScanCode(code);
-      processBarcodeRef.current(code);
+      const ev = new CustomEvent("syncro:barcode-scan", { detail: { code }, cancelable: true });
+      window.dispatchEvent(ev);
+      if (!ev.defaultPrevented) {
+        processBarcodeRef.current(code);
+      }
+    };
+
+    const handleIncomingAddProduct = (payload: { scanId?: string; productId?: string; variantId?: string; quantity?: number }) => {
+      const productId = String(payload?.productId || "").trim();
+      if (!productId) return;
+      const id = payload?.scanId ? `add:${payload.scanId}` : `add:${productId}:${Math.floor(Date.now() / 300)}`;
+      if (!markProcessed(id)) return;
+      remoteAddToCartRef.current(productId, payload?.variantId, payload?.quantity);
     };
 
     const socket: Socket = connectSocket({ auth: { token } });
@@ -2008,6 +2040,9 @@ export default function POSPage() {
     socket.on("pos:scan", (d: { scanId?: string; code?: string }) => {
       if (alive) handleIncomingScan(d);
     });
+    socket.on("pos:add-product", (d: { scanId?: string; productId?: string; variantId?: string; quantity?: number }) => {
+      if (alive) handleIncomingAddProduct(d);
+    });
 
     const pollTimer = window.setInterval(async () => {
       if (!alive || socketReady) return;
@@ -2023,6 +2058,9 @@ export default function POSPage() {
         if (Array.isArray(data?.scans)) {
           for (const s of data.scans) handleIncomingScan(s);
         }
+        if (Array.isArray(data?.addProducts)) {
+          for (const p of data.addProducts) handleIncomingAddProduct(p);
+        }
       } catch {}
     }, 2500);
 
@@ -2031,7 +2069,7 @@ export default function POSPage() {
       window.clearInterval(pollTimer);
       socket.disconnect();
     };
-  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen, useCamera]);
+  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen, isReceiveModalOpen]);
 
   const processBarcode = (rawCode: string) => {
     const code = rawCode.trim();

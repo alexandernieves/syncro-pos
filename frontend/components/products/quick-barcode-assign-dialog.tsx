@@ -341,6 +341,23 @@ export function QuickBarcodeAssignDialog({
     }
   };
 
+  const submitBarcodeRef = useRef<(raw: string) => Promise<void>>(async () => {});
+  submitBarcodeRef.current = submitBarcode;
+
+  useEffect(() => {
+    if (!open || pickerOpen || clearConfirmOpen || Boolean(pendingStockStep)) return;
+    const onRemoteScan = (e: Event) => {
+      const ce = e as CustomEvent<{ code?: string }>;
+      const code = String(ce.detail?.code || "").trim();
+      if (!code) return;
+      e.preventDefault();
+      setScanInput("");
+      void submitBarcodeRef.current(code);
+    };
+    window.addEventListener("syncro:barcode-scan", onRemoteScan);
+    return () => window.removeEventListener("syncro:barcode-scan", onRemoteScan);
+  }, [open, pickerOpen, clearConfirmOpen, pendingStockStep]);
+
   const submitStockAdjustment = async (skipStock = false) => {
     const targetProduct = pendingProduct ?? current;
     const targetVariant = currentVariant;

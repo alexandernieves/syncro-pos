@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ChatGateway } from './chat.gateway';
@@ -73,6 +73,37 @@ export class PosScannerController {
         code: result.code,
         scannedAt: result.scannedAt,
         found: result.found,
+      });
+    }
+    return result;
+  }
+
+  @SkipThrottle()
+  @Post('public/:token/photo-search')
+  async photoSearch(@Param('token') token: string, @Body('imageDataUrl') imageDataUrl: string) {
+    return this.posScanner.searchByPhoto(token, imageDataUrl);
+  }
+
+  @SkipThrottle()
+  @Get('public/:token/search')
+  async textSearch(@Param('token') token: string, @Query('q') q: string) {
+    return this.posScanner.searchCatalogText(token, q || '');
+  }
+
+  @SkipThrottle()
+  @Post('public/:token/add-product')
+  async addProduct(
+    @Param('token') token: string,
+    @Body() body: { productId?: string; variantId?: string; quantity?: number },
+  ) {
+    const result = await this.posScanner.addProductFromPhone(token, body || {});
+    if (result.ok) {
+      this.chatGateway.server.to(`pos_scanner_${token}`).emit('pos:add-product', {
+        scanId: result.scanId,
+        productId: result.productId,
+        variantId: result.variantId,
+        quantity: result.quantity,
+        addedAt: result.addedAt,
       });
     }
     return result;

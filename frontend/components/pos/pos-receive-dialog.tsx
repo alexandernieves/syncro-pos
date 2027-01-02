@@ -177,6 +177,37 @@ export function PosReceiveDialog({
     toast.error("No hay productos con ese nombre o código");
   };
 
+  const remoteScanRef = useRef<(code: string) => void>(() => {});
+  remoteScanRef.current = (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
+    const hit = byCode(code);
+    if (hit) {
+      addLine(hit.p, hit.v, 1);
+      return;
+    }
+    const check = validateLinearBarcode(code);
+    if (!check.ok) {
+      playScanErrorSound();
+      toast.error(check.reason);
+      return;
+    }
+    setLinkCode(check.code);
+  };
+
+  useEffect(() => {
+    if (!open || guidedOpen || Boolean(linkCode)) return;
+    const onRemoteScan = (e: Event) => {
+      const ce = e as CustomEvent<{ code?: string }>;
+      const code = String(ce.detail?.code || "").trim();
+      if (!code) return;
+      e.preventDefault();
+      remoteScanRef.current(code);
+    };
+    window.addEventListener("syncro:barcode-scan", onRemoteScan);
+    return () => window.removeEventListener("syncro:barcode-scan", onRemoteScan);
+  }, [open, guidedOpen, linkCode]);
+
   const totalUnits = useMemo(() => lines.reduce((sum, l) => sum + (parseFloat(l.quantity) || 0), 0), [lines]);
   const canConfirm = !saving && lines.length > 0 && totalUnits > 0;
 

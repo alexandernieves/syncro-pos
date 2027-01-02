@@ -557,4 +557,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
     return result;
   }
+
+  @SubscribeMessage('pos-scanner:add-product')
+  async submitPosAddProduct(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { productId?: string; variantId?: string; quantity?: number },
+  ) {
+    const auth = client.data as AuthedSocketData | undefined;
+    if (!auth || auth.role !== 'pos-scanner' || !auth.scannerToken) {
+      return { ok: false, reason: 'Sesión no válida.' };
+    }
+    const result = await this.posScannerService.addProductFromPhone(auth.scannerToken, data || {});
+    if (result.ok) {
+      this.server.to(`pos_scanner_${auth.scannerToken}`).emit('pos:add-product', {
+        scanId: result.scanId,
+        productId: result.productId,
+        variantId: result.variantId,
+        quantity: result.quantity,
+        addedAt: result.addedAt,
+      });
+    }
+    return result;
+  }
 }

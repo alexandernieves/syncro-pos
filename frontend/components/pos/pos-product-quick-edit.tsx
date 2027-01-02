@@ -116,6 +116,22 @@ export function PosProductQuickEdit({
     setUploadingImageUrl(null);
   }, [product]);
 
+  // Allow the wireless phone scanner to fill the barcode input directly during quick edit
+  useEffect(() => {
+    if (!product || !anchor) return;
+    const onRemoteScan = (e: Event) => {
+      const ce = e as CustomEvent<{ code?: string }>;
+      const scanned = String(ce.detail?.code || "").trim();
+      if (!scanned) return;
+      e.preventDefault();
+      setBarcode(scanned);
+      playUiSound("tick");
+      toast.success(`Código capturado: ${scanned}`);
+    };
+    window.addEventListener("syncro:barcode-scan", onRemoteScan);
+    return () => window.removeEventListener("syncro:barcode-scan", onRemoteScan);
+  }, [product, anchor]);
+
   // Update variant-specific fields when switching variant on multi-variant products
   const selectedVariant = useMemo(() => {
     if (!product) return undefined;

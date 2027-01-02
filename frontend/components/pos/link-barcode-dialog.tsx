@@ -55,6 +55,16 @@ export function LinkBarcodeDialog({
     }
   }, [code]);
 
+  // Prevent remote phone scans from firing background POS actions while choosing a product to link
+  useEffect(() => {
+    if (!code) return;
+    const onRemoteScan = (e: Event) => {
+      e.preventDefault();
+    };
+    window.addEventListener("syncro:barcode-scan", onRemoteScan);
+    return () => window.removeEventListener("syncro:barcode-scan", onRemoteScan);
+  }, [code]);
+
   const allMapped = useMemo(() => {
     return products
       .flatMap((p) =>

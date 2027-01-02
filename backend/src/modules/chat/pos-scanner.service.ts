@@ -6,12 +6,21 @@ import {
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { resolveRuntimeAiKey } from '../syncro-admin/ai-runtime-keys';
 
 export interface PosScannerPendingScan {
   scanId: string;
   code: string;
   scannedAt: number;
   found: boolean;
+}
+
+export interface PosScannerPendingAddProduct {
+  scanId: string;
+  productId: string;
+  variantId?: string;
+  quantity: number;
+  addedAt: number;
 }
 
 export interface PosScannerSession {
@@ -28,10 +37,21 @@ export interface PosScannerSession {
   createdAt: number;
   expiresAt: number;
   pendingScans: PosScannerPendingScan[];
+  pendingAddProducts: PosScannerPendingAddProduct[];
 }
 
 const SESSION_TTL_MS = 12 * 60 * 60_000;
 const MAX_PENDING_SCANS = 50;
+const MAX_PHOTO_DATA_URL_LEN = 4_500_000;
+const PHOTO_GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-flash-latest',
+  'gemini-2.0-flash',
+];
+
+const stripAccentsLower = (s: string) =>
+  String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 const stripLeadingZeros = (s: string) => s.trim().replace(/^0+/, '');
 
@@ -215,6 +235,7 @@ export class PosScannerService {
       createdAt: now,
       expiresAt: now + SESSION_TTL_MS,
       pendingScans: [],
+      pendingAddProducts: [],
     };
     this.sessions.set(token, session);
 
@@ -266,12 +287,14 @@ export class PosScannerService {
     }
     session.expiresAt = Date.now() + SESSION_TTL_MS;
     const scans = session.pendingScans.splice(0, session.pendingScans.length);
+    const addProducts = session.pendingAddProducts.splice(0, session.pendingAddProducts.length);
     return {
       active: session.alwaysOn || session.scannerOpen,
       alwaysOn: session.alwaysOn,
       scannerOpen: session.scannerOpen,
       phoneConnected: session.phoneConnected,
       scans,
+      addProducts,
     };
   }
 
@@ -416,6 +439,303 @@ export class PosScannerService {
       format,
       product: match ? { id: match.productId, name: match.productName, price: match.price } : null,
       message: match ? `Leído: ${match.productName}` : 'Código nuevo enviado a Lista de espera del POS',
+    };
+  }
+
+  async searchByPhoto(token: string, imageDataUrl: string) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session || session.expiresAt < Date.now()) {
+      throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
+    }
+
+    const rawImg = String(imageDataUrl || '').trim();
+    const matchImg = rawImg.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+    if (!matchImg || rawImg.length > MAX_PHOTO_DATA_URL_LEN) {
+      throw new BadRequestException('Toma una foto válida del producto (máx 4 MB).');
+    }
+
+    const geminiKey = (await resolveRuntimeAiKey(this.prisma, 'gemini')) || process.env.GEMINI_API_KEY?.trim() || '';
+    if (!geminiKey) {
+      throw new BadRequestException('No hay clave de IA (Gemini) configurada para búsqueda visual.');
+    }
+
+    const products = await this.prisma.product.findMany({
+      where: { businessId: session.businessId },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        image: true,
+        category: { select: { name: true } },
+        variants: {
+          select: { id: true, name: true, price: true, stock: true, sku: true },
+          take: 3,
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 1800,
+    });
+
+    if (!products.length) {
+      return {
+        ok: true,
+        detectedDescription: 'No hay productos en este negocio todavía.',
+        keywords: [],
+        matches: [],
+      };
+    }
+
+    const catalogLines = products
+      .map((p, idx) => {
+        const cat = p.category?.name ? ` | ${p.category.name}` : '';
+        const desc = p.description ? ` (${String(p.description).replace(/\s+/g, ' ').slice(0, 40)})` : '';
+        return `${idx}|${p.name}${desc}${cat}`;
+      })
+      .join('\n');
+
+    const prompt =
+      `Eres el buscador visual de inventario para el comercio "${session.businessName}" en Syncro POS.\n` +
+      `El cajero enfocó con su teléfono un PRODUCTO FÍSICO. Muchos productos del inventario NO tienen foto y pueden tener nombres abreviados o sin tildes.\n` +
+      `1. Identifica qué producto es en la foto (marca, tipo de producto, sabor/aroma, presentación, peso/volumen, color, material o uso).\n` +
+      `2. Relaciónalo con la lista real del catálogo (usa ÚNICAMENTE los índices numéricos de la izquierda).\n` +
+      `Catálogo (${products.length} productos):\n${catalogLines}\n\n` +
+      `Responde SOLO en JSON válido con esta forma exacta:\n` +
+      `{\n` +
+      `  "detectedDescription": "qué ves en la foto en 1 frase corta en español",\n` +
+      `  "keywords": ["3 a 6 palabras clave cortas en español para buscar si hace falta"],\n` +
+      `  "matches": [\n` +
+      `    { "index": 0, "confidence": "alta" | "media" | "baja", "reason": "motivo breve en español (máx 10 palabras)" }\n` +
+      `  ]\n` +
+      `}\n` +
+      `Devuelve hasta 5 coincidencias reales ordenadas de mejor a peor. Si ninguna se parece, devuelve "matches": [].`;
+
+    let detectedDescription = '';
+    let keywords: string[] = [];
+    let aiMatches: Array<{ index: number; confidence: 'alta' | 'media' | 'baja'; reason: string }> = [];
+
+    for (const model of PHOTO_GEMINI_MODELS) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    { text: prompt },
+                    { inlineData: { mimeType: matchImg[1], data: matchImg[2] } },
+                  ],
+                },
+              ],
+              generationConfig: {
+                temperature: 0.1,
+                maxOutputTokens: 700,
+                responseMimeType: 'application/json',
+              },
+            }),
+            signal: AbortSignal.timeout(16_000),
+          },
+        );
+        if (!res.ok) continue;
+        const json = await res.json();
+        const rawText = json?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') || '';
+        const cleaned = rawText.replace(/```json|```/gi, '').trim();
+        const parsed = JSON.parse(cleaned);
+        detectedDescription = String(parsed?.detectedDescription || '').trim().slice(0, 180);
+        keywords = Array.isArray(parsed?.keywords)
+          ? parsed.keywords.map((k: any) => String(k || '').trim()).filter(Boolean).slice(0, 6)
+          : [];
+        aiMatches = Array.isArray(parsed?.matches)
+          ? parsed.matches
+              .map((m: any) => ({
+                index: Number(m?.index),
+                confidence: (m?.confidence === 'alta' || m?.confidence === 'media' ? m.confidence : 'baja') as 'alta' | 'media' | 'baja',
+                reason: String(m?.reason || '').trim().slice(0, 120),
+              }))
+              .filter((m: any) => Number.isInteger(m.index) && m.index >= 0 && m.index < products.length)
+              .slice(0, 6)
+          : [];
+        break;
+      } catch {
+        continue;
+      }
+    }
+
+    const seenProductIds = new Set<string>();
+    const results: Array<{
+      productId: string;
+      variantId: string;
+      name: string;
+      price: number;
+      stock: number;
+      sku: string;
+      image: string | null;
+      categoryName: string | null;
+      confidence: 'alta' | 'media' | 'baja';
+      reason: string;
+    }> = [];
+
+    const toCard = (p: (typeof products)[number], confidence: 'alta' | 'media' | 'baja', reason: string) => {
+      const firstVar = p.variants?.[0];
+      if (!firstVar || seenProductIds.has(p.id)) return;
+      seenProductIds.add(p.id);
+      results.push({
+        productId: p.id,
+        variantId: firstVar.id,
+        name: p.name,
+        price: Number(firstVar.price || 0),
+        stock: Number(firstVar.stock ?? 0),
+        sku: firstVar.sku || '',
+        image: p.image || null,
+        categoryName: p.category?.name || null,
+        confidence,
+        reason,
+      });
+    };
+
+    for (const m of aiMatches) {
+      toCard(products[m.index], m.confidence, m.reason || 'Coincidencia visual');
+    }
+
+    // Fallback keyword reinforcement across the full catalog when AI returned few candidates
+    if (results.length < 4 && keywords.length > 0) {
+      const normKeywords = keywords.map(stripAccentsLower).filter((k) => k.length >= 3);
+      const scored = products
+        .filter((p) => !seenProductIds.has(p.id))
+        .map((p) => {
+          const hay = stripAccentsLower(`${p.name} ${p.category?.name || ''} ${p.description || ''}`);
+          const hits = normKeywords.filter((k) => hay.includes(k)).length;
+          return { p, hits };
+        })
+        .filter((x) => x.hits > 0)
+        .sort((a, b) => b.hits - a.hits)
+        .slice(0, 5 - results.length);
+      for (const s of scored) {
+        toCard(s.p, 'baja', 'Relacionado por nombre/categoría');
+      }
+    }
+
+    session.expiresAt = Date.now() + SESSION_TTL_MS;
+    return {
+      ok: true,
+      detectedDescription: detectedDescription || 'Producto analizado',
+      keywords,
+      matches: results,
+    };
+  }
+
+  async searchCatalogText(token: string, rawQuery: string) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session || session.expiresAt < Date.now()) {
+      throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
+    }
+    const q = stripAccentsLower(rawQuery).trim();
+    const words = q.split(/\s+/).filter(Boolean);
+    if (!words.length) return { ok: true, matches: [] };
+
+    const products = await this.prisma.product.findMany({
+      where: { businessId: session.businessId },
+      select: {
+        id: true,
+        name: true,
+        image: true,
+        category: { select: { name: true } },
+        variants: {
+          select: { id: true, price: true, stock: true, sku: true, barcode: true },
+          take: 1,
+        },
+      },
+      take: 1800,
+    });
+
+    const matches = products
+      .filter((p) => {
+        const hay = stripAccentsLower(`${p.name} ${p.category?.name || ''} ${p.variants?.[0]?.sku || ''} ${p.variants?.[0]?.barcode || ''}`);
+        return words.every((w) => hay.includes(w));
+      })
+      .slice(0, 12)
+      .map((p) => ({
+        productId: p.id,
+        variantId: p.variants?.[0]?.id || '',
+        name: p.name,
+        price: Number(p.variants?.[0]?.price || 0),
+        stock: Number(p.variants?.[0]?.stock ?? 0),
+        sku: p.variants?.[0]?.sku || '',
+        image: p.image || null,
+        categoryName: p.category?.name || null,
+        confidence: 'media' as const,
+        reason: 'Búsqueda en inventario',
+      }))
+      .filter((m) => Boolean(m.variantId));
+
+    return { ok: true, matches };
+  }
+
+  async addProductFromPhone(
+    token: string,
+    body: { productId?: string; variantId?: string; quantity?: number },
+  ) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session || session.expiresAt < Date.now()) {
+      throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
+    }
+    if (!session.alwaysOn && !session.scannerOpen) {
+      return {
+        ok: false,
+        paused: true,
+        reason: 'El escáner en el POS está en pausa. Activa "Escáner siempre activo" o abre Escanear producto.',
+      };
+    }
+
+    const productId = String(body?.productId || '').trim();
+    if (!productId) throw new BadRequestException('Producto inválido.');
+
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, businessId: session.businessId },
+      select: {
+        id: true,
+        name: true,
+        variants: { select: { id: true, price: true }, take: 5 },
+      },
+    });
+    if (!product || !product.variants.length) {
+      throw new NotFoundException('Producto no encontrado en el catálogo.');
+    }
+
+    const variant =
+      (body?.variantId && product.variants.find((v) => v.id === body.variantId)) ||
+      product.variants[0];
+    const quantity = Math.max(1, Math.min(999, Number(body?.quantity) || 1));
+
+    session.expiresAt = Date.now() + SESSION_TTL_MS;
+    const scanId = randomBytes(8).toString('base64url');
+    const addedAt = Date.now();
+    session.pendingAddProducts.push({
+      scanId,
+      productId: product.id,
+      variantId: variant.id,
+      quantity,
+      addedAt,
+    });
+    if (session.pendingAddProducts.length > MAX_PENDING_SCANS) {
+      session.pendingAddProducts.splice(0, session.pendingAddProducts.length - MAX_PENDING_SCANS);
+    }
+
+    return {
+      ok: true,
+      scanId,
+      productId: product.id,
+      variantId: variant.id,
+      quantity,
+      addedAt,
+      productName: product.name,
+      price: Number(variant.price || 0),
     };
   }
 }
