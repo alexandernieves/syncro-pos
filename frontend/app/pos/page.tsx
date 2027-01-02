@@ -1488,6 +1488,7 @@ export default function POSPage() {
           const sData = await sRes.json().catch(() => null);
           if (sData) {
             setSettings(sData);
+            void saveLocalCache("pos-settings", sData);
             if (sData.taxRate !== undefined && sData.taxRate !== null) {
               setTaxRate(Number(sData.taxRate));
             }
@@ -2275,11 +2276,27 @@ export default function POSPage() {
   );
 
   const paymentMethodOptions = useMemo(() => {
-    const items: Array<{ id: PosPaymentMethod; label: string; hint: string; icon: React.ReactNode }> = [
-      { id: "CASH", label: "Efectivo", hint: "Gaveta · físico", icon: <IconCash size={18} /> },
-      { id: "CARD", label: "Tarjeta (punto)", hint: "Punto de venta", icon: <IconCreditCard size={18} /> },
-      { id: "TRANSFER", label: "Transferencia", hint: "Transferencia bancaria", icon: <IconBuilding size={18} /> },
-    ];
+    const pmList: Array<{ name?: string; enabled?: boolean }> | null = Array.isArray(settings?.paymentMethods) && settings.paymentMethods.length > 0
+      ? settings.paymentMethods
+      : null;
+    const normPm = (v?: string) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const isPmEnabled = (kw: string, fallback = true) => {
+      if (!pmList) return fallback;
+      const matches = pmList.filter((m) => normPm(m.name).includes(kw));
+      if (matches.length === 0) return fallback;
+      return matches.some((m) => m.enabled !== false);
+    };
+
+    const items: Array<{ id: PosPaymentMethod; label: string; hint: string; icon: React.ReactNode }> = [];
+    if (isPmEnabled("efectivo", true)) {
+      items.push({ id: "CASH", label: "Efectivo", hint: "Gaveta · físico", icon: <IconCash size={18} /> });
+    }
+    if (isPmEnabled("tarjeta", true)) {
+      items.push({ id: "CARD", label: "Tarjeta (punto)", hint: "Punto de venta", icon: <IconCreditCard size={18} /> });
+    }
+    if (isPmEnabled("transferencia", true)) {
+      items.push({ id: "TRANSFER", label: "Transferencia", hint: "Transferencia bancaria", icon: <IconBuilding size={18} /> });
+    }
     if (settings?.pagoMovilEnabled) items.push({ id: "PAGO_MOVIL", label: "Pago móvil", hint: "Transferencia instantánea", icon: <IconDevices size={18} /> });
     if (settings?.binanceEnabled) items.push({ id: "BINANCE", label: "Binance Pay", hint: "Pago digital", icon: <IconHexagon size={18} /> });
     if (settings?.zinliEnabled) items.push({ id: "ZINLI", label: "Zinli", hint: "Pago digital", icon: <IconWorld size={18} /> });

@@ -3,6 +3,7 @@ import { WhatsAppAlertsSettings, DEFAULT_WHATSAPP_ALERTS, readWhatsAppAlerts, ty
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { API_URL } from "@/lib/constants"
 import { clearAuthSession } from "@/lib/auth-helpers";
+import { readLocalCache, saveLocalCache } from "@/lib/db";
 import { MascotSettingsPanel } from "@/components/mascot/mascot-settings";
 import { BiometricSettings } from "@/components/biometric-settings";
 import { ThemeSettings } from "@/components/theme-settings";
@@ -263,7 +264,7 @@ export default function ConfiguracionPage() {
     { id: 1, name: "Efectivo", enabled: true },
     { id: 2, name: "Tarjeta de Crédito", enabled: true },
     { id: 3, name: "Tarjeta de Débito", enabled: true },
-    { id: 4, name: "Transferencia", enabled: false },
+    { id: 4, name: "Transferencia", enabled: true },
   ]);
 
   const [posConfig, setPosConfig] = useState({
@@ -905,7 +906,7 @@ export default function ConfiguracionPage() {
             });
             setIva({ rate: String(data.taxRate ?? "16"), enabled: data.taxEnabled !== false, igtfRate: String(data.igtfRate ?? "3") });
             setReceiptFooter(data.receiptFooter || "Gracias por su compra. Vuelva pronto.");
-            if (data.paymentMethods) {
+            if (Array.isArray(data.paymentMethods) && data.paymentMethods.length > 0) {
               setPaymentMethods(data.paymentMethods.map((p: any, idx: number) => ({ id: idx + 1, ...p })));
             }
             setPosConfig({
@@ -1186,6 +1187,10 @@ export default function ConfiguracionPage() {
       });
 
       if (res.ok) {
+        try {
+          const cached = await readLocalCache<Record<string, any>>("pos-settings");
+          await saveLocalCache("pos-settings", { ...(cached || {}), ...payload });
+        } catch {}
         toast.success("Configuración guardada correctamente");
         window.dispatchEvent(new Event("settingsUpdated"));
       } else {
@@ -1533,7 +1538,13 @@ export default function ConfiguracionPage() {
         {/* ─── PAGOS ─── */}
         {activeSection === "pagos" && (
           <div className="max-w-2xl flex flex-col gap-6">
-            <div><h2 className="text-xl font-bold">Métodos de pago</h2><p className="text-sm text-muted-foreground">Activa o desactiva los métodos disponibles en el punto de venta.</p></div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold">Métodos de pago</h2>
+                <p className="text-sm text-muted-foreground">Activa o desactiva los métodos disponibles en el punto de venta.</p>
+              </div>
+              <Button className="gap-2" onClick={() => handleSave("Pagos")}><IconDeviceFloppy size={16}/>Guardar pagos</Button>
+            </div>
             <Card>
               <CardContent className="p-6 flex flex-col gap-1">
                 {paymentMethods.map(p => (
@@ -1543,6 +1554,7 @@ export default function ConfiguracionPage() {
                       <span className="font-medium text-sm">{p.name}</span>
                     </div>
                     <button
+                      type="button"
                       onClick={() => togglePayment(p.id)}
                       className={["flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-colors", p.enabled ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400" : "bg-muted text-muted-foreground"].join(" ")}
                     >
