@@ -11,6 +11,13 @@
  */
 export type ThemeId = "syncro" | "oscuro" | "atardecer" | "navidad" | "santa" | "minimarket-ph";
 
+export type InvoiceSignature = {
+  solid: string;
+  gradient: string;
+  ink: string;
+  onBand: string;
+};
+
 export type SyncroTheme = {
   id: ThemeId;
   name: string;
@@ -22,8 +29,8 @@ export type SyncroTheme = {
   exclusiveTo?: string[];
   /** Colours for the preview card: frame, view, card, text, accent. */
   preview: { shell: string; background: string; card: string; text: string; muted: string; primary: string };
-  /** Curated theme palette swatches offered in Configuración → Diseño de factura. */
-  invoiceColors?: { label: string; color: string }[];
+  /** Single signature style offered for invoices in Configuración → Diseño de factura. */
+  invoiceSignature?: InvoiceSignature;
 };
 
 export const THEMES: SyncroTheme[] = [
@@ -33,14 +40,12 @@ export const THEMES: SyncroTheme[] = [
     description: "El naranja de siempre sobre tonos hueso. Es el tema por defecto.",
     mode: "light",
     preview: { shell: "#E9E6E0", background: "#F7F5F0", card: "#FCFBF8", text: "#1A1815", muted: "#5F5B52", primary: "#F26B3A" },
-    invoiceColors: [
-      { label: "Naranja Syncro", color: "#F26B3A" },
-      { label: "Azul", color: "#3B9AE8" },
-      { label: "Esmeralda", color: "#2FB36D" },
-      { label: "Ámbar", color: "#E8A72B" },
-      { label: "Violeta", color: "#7C5CF0" },
-      { label: "Carbón", color: "#1A1815" },
-    ],
+    invoiceSignature: {
+      solid: "#F26B3A",
+      gradient: "linear-gradient(125deg, #F26B3A 0%, #D94D1E 100%)",
+      ink: "#D64E1E",
+      onBand: "#FFFFFF",
+    },
   },
   {
     id: "oscuro",
@@ -48,14 +53,12 @@ export const THEMES: SyncroTheme[] = [
     description: "Oscuro y cálido, descansa la vista en jornadas largas o de noche.",
     mode: "dark",
     preview: { shell: "#121110", background: "#1A1917", card: "#22201D", text: "#EEEAE3", muted: "#A29C91", primary: "#F26B3A" },
-    invoiceColors: [
-      { label: "Naranja Noche", color: "#F26B3A" },
-      { label: "Azul", color: "#4FA7EE" },
-      { label: "Esmeralda", color: "#3BC27A" },
-      { label: "Ámbar", color: "#EDB23F" },
-      { label: "Violeta", color: "#8C70F3" },
-      { label: "Carbón", color: "#121110" },
-    ],
+    invoiceSignature: {
+      solid: "#24211E",
+      gradient: "linear-gradient(125deg, #161412 0%, #2C2723 68%, #D95528 100%)",
+      ink: "#24211E",
+      onBand: "#FEF6F0",
+    },
   },
   {
     id: "atardecer",
@@ -63,14 +66,12 @@ export const THEMES: SyncroTheme[] = [
     description: "Oscuro suave en grises cálidos, con menos contraste que Noche.",
     mode: "dark",
     preview: { shell: "#25221F", background: "#2D2A26", card: "#35312D", text: "#F2EEE7", muted: "#B5AEA2", primary: "#EA6838" },
-    invoiceColors: [
-      { label: "Naranja Atardecer", color: "#EA6838" },
-      { label: "Azul", color: "#5BAEF0" },
-      { label: "Esmeralda", color: "#46C784" },
-      { label: "Ámbar", color: "#F0B84A" },
-      { label: "Violeta", color: "#957BF4" },
-      { label: "Grafito", color: "#25221F" },
-    ],
+    invoiceSignature: {
+      solid: "#3B332C",
+      gradient: "linear-gradient(125deg, #25221F 0%, #4A382E 68%, #EA6838 100%)",
+      ink: "#3B332C",
+      onBand: "#F2EEE7",
+    },
   },
   {
     id: "navidad",
@@ -79,13 +80,12 @@ export const THEMES: SyncroTheme[] = [
     mode: "light",
     seasonal: true,
     preview: { shell: "#ECE4D6", background: "#FAF6EE", card: "#FFFCF6", text: "#2B1B17", muted: "#2E7A4E", primary: "#C3302C" },
-    invoiceColors: [
-      { label: "Rojo Navidad", color: "#C3302C" },
-      { label: "Verde pino", color: "#2E7A4E" },
-      { label: "Dorado", color: "#CF9F33" },
-      { label: "Azul invierno", color: "#3A7FC0" },
-      { label: "Ciruela", color: "#8A5CC2" },
-    ],
+    invoiceSignature: {
+      solid: "#C3302C",
+      gradient: "linear-gradient(125deg, #C3302C 0%, #8E2326 68%, #2E7A4E 100%)",
+      ink: "#B22925",
+      onBand: "#FFFFFF",
+    },
   },
   {
     id: "santa",
@@ -94,13 +94,12 @@ export const THEMES: SyncroTheme[] = [
     mode: "light",
     seasonal: true,
     preview: { shell: "#0F3324", background: "#FBF7EF", card: "#FFFDF8", text: "#2B1B17", muted: "#A9C4B4", primary: "#C8262C" },
-    invoiceColors: [
-      { label: "Rojo Santa", color: "#C8262C" },
-      { label: "Verde pino", color: "#2E7A4E" },
-      { label: "Dorado", color: "#CF9F33" },
-      { label: "Azul invierno", color: "#3A7FC0" },
-      { label: "Noche pino", color: "#0D2C20" },
-    ],
+    invoiceSignature: {
+      solid: "#0D2C20",
+      gradient: "linear-gradient(125deg, #0D2C20 0%, #1B4B36 68%, #C8262C 100%)",
+      ink: "#0D2C20",
+      onBand: "#FFFFFF",
+    },
   },
   {
     id: "minimarket-ph",
@@ -109,15 +108,12 @@ export const THEMES: SyncroTheme[] = [
     mode: "dark",
     exclusiveTo: ["paholamazabarroso@gmail.com"],
     preview: { shell: "#050718", background: "#0B0E21", card: "#12162E", text: "#FEF6F0", muted: "#A8A6BC", primary: "#F6D673" },
-    invoiceColors: [
-      { label: "Dorado corona", color: "#F6D673" },
-      { label: "Oro medio", color: "#DDB33F" },
-      { label: "Ámbar melena", color: "#F9BB5A" },
-      { label: "Magenta neón", color: "#D844AE" },
-      { label: "Cian turquesa", color: "#53ADCC" },
-      { label: "Púrpura cósmico", color: "#2E0742" },
-      { label: "Azul noche", color: "#000424" },
-    ],
+    invoiceSignature: {
+      solid: "#15072E",
+      gradient: "linear-gradient(120deg, #050718 0%, #2E0742 54%, #6D1D66 86%, #B87B24 100%)",
+      ink: "#9E760D",
+      onBand: "#FEF6F0",
+    },
   },
 ];
 

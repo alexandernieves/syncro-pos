@@ -265,6 +265,19 @@ export function InvoiceDesigner() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label className="text-xs">Color principal</Label>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {activeTheme.invoiceSignature && (
+                    <button
+                      type="button"
+                      onClick={() => set({ accentColor: "theme" })}
+                      className={cn(
+                        "relative size-6 rounded-full border-2 border-background shadow-sm ring-1 ring-primary/50 transition-transform hover:scale-105",
+                        design.accentColor === "theme" && "ring-2 ring-foreground",
+                      )}
+                      style={{ background: activeTheme.invoiceSignature.gradient }}
+                      title={`Color del tema (${activeTheme.name})`}
+                      aria-label={`Usar estilo del tema ${activeTheme.name}`}
+                    />
+                  )}
                   {COLORS.map((c) => (
                     <button
                       key={c}
@@ -276,30 +289,15 @@ export function InvoiceDesigner() {
                     />
                   ))}
                   <label className="relative size-6 cursor-pointer overflow-hidden rounded-full border shadow-sm" title="Otro color" style={{ background: "conic-gradient(red, yellow, lime, aqua, blue, magenta, red)" }}>
-                    <input type="color" value={design.accentColor} onChange={(e) => set({ accentColor: e.target.value })} className="absolute inset-0 cursor-pointer opacity-0" />
+                    <input
+                      type="color"
+                      value={/^#[0-9a-f]{6}$/i.test(design.accentColor) ? design.accentColor : (activeTheme.invoiceSignature?.solid || "#E4572E")}
+                      onChange={(e) => set({ accentColor: e.target.value })}
+                      className="absolute inset-0 cursor-pointer opacity-0"
+                    />
                   </label>
                 </div>
               </div>
-              {!!activeTheme.invoiceColors?.length && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
-                  <Label className="text-xs text-muted-foreground">Colores del tema ({activeTheme.name})</Label>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {activeTheme.invoiceColors.map(({ label, color }) => (
-                      <button
-                        key={color}
-                        type="button"
-                        onClick={() => set({ accentColor: color })}
-                        className={cn(
-                          "size-6 rounded-full border-2 border-background shadow-sm ring-1 ring-white/15 transition-transform hover:scale-105",
-                          design.accentColor.toLowerCase() === color.toLowerCase() && "ring-2 ring-primary",
-                        )}
-                        style={{ background: color }}
-                        title={`${label} (${color})`}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </Block>
 

@@ -3,6 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import JsBarcode from "jsbarcode";
 import type { InvoiceDesign, InvoiceSectionId } from "@/lib/invoice/design";
 import { type InvoiceBusiness, type InvoiceData, PAYMENT_LABELS, invoiceNumber, paymentAmountLabel } from "@/lib/invoice/types";
+import { THEMES, storedTheme } from "@/lib/themes";
 
 /**
  * The invoice itself. Plain markup with its own scoped CSS (no Tailwind), so the same
@@ -22,31 +23,38 @@ type InvoiceDocumentProps = {
 const money = (n: number) => `$${n.toFixed(2)}`;
 const bs = (n: number) => `Bs ${n.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-function accentContrastVars(hex: string): { onAccent: string; accentInk: string } {
-  const m = String(hex || "").trim().match(/^#?([0-9a-f]{6})$/i);
-  if (!m) return { onAccent: "#fff", accentInk: hex };
+function resolveAccentTokens(accentColor: string): { accent: string; bandBg: string; onAccent: string; accentInk: string } {
+  if (accentColor === "theme") {
+    const domId = typeof document !== "undefined" ? document.documentElement.getAttribute("data-syncro-theme") : null;
+    const theme = (domId ? THEMES.find((t) => t.id === domId) : null) ?? storedTheme();
+    const sig = theme.invoiceSignature;
+    if (sig) {
+      return { accent: sig.solid, bandBg: sig.gradient, onAccent: sig.onBand, accentInk: sig.ink };
+    }
+  }
+  const m = String(accentColor || "").trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return { accent: accentColor, bandBg: accentColor, onAccent: "#fff", accentInk: accentColor };
   const n = parseInt(m[1], 16);
   const r = (n >> 16) & 255;
   const g = (n >> 8) & 255;
   const b = n & 255;
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   if (lum > 0.62) {
-    // Bright golds / creams stay rich and legible on white invoice paper and dark-inked inside colored bands
     const mix = (c: number) => Math.max(0, Math.round(c * 0.62)).toString(16).padStart(2, "0");
-    return { onAccent: "#16140F", accentInk: `#${mix(r)}${mix(g)}${mix(b)}` };
+    return { accent: accentColor, bandBg: accentColor, onAccent: "#16140F", accentInk: `#${mix(r)}${mix(g)}${mix(b)}` };
   }
-  return { onAccent: "#fff", accentInk: hex };
+  return { accent: accentColor, bandBg: accentColor, onAccent: "#fff", accentInk: accentColor };
 }
 
 const CSS = `
-.syi { --a: var(--syi-accent, #E4572E); --oa: var(--syi-on-accent, #fff); --ai: var(--syi-accent-ink, var(--a)); color: #111; background: #fff; font-size: 11px; line-height: 1.4; width: 100%; text-align: left; }
+.syi { --a: var(--syi-accent, #E4572E); --ab: var(--syi-band-bg, var(--a)); --oa: var(--syi-on-accent, #fff); --ai: var(--syi-accent-ink, var(--a)); color: #111; background: #fff; font-size: 11px; line-height: 1.4; width: 100%; text-align: left; }
 .syi * { box-sizing: border-box; margin: 0; padding: 0; }
 .syi.syi-f-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .syi.syi-f-sans { font-family: Inter, "Helvetica Neue", Arial, sans-serif; }
 .syi.syi-f-serif { font-family: Georgia, "Times New Roman", serif; }
 .syi.syi-p-58 { font-size: 10px; }
 .syi.syi-p-a4 { font-size: 12px; }
-.syi.syi-ink-thermal { --a: #000; --oa: #fff; --ai: #000; }
+.syi.syi-ink-thermal { --a: #000; --ab: #000; --oa: #fff; --ai: #000; }
 .syi.syi-ink-thermal img { filter: grayscale(1) contrast(1.2); }
 .syi section + section { margin-top: 8px; }
 .syi .c { text-align: center; }
@@ -73,9 +81,9 @@ const CSS = `
 
 /* Moderna */
 .syi-t-modern .name { font-size: 1.45em; }
-.syi-t-modern .band { background: var(--a); color: var(--oa); border-radius: 6px; padding: 4px 8px; text-align: center; font-weight: 800; margin-top: 6px; }
+.syi-t-modern .band { background: var(--ab); color: var(--oa); border-radius: 6px; padding: 4px 8px; text-align: center; font-weight: 800; margin-top: 6px; }
 .syi-t-modern .hr { border-top: 1px solid #ddd; }
-.syi-t-modern .totalbox { border: 2px solid var(--a); border-radius: 8px; padding: 6px 8px; margin-top: 6px; }
+.syi-t-modern .totalbox { border: 2px solid var(--ai); border-radius: 8px; padding: 6px 8px; margin-top: 6px; }
 .syi-t-modern .totalbox .total { color: var(--ai); }
 
 /* Minimalista */
@@ -95,13 +103,14 @@ const CSS = `
 .syi-t-letter .docbox .title { font-size: 1.6em; color: var(--ai); }
 .syi-t-letter .card { border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; }
 .syi-t-letter .label { font-size: .8em; font-weight: 700; color: var(--ai); text-transform: none; margin-bottom: 2px; }
-.syi-t-letter table thead th { background: var(--a); color: var(--oa); }
+.syi-t-letter table thead tr { background: var(--ab); }
+.syi-t-letter table thead th { background: transparent; color: var(--oa); }
 .syi-t-letter table tbody tr:nth-child(even) td { background: #f6f6f6; }
 .syi-t-letter .totals { margin-left: auto; width: 45%; min-width: 220px; }
-.syi-t-letter .totals .total { border-top: 2px solid var(--a); padding-top: 4px; margin-top: 4px; }
+.syi-t-letter .totals .total { border-top: 2px solid var(--ai); padding-top: 4px; margin-top: 4px; }
 .syi-t-letter section + section { margin-top: 14px; }
 .syi-t-letter .hr { display: none; }
-.syi-t-letter.syi-ink-thermal table thead th { background: #000; }
+.syi-t-letter.syi-ink-thermal table thead tr { background: #000; }
 `;
 
 function barcodeSvg(value: string) {
@@ -345,14 +354,15 @@ export function InvoiceDocument({ data, design, business, ink = "color" }: Invoi
     },
   };
 
-  const { onAccent, accentInk } = accentContrastVars(design.accentColor);
+  const { accent, bandBg, onAccent, accentInk } = resolveAccentTokens(design.accentColor);
 
   return (
     <div
       data-paper
       className={`syi syi-t-${tpl} syi-p-${design.paper} syi-f-${design.font} syi-ink-${ink}`}
       style={{
-        ["--syi-accent" as string]: design.accentColor,
+        ["--syi-accent" as string]: accent,
+        ["--syi-band-bg" as string]: bandBg,
         ["--syi-on-accent" as string]: onAccent,
         ["--syi-accent-ink" as string]: accentInk,
       }}
