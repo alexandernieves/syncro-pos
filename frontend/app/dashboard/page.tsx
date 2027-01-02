@@ -4,7 +4,10 @@ import React, { useState, useEffect } from "react";
 import { API_URL } from "@/lib/constants"
 import { db, saveLocalCache, readLocalCache } from "@/lib/db";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { ChartAreaInteractive } from "@/components/chart-area-interactive";
+import { useSyncroTheme } from "@/components/theme-sync";
+import { isThemeAllowed } from "@/lib/themes";
 import { 
   Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription, CardAction 
 } from "@/components/ui/card";
@@ -41,6 +44,10 @@ import {
 } from "@/components/ui/dialog";
 
 const API = API_URL;
+
+const LionGuardianCard = dynamic(() => import("@/components/dashboard/LionBackground"), {
+  ssr: false,
+});
 
 const RecentSalesTable = ({ sales }: { sales: any[] }) => {
   const { formatPrice } = useCurrency();
@@ -600,6 +607,8 @@ const RecentSalesTable = ({ sales }: { sales: any[] }) => {
 
 export default function Page() {
   const router = useRouter();
+  const { theme: colourTheme } = useSyncroTheme();
+  const showExclusiveLionCard = colourTheme.id === "minimarket-ph" && isThemeAllowed(colourTheme);
   const { formatPrice, currency, exchangeRate } = useCurrency();
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -837,9 +846,20 @@ export default function Page() {
         </div>
       )}
 
-      <div>
-        <ChartAreaInteractive data={stats?.chartData} />
-      </div>
+      {showExclusiveLionCard ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          <div className="lg:col-span-4 min-h-[360px]">
+            <LionGuardianCard />
+          </div>
+          <div className="lg:col-span-8 min-w-0">
+            <ChartAreaInteractive data={stats?.chartData} />
+          </div>
+        </div>
+      ) : (
+        <div>
+          <ChartAreaInteractive data={stats?.chartData} />
+        </div>
+      )}
       
       <div>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">

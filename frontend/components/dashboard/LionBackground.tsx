@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Component, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import React, { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
   ContactShadows,
@@ -12,45 +12,36 @@ import {
 import {
   Bloom,
   ChromaticAberration,
-  DepthOfField,
   EffectComposer,
   Noise,
   SMAA,
-  SSAO,
   Vignette,
 } from "@react-three/postprocessing";
 import { BlendFunction } from "postprocessing";
 import * as THREE from "three";
 import { KTX2Loader } from "three-stdlib";
+import { IconShieldCheck } from "@tabler/icons-react";
 import { useSyncroTheme } from "@/components/theme-sync";
 import { isThemeAllowed } from "@/lib/themes";
-import { useSidebar } from "@/components/ui/sidebar";
 
 const LION_GLB_PATH = "/models/lion-macro.glb";
 const DRACO_DECODER_URL = "https://www.gstatic.com/draco/versioned/decoders/1.5.7/";
 const BASIS_TRANSCODER_URL = "https://cdn.jsdelivr.net/npm/three@0.184.0/examples/jsm/libs/basis/";
-const CA_OFFSET = new THREE.Vector2(0.00045, 0.00045);
+const CA_OFFSET = new THREE.Vector2(0.00035, 0.00035);
+const NECK_PIVOT = new THREE.Vector3(0, -0.06, -0.38);
 
 let sharedKtx2Loader: KTX2Loader | null = null;
 
-/** Passive global pointer tracker so pointer-events-none on Canvas never blocks dashboard UI. */
-const mouseTarget = { x: 0, y: 0 };
-let pointerBound = false;
-function ensurePointerTracking() {
-  if (pointerBound || typeof window === "undefined") return;
-  pointerBound = true;
-  window.addEventListener(
-    "pointermove",
-    (e) => {
-      mouseTarget.x = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
-      mouseTarget.y = -((e.clientY / Math.max(1, window.innerHeight)) * 2 - 1);
-    },
-    { passive: true },
-  );
+interface PointerFocusState {
+  x: number;
+  y: number;
+  hovering: boolean;
+  lastMoveAt: number;
+  pokeBlinkAt: number;
 }
 
-/** Offline-safe ErrorBoundary around <Environment preset="sunset" /> so IBL never crashes without internet. */
-class SunsetEnvBoundary extends Component<
+/** Offline-safe ErrorBoundary so WebGL / HDRI never crashes the dashboard. */
+class Safe3DBoundary extends Component<
   { fallback: React.ReactNode; children: React.ReactNode },
   { failed: boolean }
 > {
@@ -65,10 +56,10 @@ class SunsetEnvBoundary extends Component<
 
 function ProceduralSunsetFallback() {
   return (
-    <Environment environmentIntensity={0.2} resolution={128}>
-      <Lightformer form="circle" intensity={3.4} color="#ffe4b5" scale={4} position={[3, 2.2, 2.5]} target={[0, 0.15, 0.5]} />
-      <Lightformer form="ring" intensity={2.2} color="#f59e0b" scale={5} position={[-3, 1.4, -2]} target={[0, 0.15, 0.5]} />
-      <Lightformer form="rect" intensity={1.1} color="#b45309" scale={[6, 2, 1]} position={[0, -2.5, -1.5]} target={[0, 0, 0]} />
+    <Environment environmentIntensity={0.24} resolution={128}>
+      <Lightformer form="circle" intensity={3.6} color="#ffe4b5" scale={4} position={[3, 2.2, 2.5]} target={[0, 0.12, 0.5]} />
+      <Lightformer form="ring" intensity={2.4} color="#f59e0b" scale={5} position={[-3, 1.4, -2]} target={[0, 0.12, 0.5]} />
+      <Lightformer form="rect" intensity={1.2} color="#b45309" scale={[6, 2, 1]} position={[0, -2.5, -1.5]} target={[0, 0, 0]} />
     </Environment>
   );
 }
@@ -87,34 +78,34 @@ function SafeSunsetEnvironment() {
 
   if (!online) return <ProceduralSunsetFallback />;
   return (
-    <SunsetEnvBoundary fallback={<ProceduralSunsetFallback />}>
+    <Safe3DBoundary fallback={<ProceduralSunsetFallback />}>
       <Suspense fallback={<ProceduralSunsetFallback />}>
-        <Environment preset="sunset" environmentIntensity={0.2} />
+        <Environment preset="sunset" environmentIntensity={0.22} />
       </Suspense>
-    </SunsetEnvBoundary>
+    </Safe3DBoundary>
   );
 }
 
-/** Telephoto portrait lens (fov: 28) aimed directly at the lion's eyes/bridge of nose without wide-angle distortion. */
-function MacroPortraitCamera() {
+/** Telephoto portrait framing (fov: 28) sized cleanly inside the Guardian Card so full head & mane have room to turn. */
+function GuardianPortraitCamera() {
   const { camera, size } = useThree();
   useEffect(() => {
     const aspect = size.width / Math.max(1, size.height);
-    // Keep macro framing centered behind the main dashboard content across ultrawide, laptop, and mobile screens
-    const dist = aspect < 0.85 ? 4.45 : aspect < 1.2 ? 3.95 : 3.55;
-    camera.position.set(0, 0.11, dist);
-    camera.lookAt(0, 0.12, 0.52);
+    // Zoom out slightly on narrower cards so ears & mane never clip during left/right head turns
+    const dist = aspect < 0.85 ? 5.55 : aspect < 1.15 ? 5.05 : 4.75;
+    camera.position.set(0, 0.04, dist);
+    camera.lookAt(0, 0.03, 0.35);
     camera.updateProjectionMatrix();
   }, [camera, size.width, size.height]);
   return null;
 }
 
-/** Warm chiaroscuro 3-point golden lighting rig aimed directly at the lion's face & mane. */
+/** Warm chiaroscuro 3-point golden lighting rig aimed at the guardian lion. */
 function ChiaroscuroLightingRig() {
   const spotRef = useRef<THREE.SpotLight>(null);
   const targetObj = useMemo(() => {
     const obj = new THREE.Object3D();
-    obj.position.set(-0.08, 0.14, 0.55);
+    obj.position.set(-0.05, 0.1, 0.5);
     return obj;
   }, []);
 
@@ -127,42 +118,34 @@ function ChiaroscuroLightingRig() {
   return (
     <>
       <primitive object={targetObj} />
-      <ambientLight color="#1a1026" intensity={0.22} />
+      <ambientLight color="#1e132b" intensity={0.28} />
 
-      {/* Key Light: warm golden-moccasin chiaroscuro illuminating half the face from upper-right */}
+      {/* Key Light: warm golden-moccasin chiaroscuro from upper-right */}
       <spotLight
         ref={spotRef}
         color="#ffe4b5"
-        intensity={4.0}
-        angle={0.35}
+        intensity={4.2}
+        angle={0.4}
         penumbra={0.9}
-        decay={0.32}
+        decay={0.3}
         distance={16}
-        position={[2.35, 1.85, 2.75]}
+        position={[2.4, 1.9, 2.9]}
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
         shadow-bias={-0.0003}
       />
 
-      {/* Primary Rim Light: intense amber igniting mane edges, ears, and whiskers from behind-left */}
-      <directionalLight
-        color="#f59e0b"
-        intensity={3.2}
-        position={[-2.55, 1.38, -1.55]}
-      />
+      {/* Primary Rim Light: intense amber igniting mane edges, ears, and whiskers */}
+      <directionalLight color="#f59e0b" intensity={3.2} position={[-2.55, 1.38, -1.55]} />
 
-      {/* Secondary Rim Light: deep bronze sculpting chin & neck volume from below-behind */}
-      <directionalLight
-        color="#b45309"
-        intensity={1.5}
-        position={[0.35, -2.2, -1.2]}
-      />
+      {/* Secondary Rim Light: deep bronze sculpting chin & neck volume */}
+      <directionalLight color="#b45309" intensity={1.55} position={[0.35, -2.2, -1.2]} />
     </>
   );
 }
 
-/** Soft volumetric god-ray shafts crossing from the upper-right warm key light through the dark void. */
+/** Soft volumetric god-ray beam crossing the upper-right of the Guardian stage. */
 function VolumetricGodRays() {
   const rayMaterial = useMemo(
     () =>
@@ -197,7 +180,7 @@ function VolumetricGodRays() {
             float edgeSoft = pow(abs(dot(vNormalView, vViewDir)), 1.9);
             float lengthFade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.45, 1.0, vUv.y));
             float shimmer = 0.88 + 0.12 * sin(uTime * 0.45 + vUv.x * 9.0);
-            float alpha = edgeSoft * lengthFade * shimmer * 0.048;
+            float alpha = edgeSoft * lengthFade * shimmer * 0.052;
             gl_FragColor = vec4(uColor, alpha);
           }
         `,
@@ -212,35 +195,31 @@ function VolumetricGodRays() {
   useEffect(() => () => rayMaterial.dispose(), [rayMaterial]);
 
   return (
-    <group position={[1.45, 1.35, 0.2]} rotation={[0.12, 0.08, 0.62]}>
+    <group position={[1.25, 1.25, 0.15]} rotation={[0.12, 0.08, 0.62]}>
       <mesh material={rayMaterial}>
-        <cylinderGeometry args={[0.32, 1.55, 4.4, 24, 1, true]} />
-      </mesh>
-      <mesh material={rayMaterial} position={[-0.35, -0.1, -0.25]} scale={[0.72, 0.95, 0.72]}>
-        <cylinderGeometry args={[0.24, 1.15, 4.1, 20, 1, true]} />
+        <cylinderGeometry args={[0.28, 1.35, 4.0, 20, 1, true]} />
       </mesh>
     </group>
   );
 }
 
-/** Single-draw-call InstancedMesh rendering 110 golden dust motes drifting in the warm light shaft. */
-function GoldenDustInstanced({ count = 110 }: { count?: number }) {
+/** Single-draw-call InstancedMesh rendering floating golden dust motes around the guardian lion. */
+function GoldenDustInstanced({ count = 65 }: { count?: number }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
 
   const particles = useMemo(() => {
     const list: Array<{ x: number; y: number; z: number; s: number; speed: number; phase: number }> = [];
     for (let i = 0; i < count; i++) {
-      // Deterministic golden-ratio sequence so SSR/hydration & frames are stable
-      const f1 = ((i * 0.61803398875) % 1);
-      const f2 = ((i * 0.38196601125) % 1);
-      const f3 = ((i * 0.75487766624) % 1);
+      const f1 = (i * 0.61803398875) % 1;
+      const f2 = (i * 0.38196601125) % 1;
+      const f3 = (i * 0.75487766624) % 1;
       list.push({
-        x: (f1 - 0.5) * 3.1,
-        y: (f2 - 0.5) * 2.4,
-        z: 0.15 + f3 * 1.45,
-        s: 0.0028 + (i % 5) * 0.0009,
-        speed: 0.14 + (i % 7) * 0.025,
+        x: (f1 - 0.5) * 2.5,
+        y: (f2 - 0.5) * 2.3,
+        z: 0.15 + f3 * 1.35,
+        s: 0.0032 + (i % 4) * 0.001,
+        speed: 0.15 + (i % 6) * 0.025,
         phase: i * 1.37,
       });
     }
@@ -253,10 +232,10 @@ function GoldenDustInstanced({ count = 110 }: { count?: number }) {
     const t = clock.getElapsedTime();
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
-      const y = ((p.y + t * p.speed * 0.12 + 1.3) % 2.6) - 1.3;
-      const x = p.x + Math.sin(t * 0.35 + p.phase) * 0.06;
-      const z = p.z + Math.cos(t * 0.28 + p.phase) * 0.04;
-      const pulse = p.s * (0.75 + 0.25 * Math.sin(t * 1.1 + p.phase));
+      const y = ((p.y + t * p.speed * 0.11 + 1.25) % 2.5) - 1.25;
+      const x = p.x + Math.sin(t * 0.38 + p.phase) * 0.05;
+      const z = p.z + Math.cos(t * 0.3 + p.phase) * 0.04;
+      const pulse = p.s * (0.72 + 0.28 * Math.sin(t * 1.2 + p.phase));
       dummy.position.set(x, y, z);
       dummy.scale.setScalar(pulse);
       dummy.updateMatrix();
@@ -271,7 +250,7 @@ function GoldenDustInstanced({ count = 110 }: { count?: number }) {
       <meshBasicMaterial
         color="#fde68a"
         transparent
-        opacity={0.32}
+        opacity={0.34}
         blending={THREE.AdditiveBlending}
         depthWrite={false}
       />
@@ -279,40 +258,96 @@ function GoldenDustInstanced({ count = 110 }: { count?: number }) {
   );
 }
 
-/** Loads the PBR 3D Lion GLB (with Draco + KTX2 decoders ready), upgrades eye & fur shaders, and animates breathing. */
-function LionMacroModel() {
+/** Matches GLSL lionCranialWeight(uv) exactly so wet 3D cornea domes lock 1:1 to the turning head. */
+function jsCranialWeight(u: number, v: number) {
+  const ex = (u - 0.5) / 0.37;
+  const ey = (v - 0.43) / 0.39;
+  const d = Math.hypot(ex, ey);
+  const t1 = Math.max(0, Math.min(1, (d - 0.62) / (1.22 - 0.62)));
+  const w = 1 - t1 * t1 * (3 - 2 * t1);
+  const t2 = Math.max(0, Math.min(1, (v - 0.7) / (0.96 - 0.7)));
+  const chestAnchor = 1 - t2 * t2 * (3 - 2 * t2);
+  return w * chestAnchor;
+}
+
+const EYE_CRANIAL_WEIGHT = jsCranialWeight(0.389, 0.4076);
+
+/**
+ * Living Guardian Lion 3D Model:
+ * - Anatomically weighted 3D cranial head turning around the cervical neck pivot (left/right vigilant patrol)
+ * - Photorealistic feline upper/lower eyelid blinking (warping real upper-lid fur + lash crease + iris saccades)
+ * - Wet physical 3D corneas synchronized with head rotation and eyelid closure
+ * - Organic chest/mane breathing
+ */
+function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefObject<PointerFocusState> }) {
   const { gl } = useThree();
   const groupRef = useRef<THREE.Group>(null);
+  const corneaMeshesRef = useRef<Array<{ mesh: THREE.Mesh; mat: THREE.MeshPhysicalMaterial }>>([]);
 
-  const extendKtx2 = React.useCallback(
+  // Shared GLSL uniforms mutated smoothly at 60-120fps in useFrame without React re-renders
+  const liveUniforms = useMemo(
+    () => ({
+      uHeadYaw: { value: 0 },
+      uHeadPitch: { value: 0 },
+      uHeadRoll: { value: 0 },
+      uBreath: { value: 0 },
+      uBlink: { value: 0 },
+      uGaze: { value: new THREE.Vector2(0, 0) },
+    }),
+    [],
+  );
+
+  // Autonomous patrol & mammalian blink state machine
+  const patrolRef = useRef({
+    targetYaw: 0,
+    targetPitch: -0.02,
+    targetRoll: 0,
+    velYaw: 0,
+    velPitch: 0,
+    velRoll: 0,
+    curYaw: 0,
+    curPitch: -0.02,
+    curRoll: 0,
+    nextPatrolAt: 1.4,
+    patrolStep: 0,
+    // Blink state
+    blinkStartAt: -10,
+    blinkDuration: 0.25,
+    nextBlinkAt: 2.1,
+    queuedSecondBlinkAt: 0,
+    lastHandledPokeAt: 0,
+  });
+
+  const extendKtx2 = useCallback(
     (loader: any) => {
       try {
         if (!sharedKtx2Loader) {
           sharedKtx2Loader = new KTX2Loader().setTranscoderPath(BASIS_TRANSCODER_URL).detectSupport(gl);
         }
         loader.setKTX2Loader(sharedKtx2Loader);
-      } catch {
-        // KTX2 optional when model uses standard embedded textures
-      }
+      } catch {}
     },
     [gl],
   );
 
   const gltf = useGLTF(LION_GLB_PATH, DRACO_DECODER_URL, true, extendKtx2);
-
   const clonedScene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
   const { actions } = useAnimations(gltf.animations, groupRef);
 
-  // Traverse scene: enable shadows, upgrade wet physical eyes/corneas, and apply PBR + SSS + fur Sheen
+  const corneaRotMatrix = useMemo(() => new THREE.Matrix4(), []);
+  const corneaEuler = useMemo(() => new THREE.Euler(0, 0, 0, "YXZ"), []);
+  const corneaPivotToOrigin = useMemo(() => new THREE.Matrix4().makeTranslation(-NECK_PIVOT.x, -NECK_PIVOT.y, -NECK_PIVOT.z), []);
+  const corneaOriginToPivot = useMemo(() => new THREE.Matrix4().makeTranslation(NECK_PIVOT.x, NECK_PIVOT.y, NECK_PIVOT.z), []);
+
   useEffect(() => {
     const disposables: THREE.Material[] = [];
+    const corneas: Array<{ mesh: THREE.Mesh; mat: THREE.MeshPhysicalMaterial }> = [];
 
     clonedScene.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
       child.castShadow = true;
       child.receiveShadow = true;
 
-      // Ensure uv1 exists so Three.js aoMap samples properly
       const geom = child.geometry as THREE.BufferGeometry;
       if (geom?.attributes?.uv && !geom.attributes.uv1) {
         geom.setAttribute("uv1", geom.attributes.uv);
@@ -334,7 +369,9 @@ function LionMacroModel() {
           depthWrite: false,
         });
         child.material = eyeMat;
+        child.matrixAutoUpdate = false;
         child.renderOrder = 2;
+        corneas.push({ mesh: child, mat: eyeMat });
         disposables.push(eyeMat);
         return;
       }
@@ -355,9 +392,8 @@ function LionMacroModel() {
           aoMapIntensity: 0.95,
           roughness: 0.88,
           metalness: 0.08,
-          envMapIntensity: 1.1,
-          // Velvet fur sheen + micro nose/whisker clearcoat
-          sheen: 0.86,
+          envMapIntensity: 1.12,
+          sheen: 0.88,
           sheenRoughness: 0.42,
           sheenColor: new THREE.Color("#f9bb5a"),
           clearcoat: 0.06,
@@ -367,30 +403,179 @@ function LionMacroModel() {
           depthWrite: true,
         });
 
-        // Warm golden Subsurface Scattering (SSS) light-wrap approximation in fragment shader
         furMat.onBeforeCompile = (shader) => {
+          shader.uniforms.uHeadYaw = liveUniforms.uHeadYaw;
+          shader.uniforms.uHeadPitch = liveUniforms.uHeadPitch;
+          shader.uniforms.uHeadRoll = liveUniforms.uHeadRoll;
+          shader.uniforms.uBreath = liveUniforms.uBreath;
+          shader.uniforms.uBlink = liveUniforms.uBlink;
+          shader.uniforms.uGaze = liveUniforms.uGaze;
+
+          // 1) Vertex shader: anatomical 3D cranial head turning around cervical neck pivot + chest breathing
+          shader.vertexShader = shader.vertexShader.replace(
+            "#include <common>",
+            /* glsl */ `
+              #include <common>
+              uniform float uHeadYaw;
+              uniform float uHeadPitch;
+              uniform float uHeadRoll;
+              uniform float uBreath;
+
+              mat3 lionEulerYXZ(float yaw, float pitch, float roll) {
+                float cy = cos(yaw), sy = sin(yaw);
+                float cx = cos(pitch), sx = sin(pitch);
+                float cz = cos(roll), sz = sin(roll);
+                mat3 ry = mat3(cy, 0.0, -sy,  0.0, 1.0, 0.0,  sy, 0.0, cy);
+                mat3 rx = mat3(1.0, 0.0, 0.0,  0.0, cx, sx,  0.0, -sx, cx);
+                mat3 rz = mat3(cz, sz, 0.0,  -sz, cz, 0.0,  0.0, 0.0, 1.0);
+                return ry * rx * rz;
+              }
+
+              float lionCranialWeight(vec2 uvCoord) {
+                vec2 ell = (uvCoord - vec2(0.5, 0.43)) / vec2(0.37, 0.39);
+                float d = length(ell);
+                float w = 1.0 - smoothstep(0.62, 1.22, d);
+                float chestAnchor = 1.0 - smoothstep(0.70, 0.96, uvCoord.y);
+                return w * chestAnchor;
+              }
+            `,
+          );
+
+          shader.vertexShader = shader.vertexShader.replace(
+            "#include <beginnormal_vertex>",
+            /* glsl */ `
+              #include <beginnormal_vertex>
+              float lionHeadW = lionCranialWeight(uv);
+              mat3 lionHeadRot = lionEulerYXZ(
+                uHeadYaw * lionHeadW,
+                uHeadPitch * lionHeadW,
+                uHeadRoll * lionHeadW
+              );
+              objectNormal = normalize(lionHeadRot * objectNormal);
+            `,
+          );
+
+          shader.vertexShader = shader.vertexShader.replace(
+            "#include <begin_vertex>",
+            /* glsl */ `
+              #include <begin_vertex>
+              vec3 lionNeckPivot = vec3(0.0, -0.06, -0.38);
+              transformed = lionNeckPivot + lionHeadRot * (transformed - lionNeckPivot);
+              float chestHeave = smoothstep(0.46, 0.86, uv.y) * (1.0 - smoothstep(0.86, 0.99, uv.y));
+              transformed.z += uBreath * 0.036 * chestHeave;
+              transformed.y += uBreath * 0.014 * (0.35 + 0.65 * lionHeadW);
+            `,
+          );
+
+          // 2) Fragment shader: photorealistic feline upper/lower eyelid blink + living iris gaze saccades + SSS
+          shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <common>",
+            /* glsl */ `
+              #include <common>
+              uniform float uBlink;
+              uniform vec2 uGaze;
+
+              vec2 computeLionEyeUv(vec2 rawUv, out float lashDarken, out float lidShadow) {
+                lashDarken = 0.0;
+                lidShadow = 0.0;
+                bool isLeft = rawUv.x < 0.5;
+                vec2 center = isLeft ? vec2(0.3890, 0.4076) : vec2(0.6110, 0.4076);
+                float tilt = isLeft ? 0.14 : -0.14;
+                vec2 radii = vec2(0.0325, 0.0248);
+
+                vec2 d = rawUv - center;
+                if (abs(d.x) > 0.048 || abs(d.y) > 0.042) return rawUv;
+
+                float ct = cos(tilt), st = sin(tilt);
+                vec2 dr = vec2(d.x * ct - d.y * st, d.x * st + d.y * ct);
+                vec2 p = dr / radii;
+                if (abs(p.x) >= 1.05) return rawUv;
+
+                float halfH = sqrt(max(0.0, 1.0 - p.x * p.x * 0.88));
+                if (abs(p.y) >= halfH * 1.05) return rawUv;
+
+                float closeAmt = clamp(uBlink, 0.0, 1.0);
+                float meetY = 0.36 * halfH;
+                float upperEdge = mix(-halfH * 1.03, meetY, closeAmt);
+                float lowerEdge = mix(halfH * 1.03, meetY, closeAmt);
+
+                if (p.y < upperEdge) {
+                  // Upper furry eyelid sweeps smoothly downward over the eyeball
+                  float distFromMargin = upperEdge - p.y;
+                  lashDarken = smoothstep(0.22, 0.0, distFromMargin) * (0.42 + 0.48 * closeAmt);
+                  float srcV = center.y - radii.y * (1.28 + distFromMargin * 0.38);
+                  return vec2(rawUv.x, srcV);
+                }
+                if (p.y > lowerEdge) {
+                  // Lower eyelid rises gently to meet upper lid
+                  float distFromMargin = p.y - lowerEdge;
+                  lashDarken = smoothstep(0.20, 0.0, distFromMargin) * (0.35 + 0.45 * closeAmt);
+                  float srcV = center.y + radii.y * (1.22 + distFromMargin * 0.34);
+                  return vec2(rawUv.x, srcV);
+                }
+
+                // Open eye slit: soft upper-lash shadow + living iris/pupil gaze shift
+                lidShadow = smoothstep(0.32, 0.0, p.y - upperEdge) * (0.14 + 0.48 * closeAmt);
+                float irisMask = 1.0 - smoothstep(0.38, 0.84, length(p));
+                return rawUv - uGaze * irisMask * vec2(0.0082, 0.0056);
+              }
+            `,
+          );
+
+          shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <map_fragment>",
+            /* glsl */ `
+              #ifdef USE_MAP
+                float lionLashDarken = 0.0;
+                float lionLidShadow = 0.0;
+                vec2 lionWarpedMapUv = computeLionEyeUv(vMapUv, lionLashDarken, lionLidShadow);
+                vec4 sampledDiffuseColor = texture2D( map, lionWarpedMapUv );
+                sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, vec3(0.025, 0.016, 0.012), clamp(lionLashDarken, 0.0, 0.92));
+                sampledDiffuseColor.rgb *= (1.0 - clamp(lionLidShadow, 0.0, 0.65));
+                diffuseColor *= sampledDiffuseColor;
+              #endif
+            `,
+          );
+
+          shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <normal_fragment_maps>",
+            shader.fragmentShader.includes("vNormalMapUv")
+              ? /* glsl */ `
+                float dummyLashN = 0.0;
+                float dummyShadowN = 0.0;
+                vec2 lionWarpedNormalUv = computeLionEyeUv(vNormalMapUv, dummyLashN, dummyShadowN);
+                #ifdef USE_NORMALMAP_TANGENTSPACE
+                  vec3 mapN = texture2D( normalMap, lionWarpedNormalUv ).xyz * 2.0 - 1.0;
+                  mapN.xy *= normalScale;
+                  normal = normalize( tbn * mapN );
+                #endif
+              `
+              : "#include <normal_fragment_maps>",
+          );
+
           shader.fragmentShader = shader.fragmentShader.replace(
             "#include <lights_fragment_end>",
             /* glsl */ `
               #include <lights_fragment_end>
               float sssRim = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.35);
-              reflectedLight.directDiffuse += vec3(0.42, 0.19, 0.03) * sssRim * 0.28;
+              reflectedLight.directDiffuse += vec3(0.44, 0.20, 0.03) * sssRim * 0.28;
             `,
           );
         };
-        furMat.customProgramCacheKey = () => "lion-fur-pbr-sss-v1";
 
+        furMat.customProgramCacheKey = () => "lion-guardian-pbr-turn-blink-v2";
         child.material = furMat;
         disposables.push(furMat);
       }
     });
 
+    corneaMeshesRef.current = corneas;
     return () => {
       for (const m of disposables) m.dispose();
     };
-  }, [clonedScene]);
+  }, [clonedScene, liveUniforms]);
 
-  // Play embedded .glb animation at slow organic cadence (timeScale = 0.55)
+  // Play embedded .glb idle clip slowly
   useEffect(() => {
     for (const action of Object.values(actions)) {
       if (!action) continue;
@@ -400,146 +585,300 @@ function LionMacroModel() {
     }
   }, [actions]);
 
-  // Micro-breathing sine waves + ultra-subtle mouse tracking via lerp
-  useFrame(({ clock }) => {
-    const g = groupRef.current;
-    if (!g) return;
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(0.05, rawDelta);
     const t = clock.getElapsedTime();
+    const st = patrolRef.current;
+    const ptr = pointerRef.current;
 
-    // Ensure any active mixer action maintains timeScale = 0.55
-    for (const action of Object.values(actions)) {
-      if (action && action.timeScale !== 0.55) action.timeScale = 0.55;
+    // 1) Trigger immediate natural blink if user clicked/tapped the Guardian Card
+    if (ptr.pokeBlinkAt > st.lastHandledPokeAt) {
+      st.lastHandledPokeAt = ptr.pokeBlinkAt;
+      st.blinkStartAt = t;
+      st.blinkDuration = 0.34; // calm protective acknowledgment blink
+      st.nextBlinkAt = t + 3.2 + Math.random() * 2.4;
     }
 
-    const breathY = Math.sin(t * 1.0) * 0.01;
-    const breathRotX = Math.cos(t * 1.0) * 0.007;
+    // 2) Autonomous Guardian Patrol vs Interactive Pointer Attention
+    const pointerRecentlyActive = ptr.hovering || performance.now() - ptr.lastMoveAt < 1800;
+    if (pointerRecentlyActive) {
+      st.targetYaw = THREE.MathUtils.clamp(ptr.x * 0.25, -0.26, 0.26);
+      st.targetPitch = THREE.MathUtils.clamp(-ptr.y * 0.1 - 0.02, -0.12, 0.09);
+      st.targetRoll = THREE.MathUtils.clamp(-ptr.x * 0.045, -0.05, 0.05);
+    } else if (t >= st.nextPatrolAt) {
+      // Cycle through lifelike guardian patrol poses: left watch -> direct -> right watch -> alert scan
+      const poses = [
+        { yaw: -0.23, pitch: -0.02, roll: -0.032 }, // Watching left (sidebar / entrance)
+        { yaw: 0.02, pitch: -0.045, roll: 0.0 },    // Regal direct gaze at owner
+        { yaw: 0.24, pitch: -0.025, roll: 0.032 },  // Watching right (sales chart & metrics)
+        { yaw: -0.12, pitch: 0.03, roll: -0.018 },  // Checking lower ledger / transactions
+        { yaw: 0.16, pitch: -0.06, roll: 0.022 },   // Alert proud chin-lift scan
+      ];
+      const prevYaw = st.targetYaw;
+      st.patrolStep = (st.patrolStep + 1 + Math.floor(Math.random() * 2)) % poses.length;
+      const chosen = poses[st.patrolStep];
+      st.targetYaw = chosen.yaw + (Math.random() - 0.5) * 0.04;
+      st.targetPitch = chosen.pitch + (Math.random() - 0.5) * 0.02;
+      st.targetRoll = chosen.roll;
+      st.nextPatrolAt = t + 2.7 + Math.random() * 2.3;
 
-    const targetYaw = mouseTarget.x * 0.038;
-    const targetPitch = -mouseTarget.y * 0.024;
+      // Real lions frequently blink right as they begin a larger head sweep
+      if (Math.abs(st.targetYaw - prevYaw) > 0.18 && t - st.blinkStartAt > 1.3 && Math.random() < 0.55) {
+        st.blinkStartAt = t + 0.04;
+        st.blinkDuration = 0.23;
+        st.nextBlinkAt = t + 3.0 + Math.random() * 2.8;
+      }
+    }
 
-    g.position.y = THREE.MathUtils.lerp(g.position.y, breathY, 0.08);
-    g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, breathRotX + targetPitch, 0.04);
-    g.rotation.y = THREE.MathUtils.lerp(g.rotation.y, targetYaw, 0.04);
+    // 3) Mammalian Blink Scheduler (single blink, occasional double blink, occasional slow calm blink)
+    if (st.queuedSecondBlinkAt > 0 && t >= st.queuedSecondBlinkAt) {
+      st.blinkStartAt = t;
+      st.blinkDuration = 0.21;
+      st.queuedSecondBlinkAt = 0;
+    } else if (t >= st.nextBlinkAt) {
+      st.blinkStartAt = t;
+      const roll = Math.random();
+      if (roll < 0.18) {
+        // Double blink
+        st.blinkDuration = 0.2;
+        st.queuedSecondBlinkAt = t + 0.29;
+        st.nextBlinkAt = t + 3.8 + Math.random() * 3.0;
+      } else if (roll < 0.38) {
+        // Slow regal protective blink
+        st.blinkDuration = 0.44;
+        st.nextBlinkAt = t + 4.0 + Math.random() * 2.8;
+      } else {
+        // Normal crisp blink
+        st.blinkDuration = 0.24;
+        st.nextBlinkAt = t + 2.9 + Math.random() * 3.1;
+      }
+    }
+
+    // Compute asymmetric mammalian blink curve: fast close (32% of duration), brief hold, smooth open (68%)
+    let blinkVal = 0;
+    const elapsedBlink = t - st.blinkStartAt;
+    if (elapsedBlink >= 0 && elapsedBlink <= st.blinkDuration) {
+      const p = elapsedBlink / st.blinkDuration;
+      if (p < 0.34) {
+        const k = p / 0.34;
+        blinkVal = k * k * (3 - 2 * k);
+      } else if (p < 0.44) {
+        blinkVal = 1.0;
+      } else {
+        const k = (p - 0.44) / 0.56;
+        blinkVal = 1.0 - (1.0 - Math.pow(1.0 - k, 2.2));
+      }
+    }
+    liveUniforms.uBlink.value = blinkVal;
+
+    // 4) Saccadic Eye-Lead: eyes dart quickly toward target BEFORE heavy head finishes turning
+    const desiredGazeX = THREE.MathUtils.clamp((st.targetYaw - st.curYaw * 0.35) * 3.4, -1.0, 1.0);
+    const desiredGazeY = THREE.MathUtils.clamp((st.targetPitch - st.curPitch * 0.35) * 3.2, -0.85, 0.85);
+    liveUniforms.uGaze.value.x = THREE.MathUtils.lerp(liveUniforms.uGaze.value.x, desiredGazeX, 1 - Math.exp(-dt * 14));
+    liveUniforms.uGaze.value.y = THREE.MathUtils.lerp(liveUniforms.uGaze.value.y, desiredGazeY, 1 - Math.exp(-dt * 14));
+
+    // 5) Critically-damped heavy feline head inertia (smooth natural acceleration & deceleration)
+    const stiffness = 6.5;
+    const damping = 4.6;
+    const accYaw = (st.targetYaw - st.curYaw) * stiffness - st.velYaw * damping;
+    const accPitch = (st.targetPitch - st.curPitch) * stiffness - st.velPitch * damping;
+    const accRoll = (st.targetRoll - st.curRoll) * stiffness - st.velRoll * damping;
+
+    st.velYaw += accYaw * dt;
+    st.velPitch += accPitch * dt;
+    st.velRoll += accRoll * dt;
+
+    st.curYaw += st.velYaw * dt;
+    st.curPitch += st.velPitch * dt;
+    st.curRoll += st.velRoll * dt;
+
+    // Organic breathing wave
+    const breathPhase = Math.sin(t * 1.15);
+    const breathNorm = breathPhase * 0.5 + 0.5;
+
+    liveUniforms.uHeadYaw.value = st.curYaw;
+    liveUniforms.uHeadPitch.value = st.curPitch + Math.cos(t * 1.15) * 0.008;
+    liveUniforms.uHeadRoll.value = st.curRoll;
+    liveUniforms.uBreath.value = breathNorm;
+
+    // 6) Sync 3D wet physical corneas with cranial rotation & hide reflection smoothly behind closed eyelids
+    corneaEuler.set(
+      liveUniforms.uHeadPitch.value * EYE_CRANIAL_WEIGHT,
+      liveUniforms.uHeadYaw.value * EYE_CRANIAL_WEIGHT,
+      liveUniforms.uHeadRoll.value * EYE_CRANIAL_WEIGHT,
+      "YXZ",
+    );
+    corneaRotMatrix.makeRotationFromEuler(corneaEuler);
+    corneaRotMatrix.premultiply(corneaOriginToPivot);
+    corneaRotMatrix.multiply(corneaPivotToOrigin);
+
+    const lidCover = THREE.MathUtils.smoothstep(blinkVal, 0.14, 0.62);
+    for (const { mesh, mat } of corneaMeshesRef.current) {
+      mesh.matrix.copy(corneaRotMatrix);
+      mesh.matrix.elements[13] += breathNorm * 0.014 * (0.35 + 0.65 * EYE_CRANIAL_WEIGHT);
+      mesh.matrixWorldNeedsUpdate = true;
+      mat.opacity = 0.25 * (1 - lidCover);
+    }
+
+    // Subtle whole-bust micro-sway
+    if (groupRef.current) {
+      groupRef.current.position.y = Math.sin(t * 1.15) * 0.008;
+    }
   });
 
   return (
-    <group ref={groupRef} position={[0, 0, 0]}>
+    <group ref={groupRef} position={[0, 0.02, 0]}>
       <primitive object={clonedScene} />
     </group>
   );
 }
 
-export function LionBackground() {
+/**
+ * Dedicated Guardian Lion 3D Card exclusively for Pahola Maza's Minimarket PH dashboard.
+ * Renders the hyperrealistic breathing, head-turning, blinking 3D golden lion inside its own glazed stage card.
+ */
+export function LionGuardianCard({ className = "" }: { className?: string }) {
   const { theme } = useSyncroTheme();
-  const { state: sidebarState, isMobile } = useSidebar();
+  const cardRef = useRef<HTMLDivElement>(null);
   const [docVisible, setDocVisible] = useState(true);
+  const [inView, setInView] = useState(true);
+
+  const pointerRef = useRef<PointerFocusState>({
+    x: 0,
+    y: 0,
+    hovering: false,
+    lastMoveAt: 0,
+    pokeBlinkAt: 0,
+  });
 
   const isExclusiveMinimarketPh = theme.id === "minimarket-ph" && isThemeAllowed(theme);
 
   useEffect(() => {
     if (!isExclusiveMinimarketPh) return;
-    ensurePointerTracking();
     const onVis = () => setDocVisible(!document.hidden);
     onVis();
     document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
+
+    const el = cardRef.current;
+    let io: IntersectionObserver | null = null;
+    if (el && typeof IntersectionObserver !== "undefined") {
+      io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { threshold: 0.05 });
+      io.observe(el);
+    }
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      io?.disconnect();
+    };
   }, [isExclusiveMinimarketPh]);
 
   if (!isExclusiveMinimarketPh) return null;
 
-  // Matches sidebar width dynamically on desktop while keeping the requested fixed inset layout
-  const desktopLeftOffset = !isMobile
-    ? sidebarState === "collapsed"
-      ? "calc(var(--sidebar-width-icon, 3rem) + 0.5rem)"
-      : "var(--sidebar-width, 16rem)"
-    : undefined;
+  const active = docVisible && inView;
 
   return (
     <div
-      aria-hidden="true"
-      style={desktopLeftOffset ? { left: desktopLeftOffset } : undefined}
-      className="fixed top-0 bottom-0 right-0 left-0 md:left-64 z-0 pointer-events-none select-none overflow-hidden"
+      ref={cardRef}
+      onPointerMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        pointerRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointerRef.current.y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+        pointerRef.current.hovering = true;
+        pointerRef.current.lastMoveAt = performance.now();
+      }}
+      onPointerLeave={() => {
+        pointerRef.current.hovering = false;
+      }}
+      onPointerDown={() => {
+        pointerRef.current.pokeBlinkAt = performance.now();
+      }}
+      style={{
+        background:
+          "radial-gradient(120% 120% at 50% 35%, #131836 0%, #090C1E 62%, #050714 100%)",
+        boxShadow:
+          "inset 0 0 0 1px rgba(246, 214, 115, 0.16), inset 0 2px 3px rgba(248, 237, 195, 0.08), 0 16px 36px -12px rgba(0, 4, 36, 0.72)",
+      }}
+      className={`group relative flex min-h-[340px] h-full w-full flex-col justify-between overflow-hidden rounded-[22px] select-none cursor-pointer ${className}`}
     >
-      {/* Subtle edge blending veil keeping center crystal-clear so the 3D lion glows through dashboard glass */}
+      {/* Top glazed porcelain specular highlight */}
+      <span className="pointer-events-none absolute left-6 top-1.5 z-20 h-1.5 w-24 rounded-full bg-white/15 blur-[1.5px]" />
+
+      {/* Top status badge & guardian shield */}
+      <div className="relative z-20 flex items-center justify-between px-4 pt-3.5 pointer-events-none">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F6D673]/25 bg-[#0B0E21]/75 px-2.5 py-1 text-[10px] font-bold tracking-wide text-[#F6D673] backdrop-blur-md">
+          <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+          GUARDIÁN PH · EN GUARDIA
+        </span>
+        <span className="flex size-8 items-center justify-center rounded-xl border border-[#F6D673]/20 bg-[#12162E]/80 text-[#F6D673] shadow-sm backdrop-blur-md">
+          <IconShieldCheck size={16} />
+        </span>
+      </div>
+
+      {/* 3D Living Lion Stage */}
+      <div className="absolute inset-0 z-10">
+        <Safe3DBoundary fallback={null}>
+          <Canvas
+            frameloop={active ? "always" : "never"}
+            shadows="soft"
+            dpr={[1, 1.75]}
+            camera={{ fov: 28, position: [0, 0.04, 4.95], near: 0.1, far: 30 }}
+            gl={{
+              alpha: true,
+              antialias: true,
+              powerPreference: "high-performance",
+              toneMapping: THREE.ACESFilmicToneMapping,
+              toneMappingExposure: 1.08,
+            }}
+          >
+            <GuardianPortraitCamera />
+            <SafeSunsetEnvironment />
+            <ChiaroscuroLightingRig />
+            <VolumetricGodRays />
+            <GoldenDustInstanced count={65} />
+
+            <Suspense fallback={null}>
+              <LivingGuardianLionModel pointerRef={pointerRef} />
+            </Suspense>
+
+            <ContactShadows
+              position={[0, -1.28, 0]}
+              opacity={0.5}
+              scale={4.8}
+              blur={2.6}
+              far={2.4}
+              color="#02030d"
+              frames={1}
+            />
+
+            <EffectComposer multisampling={0}>
+              <SMAA />
+              <Bloom intensity={0.24} luminanceThreshold={0.84} mipmapBlur />
+              <ChromaticAberration offset={CA_OFFSET} radialModulation modulationOffset={0.55} />
+              <Noise opacity={0.018} blendFunction={BlendFunction.SOFT_LIGHT} />
+              <Vignette darkness={0.62} offset={0.24} />
+            </EffectComposer>
+          </Canvas>
+        </Safe3DBoundary>
+      </div>
+
+      {/* Subtle bottom vignette & caption footer */}
       <div
-        className="absolute inset-0 z-10 pointer-events-none"
+        className="relative z-20 px-5 pb-4 pt-10 pointer-events-none"
         style={{
           background:
-            "radial-gradient(circle at 50% 45%, rgba(11, 14, 33, 0.04) 0%, rgba(11, 14, 33, 0.24) 64%, rgba(5, 7, 24, 0.84) 100%)",
+            "linear-gradient(to top, rgba(5, 7, 20, 0.92) 0%, rgba(5, 7, 20, 0.45) 55%, transparent 100%)",
         }}
-      />
-
-      <SunsetEnvBoundary fallback={null}>
-        <Canvas
-          frameloop={docVisible ? "always" : "never"}
-          shadows="soft"
-          dpr={[1, 1.6]}
-          camera={{ fov: 28, position: [0, 0.11, 3.65], near: 0.1, far: 30 }}
-          gl={{
-            alpha: true,
-            antialias: true,
-            powerPreference: "high-performance",
-            toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: 1.05,
-          }}
-        >
-          <MacroPortraitCamera />
-          <SafeSunsetEnvironment />
-          <ChiaroscuroLightingRig />
-          <VolumetricGodRays />
-          <GoldenDustInstanced count={110} />
-
-          <Suspense fallback={null}>
-            <LionMacroModel />
-          </Suspense>
-
-          <ContactShadows
-            position={[0, -1.26, 0]}
-            opacity={0.5}
-            scale={5.2}
-            blur={2.8}
-            far={2.4}
-            color="#02030d"
-            frames={1}
-          />
-
-          <EffectComposer enableNormalPass multisampling={0}>
-            <SMAA />
-            <SSAO
-              samples={11}
-              rings={4}
-              radius={0.12}
-              intensity={9}
-              luminanceInfluence={0.6}
-            />
-            <DepthOfField
-              focusDistance={0.011}
-              focalLength={0.024}
-              bokehScale={1.1}
-            />
-            <Bloom
-              intensity={0.25}
-              luminanceThreshold={0.85}
-              mipmapBlur
-            />
-            <ChromaticAberration
-              offset={CA_OFFSET}
-              radialModulation
-              modulationOffset={0.55}
-            />
-            <Noise
-              opacity={0.02}
-              blendFunction={BlendFunction.SOFT_LIGHT}
-            />
-            <Vignette
-              darkness={0.65}
-              offset={0.25}
-            />
-          </EffectComposer>
-        </Canvas>
-      </SunsetEnvBoundary>
+      >
+        <p className="text-xs font-bold tracking-tight text-[#FEF6F0]">
+          Custodiando Minimarket PH
+        </p>
+        <p className="text-[11px] text-[#A8A6BC]">
+          Vigilancia activa del negocio en tiempo real
+        </p>
+      </div>
     </div>
   );
 }
 
-export default LionBackground;
+export const LionBackground = LionGuardianCard;
+export default LionGuardianCard;
