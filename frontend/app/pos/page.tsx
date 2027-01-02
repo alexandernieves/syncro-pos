@@ -1734,6 +1734,29 @@ export default function POSPage() {
         ? roundCents(finalTotalWithIgtf - draftUsdAmount)
         : finalTotalWithIgtf);
 
+  const summaryPrimaryCur: CashCurrency =
+    tempCurrency ||
+    (changeCurrency && liveChangeDue > 0.001 ? changeCurrency : null) ||
+    (([...effectivePaymentsForSummary].reverse().find((x: any) => x?.currency) as any)?.currency as CashCurrency | undefined) ||
+    "USD";
+
+  const formatSummaryCurrency = (usdAmt: number, cur: CashCurrency, isChangeMode = false) => {
+    if (cur === "VES") {
+      return `Bs ${(usdAmt * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+    if (cur === "USD") return `$${usdAmt.toFixed(2)} USD`;
+    if (cur === "EUR") {
+      const v = isChangeMode ? cashChange(usdAmt * cashRates.EUR, "EUR") : fromUsd(usdAmt, "EUR", cashRates);
+      return formatMoney(v, "EUR");
+    }
+    const copVal = isChangeMode ? cashChange(usdAmt * cashRates.COP, "COP") : cashDue(fromUsd(usdAmt, "COP", cashRates), "COP");
+    return formatMoney(copVal, "COP");
+  };
+
+  const summarySecondaryCurs = branchCurrencyList.filter(
+    (c) => c !== summaryPrimaryCur && (c === "USD" || cashRates[c] > 0),
+  );
+
   const getRequiredAmountForSelection = (method: PosPaymentMethod | null, cur: CashCurrency | null) => {
     const resolvedCur: CashCurrency = cur ?? "USD";
     const baseUsd = addedPayments.length > 0
@@ -5009,22 +5032,93 @@ export default function POSPage() {
                     <span className="text-sm font-semibold tabular-nums">-${walletDeduction.toFixed(2)}</span>
                   </div>
                 )}
-                <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 space-y-1 mt-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-primary/90 tracking-tight">Monto total a pagar</span>
-                    {igtfAmount > 0 && (
-                      <span className="text-[10px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
-                        + IGTF
+                {liveChangeDue > 0.001 ? (
+                  <div className="p-3.5 rounded-xl bg-blue-500/8 border border-blue-500/25 space-y-2 mt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 tracking-tight">Cambio para el cliente</span>
+                      <span className="text-[10px] font-semibold text-muted-foreground tabular-nums">
+                        Total {formatSummaryCurrency(finalTotalWithIgtf, summaryPrimaryCur, false)}
                       </span>
+                    </div>
+                    <div className="text-2xl font-black tracking-tight text-blue-600 dark:text-blue-400 tabular-nums leading-none">
+                      {formatSummaryCurrency(liveChangeDue, summaryPrimaryCur, true)}
+                    </div>
+                    {summarySecondaryCurs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {summarySecondaryCurs.map((c) => (
+                          <span key={c} className="rounded-md bg-blue-500/12 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-300 tabular-nums">
+                            {formatSummaryCurrency(liveChangeDue, c, true)}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                    <span className="text-2xl font-black tracking-tight text-primary tabular-nums">${finalTotalWithIgtf.toFixed(2)}</span>
-                    <span className="text-base font-bold tracking-tight text-primary/80 tabular-nums">
-                      Bs {(finalTotalWithIgtf * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
+                ) : addedPayments.length > 0 && addedRemainingToPay <= 0.001 ? (
+                  <div className="p-3.5 rounded-xl bg-primary/8 border border-primary/25 space-y-1.5 mt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-primary tracking-tight">Monto total a pagar</span>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-primary bg-primary/15 px-2 py-0.5 rounded-full">
+                        <IconCircleCheckFilled size={12} /> Pago completado
+                      </span>
+                    </div>
+                    <div className="text-2xl font-black tracking-tight text-primary tabular-nums leading-none">
+                      {formatSummaryCurrency(finalTotalWithIgtf, summaryPrimaryCur, false)}
+                    </div>
+                    {summarySecondaryCurs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {summarySecondaryCurs.map((c) => (
+                          <span key={c} className="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary/85 tabular-nums">
+                            {formatSummaryCurrency(finalTotalWithIgtf, c, false)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
+                ) : tempCurrency || addedPayments.length > 0 || (isCustomTempAmount && draftUsdAmount > 0) ? (
+                  <div className="p-3.5 rounded-xl bg-amber-500/8 border border-amber-500/25 space-y-2 mt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 tracking-tight">Pendiente por cobrar</span>
+                      {livePendingUsd < finalTotalWithIgtf - 0.01 ? (
+                        <span className="text-[10px] font-semibold text-muted-foreground tabular-nums">
+                          Total {formatSummaryCurrency(finalTotalWithIgtf, summaryPrimaryCur, false)}
+                        </span>
+                      ) : igtfAmount > 0 ? (
+                        <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded-full">
+                          + IGTF
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-2xl font-black tracking-tight text-amber-500 tabular-nums leading-none">
+                      {formatSummaryCurrency(livePendingUsd, summaryPrimaryCur, false)}
+                    </div>
+                    {summarySecondaryCurs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {summarySecondaryCurs.map((c) => (
+                          <span key={c} className="rounded-md bg-amber-500/12 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                            {formatSummaryCurrency(livePendingUsd, c, false)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 space-y-1 mt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-primary/90 tracking-tight">Monto total a pagar</span>
+                      {igtfAmount > 0 && (
+                        <span className="text-[10px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+                          + IGTF
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                      <span className="text-2xl font-black tracking-tight text-primary tabular-nums">${finalTotalWithIgtf.toFixed(2)}</span>
+                      <span className="text-base font-bold tracking-tight text-primary/80 tabular-nums">
+                        Bs {(finalTotalWithIgtf * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -5075,32 +5169,6 @@ export default function POSPage() {
                     </span>
                   </div>
 
-                  {(() => {
-                    const primaryCur: CashCurrency =
-                      tempCurrency ||
-                      (changeCurrency && liveChangeDue > 0.001 ? changeCurrency : null) ||
-                      (([...effectivePaymentsForSummary].reverse().find((x: any) => x?.currency) as any)?.currency as CashCurrency | undefined) ||
-                      "USD";
-
-                    const formatAmountForCur = (usdAmt: number, cur: CashCurrency, isChangeMode = false) => {
-                      if (cur === "VES") {
-                        return `Bs ${(usdAmt * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-                      }
-                      if (cur === "USD") return `$${usdAmt.toFixed(2)} USD`;
-                      if (cur === "EUR") {
-                        const v = isChangeMode ? cashChange(usdAmt * cashRates.EUR, "EUR") : fromUsd(usdAmt, "EUR", cashRates);
-                        return formatMoney(v, "EUR");
-                      }
-                      const copVal = isChangeMode ? cashChange(usdAmt * cashRates.COP, "COP") : cashDue(fromUsd(usdAmt, "COP", cashRates), "COP");
-                      return formatMoney(copVal, "COP");
-                    };
-
-                    const secondaryCurs = branchCurrencyList.filter(
-                      (c) => c !== primaryCur && (c === "USD" || cashRates[c] > 0),
-                    );
-
-                    return (
-                      <>
                   {/* Payment Entry Form: Keep visible in place when single payment accepted; show split picker only for mixto */}
                   {((addedRemainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm)) || (addedPayments.length === 1 && !showSplitPaymentForm)) && (
                     <>
@@ -5357,22 +5425,6 @@ export default function POSPage() {
                                   <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
                                     Ahora elige la moneda en que paga (clic o teclas 1–4)
                                   </div>
-                                ) : liveChangeDue > 0.001 ? (
-                                  <div className="rounded-xl bg-blue-500/5 border border-blue-500/20 px-3.5 py-2.5 flex flex-col items-center gap-1.5 text-center">
-                                    <span className="text-[11px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
-                                    <span className="text-xl font-extrabold text-blue-600 tabular-nums tracking-tight leading-none">
-                                      {formatAmountForCur(liveChangeDue, primaryCur, true)}
-                                    </span>
-                                    {secondaryCurs.length > 0 && (
-                                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
-                                        {secondaryCurs.map((c) => (
-                                          <span key={c} className="rounded-md bg-blue-500/10 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-400 tabular-nums">
-                                            {formatAmountForCur(liveChangeDue, c, true)}
-                                          </span>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
                                 ) : addedPayments.length > 0 && addedRemainingToPay <= 0.001 ? (
                                   <div className="rounded-xl bg-primary/8 border border-primary/25 px-3.5 py-2.5 flex items-center justify-center gap-2.5">
                                     <div className="size-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-sm shrink-0">
@@ -5394,9 +5446,6 @@ export default function POSPage() {
                                     {previewCurrency === "VES"
                                       ? `Equivale a $${draftUsdAmount.toFixed(2)} USD`
                                       : `Equivale a Bs ${(draftUsdAmount * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                                    {livePendingUsd > 0.001 && (addedPayments.length > 0 || (isCustomTempAmount && draftUsdAmount < finalTotalWithIgtf))
-                                      ? ` · Resta ${formatAmountForCur(livePendingUsd, primaryCur, false)}`
-                                      : ""}
                                   </p>
                                 ) : null}
                               </div>
@@ -5629,9 +5678,6 @@ export default function POSPage() {
                       </label>
                     )}
                   </div>
-                      </>
-                    );
-                  })()}
 
                   {/* SyncroCredit activation: credit chip selector + compact generate button */}
                   {(tempPaymentMethod === 'CREDIT' || addedPayments.some((p: any) => p.method === 'CREDIT')) && selectedClientId !== "consumidor-final" && !selectedClient?.hasAccount && (
