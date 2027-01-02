@@ -2353,6 +2353,10 @@ export default function POSPage() {
   };
 
   const selectPaymentCurrency = (cur: CashCurrency) => {
+    if (!tempPaymentMethod) {
+      toast.warning("Elige el método de pago");
+      return;
+    }
     if (addedPayments.length === 1 && addedRemainingToPay <= 0.001) {
       setAddedPayments([]);
       setShowSplitPaymentForm(false);
@@ -5327,7 +5331,8 @@ export default function POSPage() {
                                           "relative flex-1 flex items-center gap-3.5 rounded-xl px-4 py-3.5 min-h-[72px] text-left transition-colors",
                                           active
                                             ? "border border-primary/75 bg-primary/[0.08] text-primary"
-                                            : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50"
+                                            : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
+                                          !tempPaymentMethod && "opacity-65"
                                         )}
                                       >
                                         <span className={cn(
@@ -5385,12 +5390,29 @@ export default function POSPage() {
                                   <Input
                                     ref={paymentAmountInputRef}
                                     type="number"
+                                    readOnly={!tempPaymentMethod || !tempCurrency}
                                     className={cn(
                                       "h-16 pr-28 rounded-xl bg-card text-2xl font-extrabold border-border/80 tracking-tight tabular-nums shadow-none focus-visible:ring-0 focus-visible:border-primary",
-                                      previewCurrency === "COP" ? "pl-14" : previewCurrency === "VES" ? "pl-11" : "pl-9"
+                                      previewCurrency === "COP" ? "pl-14" : previewCurrency === "VES" ? "pl-11" : "pl-9",
+                                      (!tempPaymentMethod || !tempCurrency) && "opacity-65 cursor-not-allowed"
                                     )}
                                     value={tempAmount}
+                                    onClick={() => {
+                                      if (!tempPaymentMethod) {
+                                        toast.warning("Elige el método de pago");
+                                      } else if (!tempCurrency) {
+                                        toast.warning("Elige la moneda en que paga");
+                                      }
+                                    }}
                                     onChange={(e) => {
+                                      if (!tempPaymentMethod) {
+                                        toast.warning("Elige el método de pago");
+                                        return;
+                                      }
+                                      if (!tempCurrency) {
+                                        toast.warning("Elige la moneda en que paga");
+                                        return;
+                                      }
                                       if (addedPayments.length === 1 && addedRemainingToPay <= 0.001) {
                                         setAddedPayments([]);
                                         setShowSplitPaymentForm(false);
@@ -5399,7 +5421,11 @@ export default function POSPage() {
                                       setTempAmount(e.target.value);
                                     }}
                                     placeholder="0.00"
-                                    onFocus={(e) => e.target.select()}
+                                    onFocus={(e) => {
+                                      if (tempPaymentMethod && tempCurrency) {
+                                        e.target.select();
+                                      }
+                                    }}
                                   />
                                   <button
                                     ref={addPaymentBtnRef}
@@ -5427,11 +5453,7 @@ export default function POSPage() {
                                   </div>
                                 )}
 
-                                {!tempPaymentMethod ? (
-                                  <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
-                                    1. Elige método (izquierda o 1–4) · 2. Elige moneda (1–4)
-                                  </div>
-                                ) : !tempCurrency && liveChangeDue <= 0.001 && addedPayments.length === 0 ? (
+                                {tempPaymentMethod && !tempCurrency && liveChangeDue <= 0.001 && addedPayments.length === 0 ? (
                                   <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
                                     Ahora elige la moneda en que paga (clic o teclas 1–4)
                                   </div>
@@ -5451,7 +5473,7 @@ export default function POSPage() {
                                       )}
                                     </div>
                                   </div>
-                                ) : draftUsdAmount > 0 ? (
+                                ) : tempCurrency && draftUsdAmount > 0 ? (
                                   <p className="text-xs font-semibold text-muted-foreground tabular-nums px-0.5">
                                     {previewCurrency === "VES"
                                       ? `Equivale a $${draftUsdAmount.toFixed(2)} USD`
