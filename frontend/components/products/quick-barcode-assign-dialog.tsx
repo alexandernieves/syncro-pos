@@ -10,6 +10,7 @@ import {
   IconEraser,
   IconLoader2,
   IconPackage,
+  IconPackageImport,
   IconPlayerSkipForward,
   IconSearch,
   IconX,
@@ -87,8 +88,8 @@ function canManageAllBarcodes(): boolean {
 }
 
 /**
- * Hands-free continuous barcode assignment dialog for catalogs with 1,000+ products.
- * Displays one un-barcoded product at a time; scanning a barcode saves it immediately,
+ * Hands-free continuous barcode assignment & physical stock reconciliation dialog.
+ * Displays one product at a time; scanning a barcode saves it immediately,
  * optionally prompts for real physical stock count, and advances to the next product.
  */
 export function QuickBarcodeAssignDialog({
@@ -97,6 +98,7 @@ export function QuickBarcodeAssignDialog({
   products,
   branchId,
   defaultAdjustStock = false,
+  onSwitchToReceive,
   onAssigned,
   onUnassigned,
   onStockAdjusted,
@@ -107,14 +109,17 @@ export function QuickBarcodeAssignDialog({
   products: QuickBarcodeProduct[];
   branchId?: string;
   defaultAdjustStock?: boolean;
+  onSwitchToReceive?: () => void;
   onAssigned: (productId: string, variantId: string, code: string) => void;
   onUnassigned: (productId: string, variantId: string, code: string) => void;
   onStockAdjusted?: (productId: string, variantId: string, stock: number) => void;
   onClearedAll?: () => void;
 }) {
+  const [scopeFilter, setScopeFilter] = useState<"missing" | "all">("missing");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [adjustStock, setAdjustStock] = useState<boolean>(defaultAdjustStock);
   const [skippedIds, setSkippedIds] = useState<string[]>([]);
+  const [countedInSessionIds, setCountedInSessionIds] = useState<string[]>([]);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
@@ -133,29 +138,37 @@ export function QuickBarcodeAssignDialog({
   const stockRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const validProducts = useMemo(() => products.filter((p) => p.variants?.length > 0), [products]);
+
   const missingProducts = useMemo(
-    () => products.filter((p) => p.variants?.length > 0 && !hasAnyBarcode(p.variants[0])),
-    [products],
+    () => validProducts.filter((p) => !hasAnyBarcode(p.variants[0])),
+    [validProducts],
   );
 
   const barcodedCount = useMemo(
-    () => products.filter((p) => p.variants?.some((v) => hasAnyBarcode(v))).length,
-    [products],
+    () => validProducts.filter((p) => p.variants.some((v) => hasAnyBarcode(v))).length,
+    [validProducts],
   );
+
+  const scopedProducts = useMemo(() => {
+    if (scopeFilter === "missing") return missingProducts;
+    const countedSet = new Set(countedInSessionIds);
+    return validProducts.filter((p) => !countedSet.has(p.id) || p.id === pinnedId);
+  }, [scopeFilter, missingProducts, validProducts, countedInSessionIds, pinnedId]);
 
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const p of missingProducts) {
+    for (const p of scopedProducts) {
       const name = p.category?.name?.trim() || "Sin categoría";
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-  }, [missingProducts]);
+  }, [scopedProducts]);
 
   const queue = useMemo(() => {
     const filtered = categoryFilter === "all"
-      ? missingProducts
-      : missingProducts.filter((p) => (p.category?.name?.trim() || "Sin categoría") === categoryFilter);
+      ? scopedProducts
+      : scopedProducts.filter((p) => (p.category?.name?.trim() || "Sin categoría") === categoryFilter);
 
     const skippedOrder = new Map(skippedIds.map((id, idx) => [id, idx]));
     return [...filtered].sort((a, b) => {
@@ -168,7 +181,7 @@ export function QuickBarcodeAssignDialog({
       if (sb === undefined) return 1;
       return sa - sb;
     });
-  }, [missingProducts, categoryFilter, skippedIds, pinnedId]);
+  }, [scopedProducts, categoryFilter, skippedIds, pinnedId]);
 
   const pendingProduct = useMemo(
     () => (pendingStockStep ? products.find((p) => p.id === pendingStockStep.productId) ?? null : null),
@@ -180,18 +193,22 @@ export function QuickBarcodeAssignDialog({
     ? current?.variants?.find((v) => v.id === pendingStockStep.variantId) ?? current?.variants?.[0] ?? null
     : current?.variants?.[0] ?? null;
 
+  const currentHasCode = hasAnyBarcode(currentVariant ?? undefined);
+  const showDirectStockForm = !!pendingStockStep || (adjustStock && currentHasCode);
+
   const pickerMatches = useMemo(() => {
     const q = norm(pickerQuery.trim());
-    const base = missingProducts;
+    const base = scopeFilter === "missing" ? missingProducts : validProducts;
     if (!q) return base.slice(0, 25);
     const words = q.split(/\s+/).filter(Boolean);
     return base
       .filter((p) => {
-        const hay = norm(`${p.name} ${p.category?.name ?? ""} ${p.variants[0]?.sku ?? ""}`);
+        const v = p.variants[0];
+        const hay = norm(`${p.name} ${p.category?.name ?? ""} ${v?.sku ?? ""} ${v?.barcode ?? ""} ${(v?.secondaryBarcodes ?? []).join(" ")}`);
         return words.every((w) => hay.includes(w));
       })
       .slice(0, 25);
-  }, [missingProducts, pickerQuery]);
+  }, [scopeFilter, missingProducts, validProducts, pickerQuery]);
 
   const activeBranchId =
     branchId || (typeof window !== "undefined" ? localStorage.getItem("currentBranchId") || "" : "");
@@ -199,7 +216,7 @@ export function QuickBarcodeAssignDialog({
   const focusMainField = () => {
     requestAnimationFrame(() => {
       if (pickerOpen || clearConfirmOpen) return;
-      if (pendingStockStep) {
+      if (showDirectStockForm) {
         stockRef.current?.focus();
         stockRef.current?.select();
       } else {
@@ -213,9 +230,11 @@ export function QuickBarcodeAssignDialog({
       setBanner(null);
       setScanInput("");
       setPendingStockStep(null);
+      setCountedInSessionIds([]);
       setAdjustStock(defaultAdjustStock);
+      setScopeFilter(missingProducts.length > 0 ? "missing" : "all");
       setAllowClear(canManageAllBarcodes());
-      setTimeout(() => scanRef.current?.focus(), 60);
+      setTimeout(() => focusMainField(), 60);
     } else {
       setPickerOpen(false);
       setPickerQuery("");
@@ -224,6 +243,7 @@ export function QuickBarcodeAssignDialog({
       setClearConfirmOpen(false);
       setClearConfirmText("");
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultAdjustStock]);
 
   useEffect(() => {
@@ -234,7 +254,8 @@ export function QuickBarcodeAssignDialog({
 
   useEffect(() => {
     if (open && !pickerOpen && !clearConfirmOpen) focusMainField();
-  }, [open, current?.id, pickerOpen, pendingStockStep, clearConfirmOpen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, current?.id, pickerOpen, pendingStockStep, clearConfirmOpen, showDirectStockForm]);
 
   const submitBarcode = async (raw: string) => {
     const code = raw.trim();
@@ -321,9 +342,18 @@ export function QuickBarcodeAssignDialog({
   };
 
   const submitStockAdjustment = async (skipStock = false) => {
-    if (!pendingStockStep || saving) return;
+    const targetProduct = pendingProduct ?? current;
+    const targetVariant = currentVariant;
+    if (!targetProduct || !targetVariant || saving) return;
+
+    const codeLabel = pendingStockStep?.code || targetVariant.barcode || "";
     if (skipStock) {
-      setBanner({ kind: "ok", text: `Código ${pendingStockStep.code} guardado para ${pendingStockStep.productName}.` });
+      setCountedInSessionIds((prev) => (prev.includes(targetProduct.id) ? prev : [...prev, targetProduct.id]));
+      setPinnedId((prev) => (prev === targetProduct.id ? null : prev));
+      setBanner({
+        kind: "ok",
+        text: codeLabel ? `Código ${codeLabel} guardado para ${targetProduct.name}.` : `${targetProduct.name} confirmado.`,
+      });
       setPendingStockStep(null);
       return;
     }
@@ -342,15 +372,19 @@ export function QuickBarcodeAssignDialog({
       return;
     }
 
-    const step = pendingStockStep;
-    const payload = { branchId: activeBranchId, items: [{ variantId: step.variantId, quantity: qty }] };
+    const payload = { branchId: activeBranchId, items: [{ variantId: targetVariant.id, quantity: qty }] };
 
     const completeOffline = async () => {
       await enqueueOfflineAction("INVENTORY_RECONCILE", payload);
-      await applyLocalStockChanges([{ variantId: step.variantId, mode: "set", quantity: qty }]);
-      onStockAdjusted?.(step.productId, step.variantId, qty);
+      await applyLocalStockChanges([{ variantId: targetVariant.id, mode: "set", quantity: qty }]);
+      onStockAdjusted?.(targetProduct.id, targetVariant.id, qty);
+      setCountedInSessionIds((prev) => (prev.includes(targetProduct.id) ? prev : [...prev, targetProduct.id]));
+      setPinnedId((prev) => (prev === targetProduct.id ? null : prev));
       playUiSound("slide-confirm");
-      setBanner({ kind: "ok", text: `${step.productName} → ${step.code} · Stock: ${qty} (offline)` });
+      setBanner({
+        kind: "ok",
+        text: `${targetProduct.name}${codeLabel ? ` → ${codeLabel}` : ""} · Stock: ${qty} (offline)`,
+      });
       setPendingStockStep(null);
     };
 
@@ -372,10 +406,15 @@ export function QuickBarcodeAssignDialog({
         setBanner({ kind: "err", text: data?.message || "No se pudo guardar el stock." });
         return;
       }
-      await applyLocalStockChanges([{ variantId: step.variantId, mode: "set", quantity: qty }]);
-      onStockAdjusted?.(step.productId, step.variantId, qty);
+      await applyLocalStockChanges([{ variantId: targetVariant.id, mode: "set", quantity: qty }]);
+      onStockAdjusted?.(targetProduct.id, targetVariant.id, qty);
+      setCountedInSessionIds((prev) => (prev.includes(targetProduct.id) ? prev : [...prev, targetProduct.id]));
+      setPinnedId((prev) => (prev === targetProduct.id ? null : prev));
       playUiSound("slide-confirm");
-      setBanner({ kind: "ok", text: `${step.productName} → ${step.code} · Stock real: ${qty}` });
+      setBanner({
+        kind: "ok",
+        text: `${targetProduct.name}${codeLabel ? ` → ${codeLabel}` : ""} · Stock real: ${qty}`,
+      });
       setPendingStockStep(null);
     } catch {
       await completeOffline();
@@ -414,6 +453,7 @@ export function QuickBarcodeAssignDialog({
         if (!res.ok) throw new Error("No se pudo deshacer");
       }
       onUnassigned(last.productId, last.variantId, last.code);
+      setCountedInSessionIds((prev) => prev.filter((id) => id !== last.productId));
       setPendingStockStep(null);
       setPinnedId(last.productId);
       setHistory((prev) => prev.slice(1));
@@ -444,8 +484,10 @@ export function QuickBarcodeAssignDialog({
       onClearedAll?.();
       setHistory([]);
       setSkippedIds([]);
+      setCountedInSessionIds([]);
       setPinnedId(null);
       setPendingStockStep(null);
+      setScopeFilter("missing");
       setClearConfirmOpen(false);
       setClearConfirmText("");
       playUiSound("slide-confirm");
@@ -478,7 +520,7 @@ export function QuickBarcodeAssignDialog({
               <div>
                 <DialogTitle className="flex items-center gap-2 text-xl font-bold">
                   <IconBarcode className="size-6 text-primary" />
-                  {adjustStock ? "Pistoleo guiado (código + stock)" : "Pistoleo rápido sin teclado"}
+                  {adjustStock ? "Guiado + código (código y ajuste de stock)" : "Pistoleo rápido sin teclado"}
                 </DialogTitle>
                 <DialogDescription className="mt-1">
                   {adjustStock
@@ -497,9 +539,60 @@ export function QuickBarcodeAssignDialog({
             </div>
           </DialogHeader>
 
+          {onSwitchToReceive && (
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 shrink-0">
+              <button
+                type="button"
+                onClick={onSwitchToReceive}
+                className="flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-bold text-muted-foreground transition-all hover:text-foreground"
+              >
+                <IconPackageImport size={15} />
+                Sumar entrada
+              </button>
+              <button
+                type="button"
+                className="flex items-center justify-center gap-1.5 rounded-lg bg-background py-2 px-3 text-xs font-bold text-primary shadow-xs"
+              >
+                <IconBarcode size={15} />
+                Guiado + código
+              </button>
+            </div>
+          )}
+
           {/* Controls row */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
             <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs font-semibold">
+                <button
+                  type="button"
+                  disabled={!!pendingStockStep}
+                  onClick={() => {
+                    setScopeFilter("missing");
+                    focusMainField();
+                  }}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 transition-colors",
+                    scopeFilter === "missing" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  Sin código ({missingProducts.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={!!pendingStockStep}
+                  onClick={() => {
+                    setScopeFilter("all");
+                    focusMainField();
+                  }}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 transition-colors",
+                    scopeFilter === "all" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  Todos ({validProducts.length})
+                </button>
+              </div>
+
               <Select
                 value={categoryFilter}
                 onValueChange={(v) => {
@@ -508,11 +601,11 @@ export function QuickBarcodeAssignDialog({
                 }}
                 disabled={!!pendingStockStep}
               >
-                <SelectTrigger className="h-9 w-full sm:w-[220px] text-xs font-medium">
+                <SelectTrigger className="h-9 w-full sm:w-[200px] text-xs font-medium">
                   <SelectValue placeholder="Filtrar por categoría" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Todas las categorías ({missingProducts.length})</SelectItem>
+                  <SelectItem value="all">Todas ({scopedProducts.length})</SelectItem>
                   {categories.map(([cat, count]) => (
                     <SelectItem key={cat} value={cat}>{cat} ({count})</SelectItem>
                   ))}
@@ -539,7 +632,7 @@ export function QuickBarcodeAssignDialog({
                   <IconArrowBackUp size={15} /> Deshacer último
                 </Button>
               )}
-              {missingProducts.length > 1 && !pendingStockStep && (
+              {scopedProducts.length > 1 && !pendingStockStep && (
                 <Button
                   type="button"
                   variant={pickerOpen ? "secondary" : "outline"}
@@ -547,7 +640,7 @@ export function QuickBarcodeAssignDialog({
                   className="h-9 gap-1.5 text-xs"
                   onClick={() => {
                     setPickerOpen((v) => !v);
-                    setTimeout(() => (pickerOpen ? scanRef.current?.focus() : searchRef.current?.focus()), 40);
+                    setTimeout(() => (pickerOpen ? focusMainField() : searchRef.current?.focus()), 40);
                   }}
                 >
                   <IconSearch size={15} /> {pickerOpen ? "Cerrar" : "Elegir otro"}
@@ -580,7 +673,7 @@ export function QuickBarcodeAssignDialog({
                   ref={searchRef}
                   value={pickerQuery}
                   onChange={(e) => setPickerQuery(e.target.value)}
-                  placeholder="Escribe 2-3 letras del producto que tienes en la mano..."
+                  placeholder="Escanea o escribe 2-3 letras del producto que tienes en la mano..."
                   className="pl-9 pr-8 h-9 text-sm"
                 />
                 {pickerQuery && (
@@ -595,7 +688,7 @@ export function QuickBarcodeAssignDialog({
               </div>
               <div className="max-h-44 overflow-y-auto divide-y rounded-lg border bg-card">
                 {pickerMatches.length === 0 ? (
-                  <p className="p-3 text-center text-xs text-muted-foreground">Sin coincidencias pendientes de código</p>
+                  <p className="p-3 text-center text-xs text-muted-foreground">Sin coincidencias</p>
                 ) : (
                   pickerMatches.map((p) => (
                     <button
@@ -603,16 +696,20 @@ export function QuickBarcodeAssignDialog({
                       type="button"
                       onClick={() => {
                         setPinnedId(p.id);
+                        setCountedInSessionIds((prev) => prev.filter((id) => id !== p.id));
                         setSkippedIds((prev) => prev.filter((id) => id !== p.id));
                         setPickerOpen(false);
                         setPickerQuery("");
-                        setTimeout(() => scanRef.current?.focus(), 40);
+                        setTimeout(() => focusMainField(), 40);
                       }}
                       className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-accent transition-colors"
                     >
                       <div className="min-w-0">
                         <p className="truncate font-semibold">{p.name}</p>
-                        <p className="text-[11px] text-muted-foreground">{p.category?.name || "General"} · SKU {p.variants[0]?.sku || "—"}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {p.category?.name || "General"} · SKU {p.variants[0]?.sku || "—"}
+                          {p.variants[0]?.barcode ? ` · Cód. ${p.variants[0].barcode}` : ""}
+                        </p>
                       </div>
                       <span className="shrink-0 font-bold text-primary tabular-nums">${Number(p.variants[0]?.price || 0).toFixed(2)}</span>
                     </button>
@@ -656,9 +753,9 @@ export function QuickBarcodeAssignDialog({
                     {currentVariant.sku && (
                       <span className="text-xs text-muted-foreground font-mono">SKU: {currentVariant.sku}</span>
                     )}
-                    {pendingStockStep && (
+                    {(pendingStockStep?.code || currentVariant.barcode) && (
                       <Badge className="bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 font-mono text-[11px]">
-                        Código: {pendingStockStep.code}
+                        Código: {pendingStockStep?.code || currentVariant.barcode}
                       </Badge>
                     )}
                   </div>
@@ -672,7 +769,7 @@ export function QuickBarcodeAssignDialog({
                 </div>
               </div>
 
-              {pendingStockStep ? (
+              {showDirectStockForm ? (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -682,7 +779,7 @@ export function QuickBarcodeAssignDialog({
                 >
                   <Label className="flex items-center gap-2 text-xs font-bold text-primary">
                     <IconClipboardCheck size={15} />
-                    Paso 2: Escribe el stock físico real y presiona Enter
+                    {pendingStockStep ? "Paso 2: Escribe el stock físico real y presiona Enter" : "Escribe el stock físico real contado y presiona Enter"}
                   </Label>
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
@@ -759,15 +856,24 @@ export function QuickBarcodeAssignDialog({
               </div>
               <h3 className="text-lg font-bold">¡Todo listo en esta vista!</h3>
               <p className="max-w-sm text-sm text-muted-foreground">
-                {categoryFilter === "all"
-                  ? "Todos tus productos ya tienen un código de barras asignado."
-                  : `Todos los productos de "${categoryFilter}" ya tienen código asignado.`}
+                {scopeFilter === "missing"
+                  ? categoryFilter === "all"
+                    ? "Todos tus productos ya tienen un código de barras asignado."
+                    : `Todos los productos de "${categoryFilter}" ya tienen código asignado.`
+                  : "Ya revisaste el stock de todos los productos de esta lista."}
               </p>
-              {categoryFilter !== "all" && (
-                <Button type="button" variant="outline" size="sm" onClick={() => setCategoryFilter("all")}>
-                  Ver todas las categorías ({missingProducts.length})
-                </Button>
-              )}
+              <div className="flex flex-wrap justify-center gap-2">
+                {categoryFilter !== "all" && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setCategoryFilter("all")}>
+                    Ver todas las categorías
+                  </Button>
+                )}
+                {scopeFilter === "missing" && validProducts.length > 0 && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setScopeFilter("all")}>
+                    Contar stock de todos ({validProducts.length})
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </DialogContent>
