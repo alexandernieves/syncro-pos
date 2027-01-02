@@ -5033,20 +5033,20 @@ export default function POSPage() {
                   </div>
                 )}
                 {liveChangeDue > 0.001 ? (
-                  <div className="p-3.5 rounded-xl bg-blue-500/8 border border-blue-500/25 space-y-2 mt-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 tracking-tight">Cambio para el cliente</span>
+                  <div className="p-4 rounded-xl bg-blue-500/8 border border-blue-500/25 flex flex-col items-center text-center space-y-2.5 mt-1">
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <span className="text-xs font-bold text-blue-600 dark:text-blue-400 tracking-tight">Cambio para el cliente</span>
                       <span className="text-[10px] font-semibold text-muted-foreground tabular-nums">
-                        Total {formatSummaryCurrency(finalTotalWithIgtf, summaryPrimaryCur, false)}
+                        · Total {formatSummaryCurrency(finalTotalWithIgtf, summaryPrimaryCur, false)}
                       </span>
                     </div>
-                    <div className="text-2xl font-black tracking-tight text-blue-600 dark:text-blue-400 tabular-nums leading-none">
+                    <div className="no-type-scale text-[30px] font-black tracking-tight text-blue-600 dark:text-blue-400 tabular-nums leading-none">
                       {formatSummaryCurrency(liveChangeDue, summaryPrimaryCur, true)}
                     </div>
                     {summarySecondaryCurs.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
                         {summarySecondaryCurs.map((c) => (
-                          <span key={c} className="rounded-md bg-blue-500/12 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-300 tabular-nums">
+                          <span key={c} className="rounded-md bg-blue-500/12 px-2.5 py-1 text-xs font-bold text-blue-700 dark:text-blue-300 tabular-nums">
                             {formatSummaryCurrency(liveChangeDue, c, true)}
                           </span>
                         ))}
@@ -5054,20 +5054,20 @@ export default function POSPage() {
                     )}
                   </div>
                 ) : addedPayments.length > 0 && addedRemainingToPay <= 0.001 ? (
-                  <div className="p-3.5 rounded-xl bg-primary/8 border border-primary/25 space-y-1.5 mt-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-primary tracking-tight">Monto total a pagar</span>
+                  <div className="p-4 rounded-xl bg-primary/8 border border-primary/25 flex flex-col items-center text-center space-y-2.5 mt-1">
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <span className="text-xs font-bold text-primary tracking-tight">Monto total a pagar</span>
                       <span className="inline-flex items-center gap-1 text-[10px] font-bold text-primary bg-primary/15 px-2 py-0.5 rounded-full">
                         <IconCircleCheckFilled size={12} /> Pago completado
                       </span>
                     </div>
-                    <div className="text-2xl font-black tracking-tight text-primary tabular-nums leading-none">
+                    <div className="no-type-scale text-[30px] font-black tracking-tight text-primary tabular-nums leading-none">
                       {formatSummaryCurrency(finalTotalWithIgtf, summaryPrimaryCur, false)}
                     </div>
                     {summarySecondaryCurs.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
                         {summarySecondaryCurs.map((c) => (
-                          <span key={c} className="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary/85 tabular-nums">
+                          <span key={c} className="rounded-md bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary/85 tabular-nums">
                             {formatSummaryCurrency(finalTotalWithIgtf, c, false)}
                           </span>
                         ))}
@@ -5075,12 +5075,12 @@ export default function POSPage() {
                     )}
                   </div>
                 ) : tempCurrency || addedPayments.length > 0 || (isCustomTempAmount && draftUsdAmount > 0) ? (
-                  <div className="p-3.5 rounded-xl bg-amber-500/8 border border-amber-500/25 space-y-2 mt-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 tracking-tight">Pendiente por cobrar</span>
+                  <div className="p-4 rounded-xl bg-amber-500/8 border border-amber-500/25 flex flex-col items-center text-center space-y-2.5 mt-1">
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <span className="text-xs font-bold text-amber-600 dark:text-amber-400 tracking-tight">Pendiente por cobrar</span>
                       {livePendingUsd < finalTotalWithIgtf - 0.01 ? (
                         <span className="text-[10px] font-semibold text-muted-foreground tabular-nums">
-                          Total {formatSummaryCurrency(finalTotalWithIgtf, summaryPrimaryCur, false)}
+                          · Total {formatSummaryCurrency(finalTotalWithIgtf, summaryPrimaryCur, false)}
                         </span>
                       ) : igtfAmount > 0 ? (
                         <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded-full">
@@ -5088,13 +5088,13 @@ export default function POSPage() {
                         </span>
                       ) : null}
                     </div>
-                    <div className="text-2xl font-black tracking-tight text-amber-500 tabular-nums leading-none">
+                    <div className="no-type-scale text-[30px] font-black tracking-tight text-amber-500 tabular-nums leading-none">
                       {formatSummaryCurrency(livePendingUsd, summaryPrimaryCur, false)}
                     </div>
                     {summarySecondaryCurs.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
                         {summarySecondaryCurs.map((c) => (
-                          <span key={c} className="rounded-md bg-amber-500/12 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                          <span key={c} className="rounded-md bg-amber-500/12 px-2.5 py-1 text-xs font-bold text-amber-700 dark:text-amber-300 tabular-nums">
                             {formatSummaryCurrency(livePendingUsd, c, false)}
                           </span>
                         ))}
@@ -5102,21 +5102,21 @@ export default function POSPage() {
                     )}
                   </div>
                 ) : (
-                  <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 space-y-1 mt-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-primary/90 tracking-tight">Monto total a pagar</span>
+                  <div className="p-4 rounded-xl bg-primary/5 border border-primary/20 flex flex-col items-center text-center space-y-2 mt-1">
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <span className="text-xs font-bold text-primary/90 tracking-tight">Monto total a pagar</span>
                       {igtfAmount > 0 && (
                         <span className="text-[10px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
                           + IGTF
                         </span>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                      <span className="text-2xl font-black tracking-tight text-primary tabular-nums">${finalTotalWithIgtf.toFixed(2)}</span>
-                      <span className="text-base font-bold tracking-tight text-primary/80 tabular-nums">
-                        Bs {(finalTotalWithIgtf * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </span>
-                    </div>
+                    <span className="no-type-scale text-[30px] font-black tracking-tight text-primary tabular-nums leading-none">
+                      ${finalTotalWithIgtf.toFixed(2)}
+                    </span>
+                    <span className="rounded-md bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary/85 tabular-nums">
+                      Bs {(finalTotalWithIgtf * currentExchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
                   </div>
                 )}
               </div>
@@ -5172,7 +5172,7 @@ export default function POSPage() {
                   {/* Payment Entry Form: Keep visible in place when single payment accepted; show split picker only for mixto */}
                   {((addedRemainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm)) || (addedPayments.length === 1 && !showSplitPaymentForm)) && (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch sm:min-h-[430px] animate-in fade-in slide-in-from-top-2 duration-300">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch sm:min-h-[460px] animate-in fade-in slide-in-from-top-2 duration-300">
                         {/* LEFT: Vertical tall payment cards stretched to match right box height */}
                         <div className="sm:col-span-6 flex flex-col gap-2.5 h-full">
                           {paymentMethodOptions.map((opt) => {
@@ -5191,7 +5191,7 @@ export default function POSPage() {
                                 }}
                                 onClick={() => selectPaymentMethod(opt.id)}
                                 className={cn(
-                                  "relative flex-1 flex items-center gap-3 rounded-xl px-4 py-3.5 min-h-[60px] text-left transition-colors",
+                                  "relative flex-1 flex items-center gap-3.5 rounded-xl px-4 py-4 min-h-[68px] text-left transition-colors",
                                   isSelected
                                     ? "border border-primary/75 bg-primary/[0.08] text-primary"
                                     : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
@@ -5199,15 +5199,15 @@ export default function POSPage() {
                                 )}
                               >
                                 <span className={cn(
-                                  "flex size-8 shrink-0 items-center justify-center rounded-lg",
+                                  "flex size-9 shrink-0 items-center justify-center rounded-xl",
                                   isSelected ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
                                 )}>
                                   {opt.icon}
                                 </span>
                                 <span className="min-w-0 flex-1 flex flex-col">
-                                  <span className="truncate text-[13px] font-bold leading-tight">{opt.label}</span>
+                                  <span className="no-type-scale truncate text-[14px] font-bold leading-tight">{opt.label}</span>
                                   <span className={cn(
-                                    "truncate text-[10px] font-medium mt-0.5",
+                                    "truncate text-[11px] font-medium mt-0.5",
                                     isSelected ? "text-primary/80" : "text-muted-foreground"
                                   )}>
                                     {opt.hint}
@@ -5215,7 +5215,7 @@ export default function POSPage() {
                                 </span>
                                 {opt.hotkey && (
                                   <kbd className={cn(
-                                    "rounded-md px-2 py-1 text-[10px] font-mono font-bold leading-none shrink-0",
+                                    "rounded-md px-2.5 py-1 text-[11px] font-mono font-bold leading-none shrink-0",
                                     isSelected ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
                                   )}>
                                     {opt.hotkey}
@@ -5227,7 +5227,7 @@ export default function POSPage() {
                         </div>
 
                         {/* RIGHT: Enlarged Currency column + larger amount input */}
-                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3.5 sm:min-h-[430px] flex flex-col">
+                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3.5 sm:min-h-[460px] flex flex-col">
                           {tempPaymentMethod === "CREDIT" ? (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between">
@@ -5306,7 +5306,7 @@ export default function POSPage() {
                                       : tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
                                   </span>
                                 </div>
-                                <div className="flex-1 flex flex-col gap-2">
+                                <div className="flex-1 flex flex-col gap-2.5">
                                   {branchCurrencyList.map((cur, idx) => {
                                     const active = tempCurrency === cur;
                                     const symbol = cur === "USD" ? "$" : cur === "VES" ? "Bs" : cur === "EUR" ? "€" : "COP";
@@ -5324,29 +5324,29 @@ export default function POSPage() {
                                         }}
                                         onClick={() => selectPaymentCurrency(cur)}
                                         className={cn(
-                                          "relative flex-1 flex items-center gap-3 rounded-xl px-4 py-3 min-h-[58px] text-left transition-colors",
+                                          "relative flex-1 flex items-center gap-3.5 rounded-xl px-4 py-3.5 min-h-[72px] text-left transition-colors",
                                           active
                                             ? "border border-primary/75 bg-primary/[0.08] text-primary"
                                             : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50"
                                         )}
                                       >
                                         <span className={cn(
-                                          "flex size-8 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold",
+                                          "flex size-10 shrink-0 items-center justify-center rounded-xl text-sm font-black",
                                           active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
                                         )}>
                                           {symbol}
                                         </span>
                                         <span className="min-w-0 flex-1 flex flex-col">
-                                          <span className="truncate text-[14px] font-extrabold leading-tight">{label}</span>
+                                          <span className="no-type-scale truncate text-base font-extrabold leading-tight">{label}</span>
                                           <span className={cn(
-                                            "truncate text-[11px] font-medium mt-0.5",
+                                            "truncate text-xs font-medium mt-0.5",
                                             active ? "text-primary/80" : "text-muted-foreground"
                                           )}>
                                             {subLabel}
                                           </span>
                                         </span>
                                         <kbd className={cn(
-                                          "rounded-md px-2 py-1 text-[11px] font-mono font-bold leading-none shrink-0",
+                                          "rounded-md px-2.5 py-1 text-xs font-mono font-bold leading-none shrink-0",
                                           active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
                                         )}>
                                           {idx + 1}
