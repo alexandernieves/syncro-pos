@@ -1891,7 +1891,7 @@ export default function POSPage() {
             const checkRes = await fetch(`${API}/pos-scanner/session/${encodeURIComponent(cached.token)}/state`, {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
-              body: JSON.stringify({ alwaysOn: scannerAlwaysOn, scannerOpen }),
+              body: JSON.stringify({ alwaysOn: scannerAlwaysOn, scannerOpen, themeId: colourTheme.id }),
             });
             if (checkRes.ok) {
               setMobileScannerSession(cached);
@@ -1910,7 +1910,7 @@ export default function POSPage() {
       const res = await fetch(`${API}/pos-scanner/session`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
-        body: JSON.stringify({ branchId, alwaysOn: scannerAlwaysOn, scannerOpen }),
+        body: JSON.stringify({ branchId, alwaysOn: scannerAlwaysOn, scannerOpen, themeId: colourTheme.id }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.token) {
@@ -1933,11 +1933,11 @@ export default function POSPage() {
     } finally {
       setMobileScannerLoading(false);
     }
-  }, [mobileScannerSession, scannerAlwaysOn, scannerOpen]);
+  }, [mobileScannerSession, scannerAlwaysOn, scannerOpen, colourTheme.id]);
 
-  // Restore saved mobile scanner session if Escáner siempre activo is enabled on load
+  // Restore saved mobile scanner session if still valid so phone pairing & AI adds keep working across reloads
   useEffect(() => {
-    if (!scannerAlwaysOn || mobileScannerSession || !token) return;
+    if (mobileScannerSession || !token) return;
     try {
       const cachedRaw = localStorage.getItem("syncro-pos-mobile-scanner");
       if (!cachedRaw) return;
@@ -1946,7 +1946,7 @@ export default function POSPage() {
         setMobileScannerSession(cached);
       }
     } catch {}
-  }, [scannerAlwaysOn, mobileScannerSession, token]);
+  }, [mobileScannerSession, token]);
 
   // Create or refresh QR session whenever the user switches to Cámara tab
   useEffect(() => {
@@ -1957,11 +1957,30 @@ export default function POSPage() {
 
   const productsRef = useRef<Product[]>(products);
   productsRef.current = products;
-  const remoteAddToCartRef = useRef<(productId: string, variantId?: string, quantity?: number) => void>(() => {});
-  remoteAddToCartRef.current = (productId: string, variantId?: string, quantity?: number) => {
-    const product = productsRef.current.find((p) => p.id === productId);
+  const scannerAlwaysOnRef = useRef(scannerAlwaysOn);
+  scannerAlwaysOnRef.current = scannerAlwaysOn;
+  const scannerOpenRef = useRef(scannerOpen);
+  scannerOpenRef.current = scannerOpen;
+  const isReceiveModalOpenRef = useRef(isReceiveModalOpen);
+  isReceiveModalOpenRef.current = isReceiveModalOpen;
+
+  const remoteAddToCartRef = useRef<(productId: string, variantId?: string, quantity?: number) => Promise<void>>(async () => {});
+  remoteAddToCartRef.current = async (productId: string, variantId?: string, quantity?: number) => {
+    let product = productsRef.current.find((p) => p.id === productId);
+    if (!product && token) {
+      try {
+        const res = await fetch(`${API}/products/${encodeURIComponent(productId)}`, {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const fetched = await res.json();
+          if (fetched?.id) product = fetched as Product;
+        }
+      } catch {}
+    }
     if (!product) {
-      toast.warning("Producto recién creado: sincroniza el catálogo para agregarlo.");
+      toast.warning("No se encontró el producto en el catálogo local. Sincroniza el inventario.");
       return;
     }
     setIsNumpadOpen(false);
@@ -1970,21 +1989,25 @@ export default function POSPage() {
     toast.success(`Agregado desde teléfono: ${product.name}`, { icon: "📸" });
   };
 
-  // Keep backend + phone synchronized with Escáner siempre activo, modal open state, and Mercancía/Conteo
+  // Keep backend + phone synchronized with Escáner siempre activo, modal open state, Mercancía/Conteo, and active theme
   useEffect(() => {
     const sessToken = mobileScannerSession?.token;
     if (!sessToken || !token) return;
     fetch(`${API}/pos-scanner/session/${encodeURIComponent(sessToken)}/state`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ alwaysOn: scannerAlwaysOn, scannerOpen: scannerOpen || isReceiveModalOpen }),
+      body: JSON.stringify({
+        alwaysOn: scannerAlwaysOn,
+        scannerOpen: scannerOpen || isReceiveModalOpen,
+        themeId: colourTheme.id,
+      }),
     }).catch(() => {});
-  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen, isReceiveModalOpen]);
+  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen, isReceiveModalOpen, colourTheme.id]);
 
   // Listen to wireless phone barcode scans & visual-search picks in real time via Socket.IO + HTTP poll fallback
   useEffect(() => {
     const sessToken = mobileScannerSession?.token;
-    const shouldListen = Boolean(sessToken && token && (scannerAlwaysOn || scannerOpen || isReceiveModalOpen));
+    const shouldListen = Boolean(sessToken && token);
     if (!shouldListen || !sessToken || !token) return;
 
     let alive = true;
@@ -2000,6 +2023,7 @@ export default function POSPage() {
     };
 
     const handleIncomingScan = (payload: { scanId?: string; code?: string }) => {
+      if (!(scannerAlwaysOnRef.current || scannerOpenRef.current || isReceiveModalOpenRef.current)) return;
       const code = String(payload?.code || "").trim();
       if (!code) return;
       const id = payload?.scanId || `${code}:${Math.floor(Date.now() / 300)}`;
@@ -2017,7 +2041,7 @@ export default function POSPage() {
       if (!productId) return;
       const id = payload?.scanId ? `add:${payload.scanId}` : `add:${productId}:${Math.floor(Date.now() / 300)}`;
       if (!markProcessed(id)) return;
-      remoteAddToCartRef.current(productId, payload?.variantId, payload?.quantity);
+      void remoteAddToCartRef.current(productId, payload?.variantId, payload?.quantity);
     };
 
     const socket: Socket = connectSocket({ auth: { token } });
@@ -2044,8 +2068,16 @@ export default function POSPage() {
       if (alive) handleIncomingAddProduct(d);
     });
 
+    const onVisChange = () => {
+      if (document.visibilityState === "visible") {
+        if (!socket.connected) socket.connect();
+        else joinRoom();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisChange);
+
     const pollTimer = window.setInterval(async () => {
-      if (!alive || socketReady) return;
+      if (!alive || (socketReady && socket.connected)) return;
       try {
         const res = await fetch(`${API}/pos-scanner/session/${encodeURIComponent(sessToken)}/poll`, {
           cache: "no-store",
@@ -2062,14 +2094,15 @@ export default function POSPage() {
           for (const p of data.addProducts) handleIncomingAddProduct(p);
         }
       } catch {}
-    }, 2500);
+    }, 1800);
 
     return () => {
       alive = false;
+      document.removeEventListener("visibilitychange", onVisChange);
       window.clearInterval(pollTimer);
       socket.disconnect();
     };
-  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen, isReceiveModalOpen]);
+  }, [mobileScannerSession?.token, token]);
 
   const processBarcode = (rawCode: string) => {
     const code = rawCode.trim();

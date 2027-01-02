@@ -15,7 +15,7 @@ export class PosScannerController {
   @Post('session')
   createSession(
     @Req() req: any,
-    @Body() body?: { branchId?: string; alwaysOn?: boolean; scannerOpen?: boolean },
+    @Body() body?: { branchId?: string; alwaysOn?: boolean; scannerOpen?: boolean; themeId?: string },
   ) {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
@@ -26,6 +26,7 @@ export class PosScannerController {
       userName: req.user?.name || req.user?.email,
       alwaysOn: body?.alwaysOn,
       scannerOpen: body?.scannerOpen,
+      themeId: body?.themeId,
     });
   }
 
@@ -35,7 +36,7 @@ export class PosScannerController {
   setState(
     @Param('token') token: string,
     @Req() req: any,
-    @Body() body: { alwaysOn?: boolean; scannerOpen?: boolean },
+    @Body() body: { alwaysOn?: boolean; scannerOpen?: boolean; themeId?: string },
   ) {
     const userId = req.user?.id || req.user?.sub;
     const businessId = req.user?.businessId;
@@ -44,6 +45,7 @@ export class PosScannerController {
       active: result.active,
       alwaysOn: result.alwaysOn,
       scannerOpen: result.scannerOpen,
+      themeId: result.themeId,
     });
     return result;
   }
@@ -81,7 +83,17 @@ export class PosScannerController {
   @SkipThrottle()
   @Post('public/:token/photo-search')
   async photoSearch(@Param('token') token: string, @Body('imageDataUrl') imageDataUrl: string) {
-    return this.posScanner.searchByPhoto(token, imageDataUrl);
+    const result: any = await this.posScanner.searchByPhoto(token, imageDataUrl);
+    if (result?.autoAdded && result?.addedScan?.ok) {
+      this.chatGateway.server.to(`pos_scanner_${token}`).emit('pos:add-product', {
+        scanId: result.addedScan.scanId,
+        productId: result.addedScan.productId,
+        variantId: result.addedScan.variantId,
+        quantity: result.addedScan.quantity,
+        addedAt: result.addedScan.addedAt,
+      });
+    }
+    return result;
   }
 
   @SkipThrottle()

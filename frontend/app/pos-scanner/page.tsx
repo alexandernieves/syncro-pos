@@ -5,6 +5,7 @@ import { API_URL } from "@/lib/constants";
 import { connectSocket } from "@/lib/socket";
 import { validateLinearBarcode } from "@/lib/barcodes";
 import { playScanErrorSound } from "@/lib/ui-sounds";
+import { applyTheme, THEMES } from "@/lib/themes";
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import type { Socket } from "socket.io-client";
 import {
@@ -35,6 +36,7 @@ interface PublicScannerInfo {
   alwaysOn: boolean;
   scannerOpen: boolean;
   active: boolean;
+  themeId?: string;
   expiresAt: number;
 }
 
@@ -98,6 +100,7 @@ export default function PosMobileScannerPage() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
+
   const [manualCode, setManualCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [flashBanner, setFlashBanner] = useState<{
@@ -132,6 +135,11 @@ export default function PosMobileScannerPage() {
   cameraPausedRef.current = cameraPaused;
   visualSheetOpenRef.current = visualSheetOpen;
 
+  const applyScannerTheme = useCallback((themeId?: string | null) => {
+    const matched = THEMES.find((t) => t.id === themeId) || THEMES[0];
+    applyTheme(matched);
+  }, []);
+
   useEffect(() => {
     try {
       const audio = new Audio("/scanner.mp3");
@@ -147,10 +155,16 @@ export default function PosMobileScannerPage() {
     }
   }, []);
 
+  useEffect(() => {
+    if (session?.themeId) {
+      applyScannerTheme(session.themeId);
+    }
+  }, [session?.themeId, applyScannerTheme]);
+
   const showBanner = useCallback((tone: "ok" | "warn" | "error", title: string, subtitle?: string) => {
     setFlashBanner({ tone, title, subtitle });
     if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
-    flashTimerRef.current = window.setTimeout(() => setFlashBanner(null), 2600);
+    flashTimerRef.current = window.setTimeout(() => setFlashBanner(null), 2800);
   }, []);
 
   const pushHistory = useCallback((entry: Omit<ScanHistoryEntry, "id" | "time">) => {
@@ -184,12 +198,13 @@ export default function PosMobileScannerPage() {
       setSession(data);
       setAlwaysOn(Boolean(data.alwaysOn));
       setScannerActive(Boolean(data.active));
+      applyScannerTheme(data.themeId);
     } catch (err: any) {
       setErrorMsg(err?.message || "No se pudo conectar con la cuenta del POS.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyScannerTheme]);
 
   useEffect(() => {
     if (!token) return;
@@ -205,9 +220,10 @@ export default function PosMobileScannerPage() {
     socket.on("connect", () => setSocketConnected(true));
     socket.on("disconnect", () => setSocketConnected(false));
     socket.on("connect_error", () => setSocketConnected(false));
-    socket.on("pos:scanner-status", (d: { active?: boolean; alwaysOn?: boolean }) => {
+    socket.on("pos:scanner-status", (d: { active?: boolean; alwaysOn?: boolean; themeId?: string }) => {
       if (typeof d?.alwaysOn === "boolean") setAlwaysOn(d.alwaysOn);
       if (typeof d?.active === "boolean") setScannerActive(d.active);
+      if (d?.themeId) applyScannerTheme(d.themeId);
     });
 
     return () => {
@@ -215,7 +231,7 @@ export default function PosMobileScannerPage() {
       if (socketRef.current === socket) socketRef.current = null;
       setSocketConnected(false);
     };
-  }, [token, session?.valid]);
+  }, [token, session?.valid, applyScannerTheme]);
 
   const submitBarcode = useCallback(
     async (rawCode: string, fromCamera = true) => {
@@ -321,7 +337,6 @@ export default function PosMobileScannerPage() {
     }
 
     setVisualPreview(frame);
-    setVisualSheetOpen(true);
     setPhotoSearching(true);
     setVisualSearchError(null);
     setVisualDescription("");
@@ -338,10 +353,28 @@ export default function PosMobileScannerPage() {
       if (!res.ok) {
         throw new Error(data?.message || "No se pudo analizar la imagen.");
       }
+
+      const matches: VisualMatch[] = Array.isArray(data?.matches) ? data.matches : [];
+      if (data?.autoAdded === true && matches.length === 1) {
+        const exact = matches[0];
+        const priceStr = `$${Number(exact.price || 0).toFixed(2)}`;
+        setVisualSheetOpen(false);
+        playSuccessFeedback();
+        showBanner("ok", `Agregado al carrito: ${exact.name}`, `${priceStr} · Coincidencia exacta`);
+        pushHistory({
+          code: exact.sku || exact.productId,
+          status: "found",
+          label: `${exact.name} (${priceStr}) · Auto IA`,
+        });
+        return;
+      }
+
       setVisualDescription(data?.detectedDescription || "");
-      setVisualMatches(Array.isArray(data?.matches) ? data.matches : []);
+      setVisualMatches(matches);
+      setVisualSheetOpen(true);
     } catch (err: any) {
       setVisualSearchError(err?.message || "Error al buscar el producto por foto.");
+      setVisualSheetOpen(true);
     } finally {
       setPhotoSearching(false);
     }
@@ -369,10 +402,6 @@ export default function PosMobileScannerPage() {
 
   const handleConfirmAddMatch = async (item: VisualMatch) => {
     if (!token || addingProductId) return;
-    if (!scannerActiveRef.current) {
-      showBanner("warn", "Escáner en pausa en el POS", 'Activa "Escáner siempre activo" o abre el escáner en tu PC');
-      return;
-    }
 
     setAddingProductId(item.productId);
     try {
@@ -410,7 +439,7 @@ export default function PosMobileScannerPage() {
       playSuccessFeedback();
       const priceStr = `$${Number(item.price || 0).toFixed(2)}`;
       setVisualSheetOpen(false);
-      showBanner("ok", item.name, `${priceStr} · Agregado al carrito del POS`);
+      showBanner("ok", `Agregado al carrito: ${item.name}`, `${priceStr} · Agregado en el POS`);
       pushHistory({ code: item.sku || item.productId, status: "found", label: `${item.name} (${priceStr})` });
     } finally {
       setAddingProductId(null);
@@ -446,8 +475,8 @@ export default function PosMobileScannerPage() {
           {
             fps: 24,
             qrbox: (vw, vh) => ({
-              width: Math.min(320, Math.max(200, Math.round(vw * 0.84))),
-              height: Math.min(160, Math.max(105, Math.round(vh * 0.34))),
+              width: Math.min(340, Math.max(190, Math.round(vw * 0.84))),
+              height: Math.min(165, Math.max(100, Math.round(vh * 0.34))),
             }),
             disableFlip: true,
             videoConstraints: {
@@ -511,28 +540,28 @@ export default function PosMobileScannerPage() {
 
   if (loading) {
     return (
-      <div className="min-h-[100dvh] bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center gap-3 p-6">
-        <IconLoader2 size={30} className="animate-spin text-amber-400" />
-        <p className="text-sm font-medium text-zinc-400">Conectando con tu cuenta del POS…</p>
+      <div className="h-[100dvh] bg-background text-foreground flex flex-col items-center justify-center gap-3 p-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+        <IconLoader2 size={30} className="animate-spin text-primary" />
+        <p className="text-sm font-medium text-muted-foreground">Conectando con tu cuenta del POS…</p>
       </div>
     );
   }
 
   if (errorMsg || !session) {
     return (
-      <div className="min-h-[100dvh] bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center p-6 text-center gap-4">
+      <div className="h-[100dvh] bg-background text-foreground flex flex-col items-center justify-center p-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-center gap-4">
         <div className="size-14 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center border border-rose-500/25">
           <IconX size={28} />
         </div>
         <div className="space-y-1 max-w-xs">
           <h1 className="text-base font-bold">Sesión de escáner no disponible</h1>
-          <p className="text-xs text-zinc-400 leading-relaxed">{errorMsg || "Escanea el QR nuevamente desde tu POS."}</p>
+          <p className="text-xs text-muted-foreground leading-relaxed">{errorMsg || "Escanea el QR nuevamente desde tu POS."}</p>
         </div>
         {token && (
           <button
             type="button"
             onClick={() => void loadSession(token)}
-            className="inline-flex items-center gap-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 px-4 py-2.5 text-xs font-bold text-white"
+            className="inline-flex items-center gap-2 rounded-xl bg-primary text-primary-foreground nubi-primary-btn px-4 py-2.5 text-xs font-bold min-h-[44px]"
           >
             <IconRefresh size={15} /> Reintentar
           </button>
@@ -542,15 +571,15 @@ export default function PosMobileScannerPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-zinc-950 text-zinc-100 flex flex-col select-none">
+    <div className="h-[100dvh] overflow-hidden bg-background text-foreground flex flex-col select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {/* Top account & live scanner bar */}
-      <header className="px-4 py-3 border-b border-zinc-800/80 bg-zinc-900/80 flex items-center justify-between gap-2">
+      <header className="px-3.5 py-2.5 sm:px-5 sm:py-3 border-b border-border/80 bg-card/85 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <IconBarcode size={16} className="text-amber-400 shrink-0" />
+            <IconBarcode size={17} className="text-primary shrink-0" />
             <h1 className="text-sm font-bold truncate">{session.businessName}</h1>
           </div>
-          <p className="text-[11px] text-zinc-400 truncate">
+          <p className="text-[11px] text-muted-foreground truncate">
             {session.userName} · {session.branchName}
           </p>
         </div>
@@ -559,17 +588,19 @@ export default function PosMobileScannerPage() {
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold border ${
               scannerActive
-                ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
-                : "bg-amber-500/15 border-amber-500/30 text-amber-400"
+                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-400"
+                : "bg-primary/15 border-primary/35 text-primary"
             }`}
           >
-            <span className={`size-1.5 rounded-full ${scannerActive ? "bg-emerald-400 animate-pulse" : "bg-amber-400"}`} />
+            <span className={`size-1.5 rounded-full ${scannerActive ? "bg-emerald-400 animate-pulse" : "bg-primary"}`} />
             {alwaysOn ? "Siempre activo" : scannerActive ? "Activo" : "En pausa"}
           </span>
           <span
             title={socketConnected ? "Conectado en vivo al POS" : "Modo respaldo HTTP"}
-            className={`inline-flex items-center justify-center size-7 rounded-full border ${
-              socketConnected ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400" : "border-zinc-700 bg-zinc-800 text-zinc-400"
+            className={`inline-flex items-center justify-center size-8 rounded-full border ${
+              socketConnected
+                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
+                : "border-border bg-muted text-muted-foreground"
             }`}
           >
             {socketConnected ? <IconWifi size={14} /> : <IconWifiOff size={14} />}
@@ -578,7 +609,7 @@ export default function PosMobileScannerPage() {
       </header>
 
       {/* Camera gun viewport */}
-      <div className="relative flex-1 min-h-[280px] bg-black overflow-hidden flex items-center justify-center">
+      <div className="relative flex-1 min-h-0 bg-black overflow-hidden flex items-center justify-center">
         {cameraError ? (
           <div className="p-6 text-center space-y-3 max-w-xs">
             <p className="text-sm font-semibold text-rose-400">{cameraError}</p>
@@ -588,18 +619,18 @@ export default function PosMobileScannerPage() {
                 setCameraPaused(true);
                 setTimeout(() => setCameraPaused(false), 120);
               }}
-              className="inline-flex items-center gap-2 rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-bold text-white"
+              className="inline-flex items-center gap-2 rounded-xl bg-primary text-primary-foreground nubi-primary-btn px-4 py-2.5 text-xs font-bold min-h-[44px]"
             >
               <IconRefresh size={14} /> Reintentar cámara
             </button>
           </div>
         ) : cameraPaused ? (
           <div className="p-6 text-center space-y-3">
-            <p className="text-sm font-semibold text-zinc-300">Cámara en pausa</p>
+            <p className="text-sm font-semibold text-muted-foreground">Cámara en pausa</p>
             <button
               type="button"
               onClick={() => setCameraPaused(false)}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 text-zinc-950 px-4 py-2.5 text-xs font-extrabold"
+              className="inline-flex items-center gap-2 rounded-xl bg-primary text-primary-foreground nubi-primary-btn px-5 py-2.5 text-xs font-extrabold min-h-[44px]"
             >
               <IconPlayerPlay size={15} /> Reanudar escáner
             </button>
@@ -610,48 +641,54 @@ export default function PosMobileScannerPage() {
               id="pos-phone-reader"
               className="w-full h-full [&_video]:object-cover [&_video]:w-full [&_video]:h-full [&_#qr-shaded-region]:hidden"
             />
-            {/* Horizontal 1D barcode gun reticle */}
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6">
-              <div className="relative w-full max-w-[320px] h-[150px] rounded-2xl border border-white/15">
-                <span className="absolute -top-0.5 -left-0.5 size-6 border-t-3 border-l-3 border-amber-400 rounded-tl-xl" />
-                <span className="absolute -top-0.5 -right-0.5 size-6 border-t-3 border-r-3 border-amber-400 rounded-tr-xl" />
-                <span className="absolute -bottom-0.5 -left-0.5 size-6 border-b-3 border-l-3 border-amber-400 rounded-bl-xl" />
-                <span className="absolute -bottom-0.5 -right-0.5 size-6 border-b-3 border-r-3 border-amber-400 rounded-br-xl" />
-                <div className={`absolute inset-x-4 top-1/2 -translate-y-1/2 h-0.5 ${scannerActive ? "bg-rose-500/85 shadow-[0_0_10px_rgba(244,63,94,0.9)]" : "bg-amber-400/40"}`} />
+            {/* Responsive 1D barcode reticle */}
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-5">
+              <div className="relative w-[min(82vw,340px)] h-[clamp(105px,24dvh,165px)] rounded-2xl border border-white/15">
+                <span className="absolute -top-0.5 -left-0.5 size-6 border-t-3 border-l-3 border-primary rounded-tl-xl" />
+                <span className="absolute -top-0.5 -right-0.5 size-6 border-t-3 border-r-3 border-primary rounded-tr-xl" />
+                <span className="absolute -bottom-0.5 -left-0.5 size-6 border-b-3 border-l-3 border-primary rounded-bl-xl" />
+                <span className="absolute -bottom-0.5 -right-0.5 size-6 border-b-3 border-r-3 border-primary rounded-br-xl" />
+                <div
+                  className={`absolute inset-x-4 top-1/2 -translate-y-1/2 h-0.5 transition-opacity ${
+                    scannerActive ? "bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.9)]" : "bg-primary/40"
+                  }`}
+                />
               </div>
             </div>
           </>
         )}
 
         {/* Camera quick controls overlay */}
-        <div className="absolute top-3 inset-x-3 z-20 flex items-center justify-between gap-2">
+        <div className="absolute top-3 inset-x-3 z-20 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => void handlePhotoSearch()}
             disabled={cameraPaused || Boolean(cameraError) || photoSearching}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-extrabold border border-amber-300/60 bg-amber-400 text-zinc-950 shadow-lg active:scale-95 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 min-h-[40px] text-xs font-extrabold border border-primary/40 bg-primary text-primary-foreground nubi-primary-btn shadow-lg active:scale-95 disabled:opacity-50"
           >
-            <IconSparkles size={15} />
-            Buscar por foto (IA)
+            {photoSearching ? <IconLoader2 size={15} className="animate-spin" /> : <IconSparkles size={15} />}
+            {photoSearching ? "Analizando…" : "Buscar por foto (IA)"}
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {torchSupported && (
               <button
                 type="button"
                 onClick={() => void toggleTorch()}
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold border backdrop-blur-md ${
-                  torchOn ? "bg-amber-400 text-zinc-950 border-amber-300" : "bg-black/60 text-white border-white/20"
+                className={`inline-flex items-center gap-1 rounded-full px-3 min-h-[40px] text-xs font-bold border backdrop-blur-md active:scale-95 ${
+                  torchOn
+                    ? "bg-primary text-primary-foreground border-primary/50"
+                    : "bg-card/75 text-foreground border-border/60"
                 }`}
               >
                 {torchOn ? <IconBolt size={14} /> : <IconBoltOff size={14} />}
-                Luz
+                <span className="hidden xs:inline">Luz</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setCameraPaused((p) => !p)}
-              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold border bg-black/60 text-white border-white/20 backdrop-blur-md"
+              className="inline-flex items-center gap-1 rounded-full px-3 min-h-[40px] text-xs font-bold border bg-card/75 text-foreground border-border/60 backdrop-blur-md active:scale-95"
             >
               {cameraPaused ? <IconPlayerPlay size={14} /> : <IconPlayerPause size={14} />}
               {cameraPaused ? "Activar" : "Pausar"}
@@ -659,16 +696,33 @@ export default function PosMobileScannerPage() {
           </div>
         </div>
 
-        {/* Live scan result toast inside camera */}
-        {flashBanner && !visualSheetOpen && (
-          <div className="absolute bottom-3 inset-x-4 z-20 flex justify-center pointer-events-none">
+        {/* AI Photo Analysis HUD while scanning */}
+        {photoSearching && !visualSheetOpen && (
+          <div className="absolute bottom-3 inset-x-3 z-20 flex justify-center pointer-events-none">
+            <div className="w-full max-w-sm rounded-2xl px-3.5 py-2.5 border border-primary/40 bg-card/90 text-card-foreground shadow-xl backdrop-blur-md flex items-center gap-3">
+              {visualPreview && (
+                <img src={visualPreview} alt="Captura" className="size-10 rounded-xl object-cover border border-border shrink-0" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-extrabold text-primary flex items-center gap-1.5">
+                  <IconLoader2 size={13} className="animate-spin shrink-0" /> Identificando producto con IA…
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate">Si coincide exacto se agregará directo al carrito</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live scan / auto-add result banner */}
+        {flashBanner && !visualSheetOpen && !photoSearching && (
+          <div className="absolute bottom-3 inset-x-3 z-20 flex justify-center pointer-events-none">
             <div
               className={`w-full max-w-sm rounded-2xl px-4 py-3 border shadow-xl backdrop-blur-md ${
                 flashBanner.tone === "ok"
-                  ? "bg-emerald-950/90 border-emerald-500/50 text-emerald-100"
+                  ? "bg-emerald-950/92 border-emerald-500/50 text-emerald-100"
                   : flashBanner.tone === "warn"
-                    ? "bg-amber-950/90 border-amber-500/50 text-amber-100"
-                    : "bg-rose-950/90 border-rose-500/50 text-rose-100"
+                    ? "bg-card/95 border-primary/50 text-foreground"
+                    : "bg-rose-950/92 border-rose-500/50 text-rose-100"
               }`}
             >
               <p className="text-xs font-extrabold truncate">{flashBanner.title}</p>
@@ -679,7 +733,7 @@ export default function PosMobileScannerPage() {
       </div>
 
       {/* Bottom manual entry + recent scans */}
-      <div className="p-4 border-t border-zinc-800/80 bg-zinc-900/95 space-y-3">
+      <div className="p-3 sm:p-4 border-t border-border/80 bg-card/95 backdrop-blur-md space-y-2.5 shrink-0">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -696,23 +750,24 @@ export default function PosMobileScannerPage() {
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
             placeholder="Escribir código manualmente..."
-            className="flex-1 h-11 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 text-sm font-mono text-white placeholder:text-zinc-500 outline-none focus:border-amber-400"
+            className="flex-1 min-w-0 h-11 rounded-xl border border-border bg-background/80 px-3.5 text-sm font-mono text-foreground placeholder:text-muted-foreground outline-none focus:border-primary"
           />
           <button
             type="submit"
             disabled={!manualCode.trim() || submitting}
-            className="h-11 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-zinc-950 font-extrabold text-xs inline-flex items-center gap-1.5"
+            className="h-11 px-4 rounded-xl bg-primary text-primary-foreground nubi-primary-btn disabled:opacity-40 font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0"
           >
-            <IconSend size={15} /> Enviar
+            <IconSend size={15} />
+            <span className="hidden xs:inline">Enviar</span>
           </button>
         </form>
 
         {history.length > 0 && (
-          <div className="space-y-1.5 max-h-28 overflow-y-auto">
+          <div className="space-y-1.5 max-h-20 sm:max-h-28 overflow-y-auto">
             {history.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between gap-2 rounded-lg bg-zinc-950/70 border border-zinc-800/70 px-3 py-1.5 text-[11px]"
+                className="flex items-center justify-between gap-2 rounded-xl bg-background/60 border border-border/70 px-3 py-1.5 text-[11px]"
               >
                 <span className="flex items-center gap-1.5 min-w-0">
                   {item.status === "found" ? (
@@ -720,35 +775,35 @@ export default function PosMobileScannerPage() {
                   ) : item.status === "invalid" ? (
                     <IconX size={13} className="text-rose-400 shrink-0" />
                   ) : (
-                    <IconBarcode size={13} className="text-amber-400 shrink-0" />
+                    <IconBarcode size={13} className="text-primary shrink-0" />
                   )}
-                  <span className="truncate font-semibold text-zinc-200">{item.label}</span>
+                  <span className="truncate font-semibold text-foreground">{item.label}</span>
                 </span>
-                <span className="font-mono text-[10px] text-zinc-500 shrink-0">{item.time}</span>
+                <span className="font-mono text-[10px] text-muted-foreground shrink-0">{item.time}</span>
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {/* Visual AI Search Sheet */}
+      {/* Visual AI Search Sheet (shown when multiple matches or refinement needed) */}
       {visualSheetOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex flex-col justify-end">
-          <div className="bg-zinc-900 border-t border-zinc-800 rounded-t-3xl max-h-[88dvh] flex flex-col overflow-hidden">
-            <div className="px-4 py-3.5 border-b border-zinc-800 flex items-center justify-between gap-3">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex flex-col justify-end sm:items-center sm:justify-center sm:p-4">
+          <div className="bg-card text-card-foreground border-t sm:border border-border rounded-t-3xl sm:rounded-3xl w-full sm:max-w-lg max-h-[86dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] shadow-2xl">
+            <div className="px-4 py-3.5 border-b border-border flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 {visualPreview ? (
-                  <img src={visualPreview} alt="Producto" className="size-10 rounded-xl object-cover border border-zinc-700 shrink-0" />
+                  <img src={visualPreview} alt="Producto" className="size-10 rounded-xl object-cover border border-border shrink-0" />
                 ) : (
-                  <div className="size-10 rounded-xl bg-amber-400/15 text-amber-400 flex items-center justify-center shrink-0">
+                  <div className="size-10 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0">
                     <IconCamera size={18} />
                   </div>
                 )}
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-amber-400 flex items-center gap-1">
+                  <p className="text-xs font-extrabold text-primary flex items-center gap-1">
                     <IconSparkles size={13} /> Búsqueda visual en inventario
                   </p>
-                  <p className="text-[11px] text-zinc-300 truncate">
+                  <p className="text-[11px] text-muted-foreground truncate">
                     {photoSearching ? "Analizando producto con IA…" : visualDescription || "Resultados relacionados"}
                   </p>
                 </div>
@@ -756,7 +811,7 @@ export default function PosMobileScannerPage() {
               <button
                 type="button"
                 onClick={() => setVisualSheetOpen(false)}
-                className="size-8 rounded-full bg-zinc-800 text-zinc-300 flex items-center justify-center shrink-0"
+                className="size-9 rounded-full bg-muted text-foreground flex items-center justify-center shrink-0"
                 aria-label="Cerrar"
               >
                 <IconX size={16} />
@@ -766,20 +821,20 @@ export default function PosMobileScannerPage() {
             <div className="p-4 space-y-3 overflow-y-auto flex-1">
               {/* Optional manual name/keyword refinement */}
               <form onSubmit={handleRefineSearch} className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <IconSearch size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+                <div className="relative flex-1 min-w-0">
+                  <IconSearch size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <input
                     type="text"
                     value={catalogRefineQuery}
                     onChange={(e) => setCatalogRefineQuery(e.target.value)}
                     placeholder="Buscar por nombre o palabra clave..."
-                    className="w-full h-10 rounded-xl border border-zinc-700 bg-zinc-950 pl-8 pr-3 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-amber-400"
+                    className="w-full h-11 rounded-xl border border-border bg-background/80 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-primary"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={!catalogRefineQuery.trim() || refiningSearch}
-                  className="h-10 px-3.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-xs font-bold text-white"
+                  className="h-11 px-3.5 rounded-xl bg-muted hover:bg-muted/80 disabled:opacity-40 text-xs font-bold text-foreground shrink-0"
                 >
                   {refiningSearch ? <IconLoader2 size={14} className="animate-spin" /> : "Buscar"}
                 </button>
@@ -787,8 +842,8 @@ export default function PosMobileScannerPage() {
 
               {photoSearching ? (
                 <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-center">
-                  <IconLoader2 size={28} className="animate-spin text-amber-400" />
-                  <p className="text-xs font-medium text-zinc-400">Comparando con tu inventario (incluso sin foto)…</p>
+                  <IconLoader2 size={28} className="animate-spin text-primary" />
+                  <p className="text-xs font-medium text-muted-foreground">Comparando con tu inventario (incluso sin foto)…</p>
                 </div>
               ) : visualSearchError ? (
                 <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-center space-y-2">
@@ -796,56 +851,56 @@ export default function PosMobileScannerPage() {
                   <button
                     type="button"
                     onClick={() => void handlePhotoSearch()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-800 px-3.5 py-2 text-xs font-bold text-white"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary text-primary-foreground px-3.5 py-2 text-xs font-bold min-h-[40px]"
                   >
                     <IconRefresh size={13} /> Tomar otra foto
                   </button>
                 </div>
               ) : visualMatches.length === 0 ? (
-                <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-5 text-center space-y-1.5">
-                  <p className="text-xs font-bold text-zinc-300">No encontramos coincidencias exactas</p>
-                  <p className="text-[11px] text-zinc-500">Prueba buscando arriba por nombre o vuelve a enfocar la etiqueta.</p>
+                <div className="rounded-2xl border border-border bg-background/60 p-5 text-center space-y-1.5">
+                  <p className="text-xs font-bold text-foreground">No encontramos coincidencias exactas</p>
+                  <p className="text-[11px] text-muted-foreground">Prueba buscando arriba por nombre o vuelve a enfocar la etiqueta.</p>
                 </div>
               ) : (
                 <div className="space-y-2">
                   {visualMatches.map((m) => (
                     <div
                       key={`${m.productId}-${m.variantId}`}
-                      className="rounded-2xl border border-zinc-800 bg-zinc-950/80 p-3 flex items-center gap-3"
+                      className="rounded-2xl border border-border bg-background/70 p-3 flex items-center gap-3"
                     >
                       {m.image ? (
-                        <img src={m.image} alt={m.name} className="size-12 rounded-xl object-cover border border-zinc-800 shrink-0" />
+                        <img src={m.image} alt={m.name} className="size-12 rounded-xl object-cover border border-border shrink-0" />
                       ) : (
-                        <div className="size-12 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 shrink-0">
+                        <div className="size-12 rounded-xl bg-muted border border-border flex items-center justify-center text-muted-foreground shrink-0">
                           <IconBox size={20} />
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-extrabold text-white truncate">{m.name}</p>
+                          <p className="text-xs font-extrabold text-foreground truncate">{m.name}</p>
                           <span
                             className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
                               m.confidence === "alta"
-                                ? "bg-emerald-500/20 text-emerald-300"
+                                ? "bg-emerald-500/20 text-emerald-400"
                                 : m.confidence === "media"
-                                  ? "bg-amber-500/20 text-amber-300"
-                                  : "bg-zinc-800 text-zinc-400"
+                                  ? "bg-primary/20 text-primary"
+                                  : "bg-muted text-muted-foreground"
                             }`}
                           >
                             {m.confidence === "alta" ? "Alta" : m.confidence === "media" ? "Media" : "Relacionado"}
                           </span>
                         </div>
-                        <p className="text-[11px] text-zinc-400 truncate mt-0.5">{m.reason}</p>
+                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">{m.reason}</p>
                         <div className="flex items-center gap-2 mt-1 text-[11px] font-mono">
-                          <span className="font-bold text-amber-400">${m.price.toFixed(2)}</span>
-                          <span className="text-zinc-500">Stock: {m.stock}</span>
+                          <span className="font-bold text-primary">${m.price.toFixed(2)}</span>
+                          <span className="text-muted-foreground">Stock: {m.stock}</span>
                         </div>
                       </div>
                       <button
                         type="button"
                         disabled={addingProductId === m.productId}
                         onClick={() => void handleConfirmAddMatch(m)}
-                        className="h-10 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-extrabold text-xs inline-flex items-center gap-1 shrink-0"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-primary hover:opacity-90 disabled:opacity-50 text-primary-foreground nubi-primary-btn font-extrabold text-xs inline-flex items-center gap-1 shrink-0 active:scale-95"
                       >
                         {addingProductId === m.productId ? (
                           <IconLoader2 size={14} className="animate-spin" />

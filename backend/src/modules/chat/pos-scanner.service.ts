@@ -33,6 +33,7 @@ export interface PosScannerSession {
   userName: string;
   alwaysOn: boolean;
   scannerOpen: boolean;
+  themeId: string;
   phoneConnected: boolean;
   createdAt: number;
   expiresAt: number;
@@ -196,6 +197,7 @@ export class PosScannerService {
     userName?: string | null;
     alwaysOn?: boolean;
     scannerOpen?: boolean;
+    themeId?: string | null;
   }) {
     if (!input.userId || !input.businessId) {
       throw new BadRequestException('Sesión de usuario inválida.');
@@ -231,6 +233,7 @@ export class PosScannerService {
       userName: String(input.userName || 'Usuario').trim() || 'Usuario',
       alwaysOn: Boolean(input.alwaysOn),
       scannerOpen: input.scannerOpen !== false,
+      themeId: String(input.themeId || 'syncro').trim() || 'syncro',
       phoneConnected: false,
       createdAt: now,
       expiresAt: now + SESSION_TTL_MS,
@@ -247,13 +250,14 @@ export class PosScannerService {
       userName: session.userName,
       alwaysOn: session.alwaysOn,
       scannerOpen: session.scannerOpen,
+      themeId: session.themeId,
     };
   }
 
   setState(
     token: string,
     actor: { userId: string; businessId: string },
-    body: { alwaysOn?: boolean; scannerOpen?: boolean },
+    body: { alwaysOn?: boolean; scannerOpen?: boolean; themeId?: string | null },
   ) {
     this.prune();
     const session = this.sessions.get(String(token || '').trim());
@@ -265,6 +269,7 @@ export class PosScannerService {
     }
     if (typeof body?.alwaysOn === 'boolean') session.alwaysOn = body.alwaysOn;
     if (typeof body?.scannerOpen === 'boolean') session.scannerOpen = body.scannerOpen;
+    if (typeof body?.themeId === 'string' && body.themeId.trim()) session.themeId = body.themeId.trim();
     session.expiresAt = Date.now() + SESSION_TTL_MS;
 
     return {
@@ -272,6 +277,7 @@ export class PosScannerService {
       alwaysOn: session.alwaysOn,
       scannerOpen: session.scannerOpen,
       active: session.alwaysOn || session.scannerOpen,
+      themeId: session.themeId,
       phoneConnected: session.phoneConnected,
     };
   }
@@ -312,6 +318,7 @@ export class PosScannerService {
       alwaysOn: session.alwaysOn,
       scannerOpen: session.scannerOpen,
       active: session.alwaysOn || session.scannerOpen,
+      themeId: session.themeId,
       expiresAt: session.expiresAt,
     };
   }
@@ -499,17 +506,20 @@ export class PosScannerService {
       `El cajero enfocó con su teléfono un PRODUCTO FÍSICO. Muchos productos del inventario NO tienen foto y pueden tener nombres abreviados o sin tildes.\n` +
       `1. Identifica qué producto es en la foto (marca, tipo de producto, sabor/aroma, presentación, peso/volumen, color, material o uso).\n` +
       `2. Relaciónalo con la lista real del catálogo (usa ÚNICAMENTE los índices numéricos de la izquierda).\n` +
+      `3. Si la foto es MUY precisa e inequívoca (por ejemplo lees claramente la marca, variante y tamaño exacto y corresponde a UN ÚNICO producto específico del catálogo sin ambigüedad con otros tamaños o sabores), marca "exactMatch": true y devuelve SOLO ese 1 producto en "matches" con confidence "alta". Si hay duda entre varios productos o presentaciones, marca "exactMatch": false y lista hasta 5 candidatos.\n` +
       `Catálogo (${products.length} productos):\n${catalogLines}\n\n` +
       `Responde SOLO en JSON válido con esta forma exacta:\n` +
       `{\n` +
+      `  "exactMatch": boolean,\n` +
       `  "detectedDescription": "qué ves en la foto en 1 frase corta en español",\n` +
       `  "keywords": ["3 a 6 palabras clave cortas en español para buscar si hace falta"],\n` +
       `  "matches": [\n` +
       `    { "index": 0, "confidence": "alta" | "media" | "baja", "reason": "motivo breve en español (máx 10 palabras)" }\n` +
       `  ]\n` +
       `}\n` +
-      `Devuelve hasta 5 coincidencias reales ordenadas de mejor a peor. Si ninguna se parece, devuelve "matches": [].`;
+      `Si nada se parece, devuelve "exactMatch": false y "matches": [].`;
 
+    let exactMatch = false;
     let detectedDescription = '';
     let keywords: string[] = [];
     let aiMatches: Array<{ index: number; confidence: 'alta' | 'media' | 'baja'; reason: string }> = [];
@@ -545,6 +555,7 @@ export class PosScannerService {
         const rawText = json?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') || '';
         const cleaned = rawText.replace(/```json|```/gi, '').trim();
         const parsed = JSON.parse(cleaned);
+        exactMatch = Boolean(parsed?.exactMatch);
         detectedDescription = String(parsed?.detectedDescription || '').trim().slice(0, 180);
         keywords = Array.isArray(parsed?.keywords)
           ? parsed.keywords.map((k: any) => String(k || '').trim()).filter(Boolean).slice(0, 6)
@@ -601,6 +612,25 @@ export class PosScannerService {
       toCard(products[m.index], m.confidence, m.reason || 'Coincidencia visual');
     }
 
+    // If the photo is unmistakably precise, keep ONLY that single exact item and auto-add it to the POS cart immediately
+    if (exactMatch && results.length >= 1 && results[0].confidence === 'alta') {
+      const exactProduct = results[0];
+      const addedScan = await this.addProductFromPhone(token, {
+        productId: exactProduct.productId,
+        variantId: exactProduct.variantId,
+        quantity: 1,
+      });
+      return {
+        ok: true,
+        exactMatch: true,
+        autoAdded: Boolean(addedScan?.ok),
+        addedScan,
+        detectedDescription: detectedDescription || exactProduct.name,
+        keywords,
+        matches: [exactProduct],
+      };
+    }
+
     // Fallback keyword reinforcement across the full catalog when AI returned few candidates
     if (results.length < 4 && keywords.length > 0) {
       const normKeywords = keywords.map(stripAccentsLower).filter((k) => k.length >= 3);
@@ -622,6 +652,8 @@ export class PosScannerService {
     session.expiresAt = Date.now() + SESSION_TTL_MS;
     return {
       ok: true,
+      exactMatch: false,
+      autoAdded: false,
       detectedDescription: detectedDescription || 'Producto analizado',
       keywords,
       matches: results,
@@ -684,13 +716,6 @@ export class PosScannerService {
     const session = this.sessions.get(String(token || '').trim());
     if (!session || session.expiresAt < Date.now()) {
       throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
-    }
-    if (!session.alwaysOn && !session.scannerOpen) {
-      return {
-        ok: false,
-        paused: true,
-        reason: 'El escáner en el POS está en pausa. Activa "Escáner siempre activo" o abre Escanear producto.',
-      };
     }
 
     const productId = String(body?.productId || '').trim();
