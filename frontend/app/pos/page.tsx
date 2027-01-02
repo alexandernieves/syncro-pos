@@ -2135,9 +2135,9 @@ export default function POSPage() {
       return;
     }
     setIsNumpadOpen(false);
-    // En Caja normal (sin abrir Mercancía), un código 1D válido desconocido va directo a Lista de espera
-    setWaitlistData(prev => ({ ...prev, barcode: check.code }));
-    setWaitlistOpen(true);
+    // Primero permite vincular el código desconocido a un producto existente (o enviarlo a Lista de espera desde allí)
+    playUiSound("tick");
+    setLinkCode(check.code);
   };
 
   processBarcodeRef.current = processBarcode;
@@ -7250,6 +7250,7 @@ export default function POSPage() {
       <LinkBarcodeDialog
         code={linkCode}
         products={products as any}
+        prioritizeNoBarcode
         onClose={() => setLinkCode(null)}
         onNewProduct={(code) => {
           setLinkCode(null);
@@ -7260,7 +7261,11 @@ export default function POSPage() {
           setLinkCode(null);
           const withCode = (p: Product): Product => p.id !== productId ? p : {
             ...p,
-            variants: p.variants.map(v => v.id !== variantId ? v : { ...v, secondaryBarcodes: [...(v.secondaryBarcodes ?? []), code] }),
+            variants: p.variants.map(v => {
+              if (v.id !== variantId) return v;
+              if (!v.barcode?.trim()) return { ...v, barcode: code };
+              return { ...v, secondaryBarcodes: [...(v.secondaryBarcodes ?? []), code] };
+            }),
           };
           setProducts(prev => prev.map(withCode));
           // The offline copy too, so the scanner knows it even without internet

@@ -570,7 +570,7 @@ export default function PosMobileScannerPage() {
           showBanner("ok", res.product.name, `${priceStr} · Agregado al POS`);
           pushHistory({ code, status: "found", label: `${res.product.name} (${priceStr})` });
         } else {
-          showBanner("warn", `Código nuevo: ${code}`, "Enviado a Espera del POS — o ánclalo aquí", code);
+          showBanner("warn", `Código no registrado: ${code}`, "Ánclalo en el POS o aquí a un producto", code);
           pushHistory({
             code,
             status: "waitlist",

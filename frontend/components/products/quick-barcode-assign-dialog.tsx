@@ -17,9 +17,9 @@ import {
 } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { API_URL } from "@/lib/constants";
-import { findBarcodeOwner } from "@/lib/barcodes";
+import { findBarcodeOwner, validateLinearBarcode } from "@/lib/barcodes";
 import { applyLocalStockChanges, enqueueOfflineAction } from "@/lib/db";
-import { playUiSound } from "@/lib/ui-sounds";
+import { playScanErrorSound, playUiSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -262,8 +262,17 @@ export function QuickBarcodeAssignDialog({
     if (!code || !current || !currentVariant || saving || pendingStockStep) return;
 
     if (code.length > 64 || /\s/.test(code)) {
-      playUiSound("tap-soft");
+      playScanErrorSound();
       setBanner({ kind: "err", text: "Código no válido (sin espacios y máximo 64 caracteres)." });
+      setScanInput("");
+      focusMainField();
+      return;
+    }
+
+    const linearCheck = validateLinearBarcode(code);
+    if (!linearCheck.ok) {
+      playScanErrorSound();
+      setBanner({ kind: "err", text: linearCheck.reason });
       setScanInput("");
       focusMainField();
       return;
