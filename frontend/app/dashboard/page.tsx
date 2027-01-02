@@ -688,6 +688,14 @@ export default function Page() {
         })
       ]);
 
+      if (resStats.status === 401) {
+        router.replace("/login");
+        return;
+      }
+      if (resStats.status >= 502 && resStats.status <= 504) {
+        window.setTimeout(() => void fetchStats(), 2200);
+      }
+
       const nextStats = resStats.ok ? await resStats.json() : null;
       const nextDates = resDates.ok ? await resDates.json() : null;
       if (nextStats) setStats(nextStats);

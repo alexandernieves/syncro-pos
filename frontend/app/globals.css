@@ -348,17 +348,17 @@ html[data-syncro-theme="minimarket-ph"] {
 /* En el Dashboard exclusivo de Minimarket PH, las tarjetas dejan respirar sutilmente
    el retrato 3D del leon dorado en el fondo sin afectar el sidebar izquierdo ni el POS. */
 html[data-syncro-theme="minimarket-ph"] [data-slot="sidebar-inset"] {
-  --glass-card: rgba(18, 22, 46, 0.72);
+  --glass-card: rgba(16, 20, 42, 0.56);
   --nubi-card-bg: radial-gradient(
     125% 165% at 24% -10%,
-    rgba(28, 33, 66, 0.78) 0%,
-    rgba(18, 22, 46, 0.74) 58%,
-    rgba(13, 16, 36, 0.80) 100%
+    rgba(28, 33, 66, 0.62) 0%,
+    rgba(18, 22, 46, 0.54) 58%,
+    rgba(13, 16, 36, 0.64) 100%
   );
 }
 html[data-syncro-theme="minimarket-ph"] [data-slot="sidebar-inset"] [data-slot="card"] {
-  background-color: rgba(18, 22, 46, 0.72);
-  backdrop-filter: blur(6px);
+  background-color: rgba(16, 20, 42, 0.56) !important;
+  backdrop-filter: blur(3px);
 }
 
 /* Navidad (temporada, del 1 de noviembre al 6 de enero): claro y crema, con

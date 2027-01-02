@@ -132,6 +132,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         settingsCacheRef.current = data;
         try { localStorage.setItem("syncro-currency-cache", JSON.stringify(data)); } catch {}
         applyRates(data);
+      } else if (res.status >= 502 && res.status <= 504) {
+        window.setTimeout(() => void fetchRates(true), 2200);
       } else if (!silent && !settingsCacheRef.current) {
         setPosRate(40.0);
         setDashboardRate(40.0);

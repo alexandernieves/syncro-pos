@@ -15,6 +15,7 @@ import {
   DepthOfField,
   EffectComposer,
   Noise,
+  SMAA,
   SSAO,
   Vignette,
 } from "@react-three/postprocessing";
@@ -283,16 +284,21 @@ function LionMacroModel() {
   const { gl } = useThree();
   const groupRef = useRef<THREE.Group>(null);
 
-  const gltf = useGLTF(LION_GLB_PATH, DRACO_DECODER_URL, true, (loader) => {
-    try {
-      if (!sharedKtx2Loader) {
-        sharedKtx2Loader = new KTX2Loader().setTranscoderPath(BASIS_TRANSCODER_URL).detectSupport(gl);
+  const extendKtx2 = React.useCallback(
+    (loader: any) => {
+      try {
+        if (!sharedKtx2Loader) {
+          sharedKtx2Loader = new KTX2Loader().setTranscoderPath(BASIS_TRANSCODER_URL).detectSupport(gl);
+        }
+        loader.setKTX2Loader(sharedKtx2Loader);
+      } catch {
+        // KTX2 optional when model uses standard embedded textures
       }
-      loader.setKTX2Loader(sharedKtx2Loader);
-    } catch {
-      // KTX2 optional if model uses standard textures
-    }
-  });
+    },
+    [gl],
+  );
+
+  const gltf = useGLTF(LION_GLB_PATH, DRACO_DECODER_URL, true, extendKtx2);
 
   const clonedScene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
   const { actions } = useAnimations(gltf.animations, groupRef);
@@ -454,82 +460,84 @@ export function LionBackground() {
       style={desktopLeftOffset ? { left: desktopLeftOffset } : undefined}
       className="fixed top-0 bottom-0 right-0 left-0 md:left-64 z-0 pointer-events-none select-none overflow-hidden"
     >
-      {/* Subtle dark atmospheric blending veil so dashboard KPIs & tables stay ultra-legible over the 3D lion */}
+      {/* Subtle edge blending veil keeping center crystal-clear so the 3D lion glows through dashboard glass */}
       <div
         className="absolute inset-0 z-10 pointer-events-none"
         style={{
           background:
-            "radial-gradient(circle at 52% 44%, rgba(11, 14, 33, 0.24) 0%, rgba(11, 14, 33, 0.58) 62%, rgba(5, 7, 24, 0.88) 100%)",
+            "radial-gradient(circle at 50% 45%, rgba(11, 14, 33, 0.04) 0%, rgba(11, 14, 33, 0.24) 64%, rgba(5, 7, 24, 0.84) 100%)",
         }}
       />
 
-      <Canvas
-        frameloop={docVisible ? "always" : "never"}
-        shadows="soft"
-        dpr={[1, 1.6]}
-        camera={{ fov: 28, position: [0, 0.11, 3.65], near: 0.1, far: 30 }}
-        gl={{
-          alpha: true,
-          antialias: true,
-          powerPreference: "high-performance",
-          toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.05,
-        }}
-      >
-        <MacroPortraitCamera />
-        <SafeSunsetEnvironment />
-        <ChiaroscuroLightingRig />
-        <VolumetricGodRays />
-        <GoldenDustInstanced count={110} />
+      <SunsetEnvBoundary fallback={null}>
+        <Canvas
+          frameloop={docVisible ? "always" : "never"}
+          shadows="soft"
+          dpr={[1, 1.6]}
+          camera={{ fov: 28, position: [0, 0.11, 3.65], near: 0.1, far: 30 }}
+          gl={{
+            alpha: true,
+            antialias: true,
+            powerPreference: "high-performance",
+            toneMapping: THREE.ACESFilmicToneMapping,
+            toneMappingExposure: 1.05,
+          }}
+        >
+          <MacroPortraitCamera />
+          <SafeSunsetEnvironment />
+          <ChiaroscuroLightingRig />
+          <VolumetricGodRays />
+          <GoldenDustInstanced count={110} />
 
-        <Suspense fallback={null}>
-          <LionMacroModel />
-        </Suspense>
+          <Suspense fallback={null}>
+            <LionMacroModel />
+          </Suspense>
 
-        <ContactShadows
-          position={[0, -1.26, 0]}
-          opacity={0.5}
-          scale={5.2}
-          blur={2.8}
-          far={2.4}
-          color="#02030d"
-          frames={1}
-        />
+          <ContactShadows
+            position={[0, -1.26, 0]}
+            opacity={0.5}
+            scale={5.2}
+            blur={2.8}
+            far={2.4}
+            color="#02030d"
+            frames={1}
+          />
 
-        <EffectComposer enableNormalPass multisampling={4}>
-          <SSAO
-            samples={11}
-            rings={4}
-            radius={0.12}
-            intensity={10}
-            luminanceInfluence={0.6}
-            color="#050718"
-          />
-          <DepthOfField
-            focusDistance={0.011}
-            focalLength={0.024}
-            bokehScale={1.15}
-          />
-          <Bloom
-            intensity={0.25}
-            luminanceThreshold={0.85}
-            mipmapBlur
-          />
-          <ChromaticAberration
-            offset={CA_OFFSET}
-            radialModulation
-            modulationOffset={0.55}
-          />
-          <Noise
-            opacity={0.02}
-            blendFunction={BlendFunction.SOFT_LIGHT}
-          />
-          <Vignette
-            darkness={0.65}
-            offset={0.25}
-          />
-        </EffectComposer>
-      </Canvas>
+          <EffectComposer enableNormalPass multisampling={0}>
+            <SMAA />
+            <SSAO
+              samples={11}
+              rings={4}
+              radius={0.12}
+              intensity={9}
+              luminanceInfluence={0.6}
+            />
+            <DepthOfField
+              focusDistance={0.011}
+              focalLength={0.024}
+              bokehScale={1.1}
+            />
+            <Bloom
+              intensity={0.25}
+              luminanceThreshold={0.85}
+              mipmapBlur
+            />
+            <ChromaticAberration
+              offset={CA_OFFSET}
+              radialModulation
+              modulationOffset={0.55}
+            />
+            <Noise
+              opacity={0.02}
+              blendFunction={BlendFunction.SOFT_LIGHT}
+            />
+            <Vignette
+              darkness={0.65}
+              offset={0.25}
+            />
+          </EffectComposer>
+        </Canvas>
+      </SunsetEnvBoundary>
     </div>
   );
 }
