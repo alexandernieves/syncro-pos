@@ -821,7 +821,6 @@ export default function POSPage() {
   const [checkingActivation, setCheckingActivation] = useState(false);
   const [tempAmount, setTempAmount] = useState<string>("0");
   const [tempReference, setTempReference] = useState<string>("");
-  const [refSlots, setRefSlots] = useState<string[]>(["", "", "", "", "", ""]);
   const [syncingBcv, setSyncingBcv] = useState(false);
   const [settings, setSettings] = useState<any>(null);
   const { currency, setCurrency, exchangeRate: bcvRate, eurExchangeRate: bcvEurRate, bcvDate, refreshRates, formatPrice, currencies: branchCurrencyList, cashRates } = useCurrency();
@@ -2387,7 +2386,6 @@ export default function POSPage() {
   const finalizeSaleBtnRef = useRef<HTMLButtonElement>(null);
   const paymentModalContentRef = useRef<HTMLDivElement>(null);
   const paymentAmountInputRef = useRef<HTMLInputElement>(null);
-  const refBoxRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   const acceptPayment = () => {
     if (!tempPaymentMethod) {
@@ -2430,7 +2428,6 @@ export default function POSPage() {
       setIsCustomTempAmount(false);
       setIsCustomTempCurrency(false);
       setTempReference("");
-      setRefSlots(["", "", "", "", "", ""]);
       setShowSplitPaymentForm(hasMoreToPay);
       if (!hasMoreToPay) setTempAmount("0");
     } else {
@@ -2520,7 +2517,6 @@ export default function POSPage() {
     setIsCustomTempAmount(false);
     setIsCustomTempCurrency(false);
     setTempReference("");
-    setRefSlots(["", "", "", "", "", ""]);
     setTempAmount(Math.max(0, roundCents(updatedTotal - walletDeduction)).toFixed(2));
     setIsPaymentModalOpen(true);
   };
@@ -5136,8 +5132,8 @@ export default function POSPage() {
                           })}
                         </div>
 
-                        {/* RIGHT: Fixed-height Currency selector + amount input + reference boxes */}
-                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3.5 sm:min-h-[470px] flex flex-col">
+                        {/* RIGHT: Enlarged Currency selector + amount input (fixed height matched with left column) */}
+                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-4 space-y-4 sm:min-h-[470px] flex flex-col">
                           {tempPaymentMethod === "CREDIT" ? (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between">
@@ -5206,20 +5202,21 @@ export default function POSPage() {
                             </div>
                           ) : (
                             <>
-                              {/* Visible Currency Selector Pills (not preselected by default; selectable via click or 1-4 once method picked) */}
-                              <div className="space-y-1.5">
+                              {/* Enlarged Currency Selector Cards (not preselected by default; selectable via click or 1-4 once method picked) */}
+                              <div className="space-y-2.5 flex-1 flex flex-col justify-center">
                                 <div className="flex items-center justify-between">
-                                  <label className="text-[11px] font-bold text-muted-foreground">Moneda en que paga</label>
-                                  <span className="text-[10px] text-muted-foreground">
+                                  <label className="text-xs font-bold text-muted-foreground">Moneda en que paga</label>
+                                  <span className="text-[11px] font-medium text-muted-foreground">
                                     {!tempCurrency
                                       ? (tempPaymentMethod ? "Elige moneda (1–4)" : "Sin seleccionar")
                                       : tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
                                   </span>
                                 </div>
-                                <div className="grid grid-cols-2 gap-2">
+                                <div className="grid grid-cols-2 gap-3">
                                   {branchCurrencyList.map((cur, idx) => {
                                     const active = tempCurrency === cur;
                                     const label = cur === "USD" ? "$ USD" : cur === "VES" ? "Bs VES" : cur === "EUR" ? "€ EUR" : "COP";
+                                    const subLabel = cur === "USD" ? "Dólares" : cur === "VES" ? "Bolívares" : cur === "EUR" ? "Euros" : "Pesos";
                                     return (
                                       <button
                                         key={cur}
@@ -5232,15 +5229,20 @@ export default function POSPage() {
                                         }}
                                         onClick={() => selectPaymentCurrency(cur)}
                                         className={cn(
-                                          "min-h-[64px] h-16 rounded-xl px-3.5 text-sm font-bold transition-colors flex items-center justify-between gap-2",
+                                          "min-h-[86px] sm:min-h-[96px] rounded-xl px-4 py-3 text-left transition-colors flex items-center justify-between gap-2",
                                           active
                                             ? "border border-primary/75 bg-primary/[0.08] text-primary"
                                             : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50"
                                         )}
                                       >
-                                        <span>{label}</span>
+                                        <span className="flex flex-col">
+                                          <span className="text-base font-extrabold leading-tight">{label}</span>
+                                          <span className={cn("text-[11px] font-medium mt-1", active ? "text-primary/80" : "text-muted-foreground")}>
+                                            {subLabel}
+                                          </span>
+                                        </span>
                                         <kbd className={cn(
-                                          "rounded px-1.5 py-0.5 text-[10px] font-mono font-bold leading-none",
+                                          "rounded-md px-2 py-1 text-[11px] font-mono font-bold leading-none shrink-0",
                                           active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
                                         )}>
                                           {idx + 1}
@@ -5251,10 +5253,10 @@ export default function POSPage() {
                                 </div>
                               </div>
 
-                              {/* Always-Visible Amount Input with inline Aceptar button (also submits on Enter when method + currency chosen) */}
-                              <div className="space-y-1.5">
+                              {/* Enlarged Amount Input with prominent inline Aceptar button */}
+                              <div className="space-y-2 pt-1">
                                 <div className="flex items-center justify-between">
-                                  <label className="text-[11px] font-bold text-muted-foreground">Monto recibido</label>
+                                  <label className="text-xs font-bold text-muted-foreground">Monto recibido</label>
                                   {isCustomTempAmount && tempCurrency && (
                                     <button
                                       type="button"
@@ -5262,22 +5264,22 @@ export default function POSPage() {
                                         setIsCustomTempAmount(false);
                                         setTempAmount(getRequiredAmountForSelection(tempPaymentMethod, tempCurrency));
                                       }}
-                                      className="text-[11px] font-bold text-primary hover:underline"
+                                      className="text-xs font-bold text-primary hover:underline"
                                     >
                                       Monto exacto
                                     </button>
                                   )}
                                 </div>
                                 <div className="relative">
-                                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-extrabold text-muted-foreground">
+                                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-base font-extrabold text-muted-foreground">
                                     {previewCurrency === "USD" ? "$" : previewCurrency === "VES" ? "Bs" : previewCurrency === "EUR" ? "€" : "COP"}
                                   </span>
                                   <Input
                                     ref={paymentAmountInputRef}
                                     type="number"
                                     className={cn(
-                                      "h-12 pr-24 rounded-xl bg-card text-base font-bold border-border/80 tracking-tight tabular-nums shadow-none focus-visible:ring-0 focus-visible:border-primary",
-                                      previewCurrency === "COP" ? "pl-12" : previewCurrency === "VES" ? "pl-9" : "pl-7"
+                                      "h-16 pr-28 rounded-xl bg-card text-2xl font-extrabold border-border/80 tracking-tight tabular-nums shadow-none focus-visible:ring-0 focus-visible:border-primary",
+                                      previewCurrency === "COP" ? "pl-14" : previewCurrency === "VES" ? "pl-11" : "pl-9"
                                     )}
                                     value={tempAmount}
                                     onChange={(e) => {
@@ -5298,117 +5300,25 @@ export default function POSPage() {
                                     title="Confirmar este monto como pago recibido (Enter)"
                                     onClick={acceptPayment}
                                     className={cn(
-                                      "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 items-center justify-center gap-1 rounded-lg border px-3 text-xs font-bold transition-colors disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground",
+                                      "absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-12 items-center justify-center gap-1.5 rounded-lg border px-4 text-sm font-bold transition-colors disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground",
                                       addedPayments.length === 1 && addedRemainingToPay <= 0.001
                                         ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600"
                                         : "border-primary/40 bg-primary/15 text-primary hover:bg-primary/25"
                                     )}
                                   >
                                     {addedPayments.length === 1 && addedRemainingToPay <= 0.001 ? (
-                                      <><IconCheck size={14} /> Aceptado</>
+                                      <><IconCheck size={16} /> Aceptado</>
                                     ) : "Aceptar"}
                                   </button>
                                 </div>
                                 {draftUsdAmount > 0 && (
-                                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                                  <p className="text-xs font-semibold text-muted-foreground tabular-nums">
                                     {previewCurrency === "VES"
                                       ? `Equivale a $${draftUsdAmount.toFixed(2)} USD`
                                       : `Equivale a Bs ${(draftUsdAmount * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                   </p>
                                 )}
                               </div>
-
-                              {/* 6-digit reference boxes (when method !== CASH && !== WALLET) */}
-                              {tempPaymentMethod && tempPaymentMethod !== "CASH" && tempPaymentMethod !== "WALLET" && (
-                                <div className="space-y-1.5" data-ref-boxes>
-                                  <div className="flex items-center justify-between">
-                                    <label className="text-[11px] font-bold text-muted-foreground">Últimos 6 dígitos de referencia <span className="font-normal">(opcional)</span></label>
-                                    {tempReference && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setRefSlots(["", "", "", "", "", ""]);
-                                          setTempReference("");
-                                        }}
-                                        className="text-[10px] font-bold text-muted-foreground hover:text-foreground"
-                                      >
-                                        Limpiar
-                                      </button>
-                                    )}
-                                  </div>
-                                  <div className="grid grid-cols-6 gap-1.5">
-                                    {refSlots.map((digit, idx) => (
-                                      <input
-                                        key={idx}
-                                        ref={(el) => { refBoxRefs.current[idx] = el; }}
-                                        type="text"
-                                        inputMode="numeric"
-                                        maxLength={1}
-                                        value={digit}
-                                        placeholder="•"
-                                        onFocus={(e) => e.target.select()}
-                                        onPaste={(e) => {
-                                          const pasted = e.clipboardData.getData("text").replace(/\D/g, "");
-                                          if (!pasted) return;
-                                          e.preventDefault();
-                                          const last6 = pasted.slice(-6).split("");
-                                          const next = ["", "", "", "", "", ""];
-                                          for (let k = 0; k < last6.length; k++) next[k] = last6[k];
-                                          setRefSlots(next);
-                                          setTempReference(next.join(""));
-                                          refBoxRefs.current[Math.min(5, last6.length - 1)]?.focus();
-                                        }}
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Backspace") {
-                                            e.preventDefault();
-                                            const next = [...refSlots];
-                                            if (next[idx]) {
-                                              next[idx] = "";
-                                              setRefSlots(next);
-                                              setTempReference(next.join(""));
-                                            } else if (idx > 0) {
-                                              next[idx - 1] = "";
-                                              setRefSlots(next);
-                                              setTempReference(next.join(""));
-                                              refBoxRefs.current[idx - 1]?.focus();
-                                            }
-                                          } else if (e.key === "ArrowLeft" && idx > 0) {
-                                            e.preventDefault();
-                                            refBoxRefs.current[idx - 1]?.focus();
-                                          } else if (e.key === "ArrowRight" && idx < 5) {
-                                            e.preventDefault();
-                                            refBoxRefs.current[idx + 1]?.focus();
-                                          }
-                                        }}
-                                        onChange={(e) => {
-                                          const clean = e.target.value.replace(/\D/g, "");
-                                          const next = [...refSlots];
-                                          if (!clean) {
-                                            next[idx] = "";
-                                            setRefSlots(next);
-                                            setTempReference(next.join(""));
-                                            return;
-                                          }
-                                          if (clean.length > 1) {
-                                            const last6 = clean.slice(-6).split("");
-                                            const filled = ["", "", "", "", "", ""];
-                                            for (let k = 0; k < last6.length; k++) filled[k] = last6[k];
-                                            setRefSlots(filled);
-                                            setTempReference(filled.join(""));
-                                            refBoxRefs.current[Math.min(5, last6.length - 1)]?.focus();
-                                            return;
-                                          }
-                                          next[idx] = clean;
-                                          setRefSlots(next);
-                                          setTempReference(next.join(""));
-                                          if (idx < 5) refBoxRefs.current[idx + 1]?.focus();
-                                        }}
-                                        className="h-10 w-full rounded-lg border border-border bg-card text-center font-mono text-sm font-bold text-foreground outline-none transition-colors focus:border focus:border-primary/75 focus:bg-primary/[0.04]"
-                                      />
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
 
                               {tempPaymentMethod === "WALLET" && selectedClientId !== "consumidor-final" && (
                                 <div className="flex items-center gap-1.5 px-1">
@@ -5418,15 +5328,15 @@ export default function POSPage() {
                               )}
 
                               {!tempPaymentMethod ? (
-                                <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-center text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                <div className="mt-auto rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
                                   1. Elige método (izquierda o 1–4) · 2. Elige moneda (1–4)
                                 </div>
                               ) : !tempCurrency ? (
-                                <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-center text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                <div className="mt-auto rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
                                   Ahora elige la moneda en que paga (clic o teclas 1–4)
                                 </div>
                               ) : addedPayments.length === 0 ? (
-                                <p className="text-[11px] text-muted-foreground text-center">
+                                <p className="mt-auto text-xs text-muted-foreground text-center">
                                   ¿Pago mixto? Cambia el monto y pulsa <span className="font-bold text-foreground">Aceptar</span> o <span className="font-bold text-foreground">Enter</span>
                                 </p>
                               ) : null}
