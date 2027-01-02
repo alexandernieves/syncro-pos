@@ -41,8 +41,12 @@ import {
   IconEye, IconPencil, IconScan, IconCamera, IconBarcode, IconAlertCircle, IconCircleCheckFilled, IconCheck, IconAlertTriangle,
   IconHexagon, IconWorld, IconBuilding, IconHistory, IconReceipt, IconFilter, IconArrowBackUp, IconBan,
   IconPlayerPause, IconReceiptOff, IconList, IconFingerprint, IconCalendar as IconCalendarTabler, IconKeyboard,
-  IconPackage, IconPackageImport, IconScale, IconLock, IconDiscount, IconInfoCircle, IconShieldCheck, IconShieldLock, IconBuildingStore, IconBrandWhatsapp
+  IconPackage, IconPackageImport, IconScale, IconLock, IconDiscount, IconInfoCircle, IconShieldCheck, IconShieldLock, IconBuildingStore, IconBrandWhatsapp, IconGripVertical
 } from "@tabler/icons-react";
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { formatWhatsAppNumber } from "@/lib/phone-countries";
 import { playUiSound } from "@/lib/ui-sounds";
 import { format } from "date-fns";
@@ -181,6 +185,32 @@ type Shift = {
     PAYPAL: number;
   };
 };
+
+function SortableCheckoutButton({
+  id,
+  children,
+  className,
+  ...props
+}: Omit<React.ComponentProps<"button">, "id"> & { id: string }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      {...attributes}
+      {...listeners}
+      {...props}
+      className={cn(
+        "touch-none select-none cursor-grab active:cursor-grabbing",
+        className,
+        isDragging && "z-30 opacity-95 shadow-xl ring-2 ring-primary/45"
+      )}
+    >
+      {children}
+    </button>
+  );
+}
 
 // Credit Status Radial component
 const CreditRadial = ({ client }: { client: any }) => {
@@ -827,6 +857,36 @@ export default function POSPage() {
   const [baseCurrency, setBaseCurrency] = useState<"USD" | "EUR">("USD");
   const [useWalletBalance, setUseWalletBalance] = useState(false);
   const [tempCurrency, setTempCurrency] = useState<CashCurrency | null>(null);
+  const [paymentMethodOrder, setPaymentMethodOrder] = useState<PosPaymentMethod[]>([]);
+  const [paymentCurrencyOrder, setPaymentCurrencyOrder] = useState<CashCurrency[]>([]);
+  useEffect(() => {
+    try {
+      const savedMethods = localStorage.getItem("pos_payment_method_order");
+      if (savedMethods) {
+        const parsed = JSON.parse(savedMethods);
+        if (Array.isArray(parsed)) setPaymentMethodOrder(parsed);
+      }
+      const savedCurrencies = localStorage.getItem("pos_payment_currency_order");
+      if (savedCurrencies) {
+        const parsed = JSON.parse(savedCurrencies);
+        if (Array.isArray(parsed)) setPaymentCurrencyOrder(parsed);
+      }
+    } catch {}
+  }, []);
+  const orderedCurrencyList = useMemo(() => {
+    if (!paymentCurrencyOrder.length) return branchCurrencyList;
+    return [...branchCurrencyList].sort((a, b) => {
+      const ia = paymentCurrencyOrder.indexOf(a);
+      const ib = paymentCurrencyOrder.indexOf(b);
+      if (ia === -1 && ib === -1) return 0;
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+  }, [branchCurrencyList, paymentCurrencyOrder]);
+  const paymentCardSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
   // Currency the change is handed back in (null = the one of the last cash payment)
   const [changeCurrency, setChangeCurrency] = useState<CashCurrency | null>(null);
 
@@ -2332,8 +2392,43 @@ export default function POSPage() {
       hint: selectedClientId === "consumidor-final" ? "Requiere cliente" : "Sumar a libreta",
       icon: <IconHistory size={18} />,
     });
-    return items.map((item, idx) => ({ ...item, hotkey: idx < 9 ? String(idx + 1) : undefined }));
-  }, [settings, selectedClientId, availableWallet, creditIsBlockedForClient]);
+    const sorted = paymentMethodOrder.length
+      ? [...items].sort((a, b) => {
+          const ia = paymentMethodOrder.indexOf(a.id);
+          const ib = paymentMethodOrder.indexOf(b.id);
+          if (ia === -1 && ib === -1) return 0;
+          if (ia === -1) return 1;
+          if (ib === -1) return -1;
+          return ia - ib;
+        })
+      : items;
+    return sorted.map((item, idx) => ({ ...item, hotkey: idx < 9 ? String(idx + 1) : undefined }));
+  }, [settings, selectedClientId, availableWallet, creditIsBlockedForClient, paymentMethodOrder]);
+
+  const handlePaymentMethodDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const currentIds = paymentMethodOptions.map((o) => o.id);
+    const oldIdx = currentIds.indexOf(active.id as PosPaymentMethod);
+    const newIdx = currentIds.indexOf(over.id as PosPaymentMethod);
+    if (oldIdx === -1 || newIdx === -1) return;
+    const nextOrder = arrayMove(currentIds, oldIdx, newIdx);
+    setPaymentMethodOrder(nextOrder);
+    try { localStorage.setItem("pos_payment_method_order", JSON.stringify(nextOrder)); } catch {}
+    playUiSound("tick");
+  };
+
+  const handlePaymentCurrencyDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIdx = orderedCurrencyList.indexOf(active.id as CashCurrency);
+    const newIdx = orderedCurrencyList.indexOf(over.id as CashCurrency);
+    if (oldIdx === -1 || newIdx === -1) return;
+    const nextOrder = arrayMove(orderedCurrencyList, oldIdx, newIdx);
+    setPaymentCurrencyOrder(nextOrder);
+    try { localStorage.setItem("pos_payment_currency_order", JSON.stringify(nextOrder)); } catch {}
+    playUiSound("tick");
+  };
 
   const selectPaymentMethod = (method: PosPaymentMethod) => {
     if (method === "CREDIT" && creditIsBlockedForClient) {
@@ -2480,7 +2575,7 @@ export default function POSPage() {
         }
       } else if (tempPaymentMethod !== "CREDIT") {
         const idx = Number(e.key) - 1;
-        const cur = branchCurrencyList[idx];
+        const cur = orderedCurrencyList[idx];
         if (cur) {
           e.preventDefault();
           e.stopPropagation();
@@ -5177,58 +5272,68 @@ export default function POSPage() {
                   {((addedRemainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm)) || (addedPayments.length === 1 && !showSplitPaymentForm)) && (
                     <>
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch sm:min-h-[460px] animate-in fade-in slide-in-from-top-2 duration-300">
-                        {/* LEFT: Vertical tall payment cards stretched to match right box height */}
-                        <div className="sm:col-span-6 flex flex-col gap-2.5 h-full">
-                          {paymentMethodOptions.map((opt) => {
-                            const isSelected = tempPaymentMethod === opt.id;
-                            const isDisabled = (!(addedPayments.length === 1 && addedRemainingToPay <= 0.001) && addedPayments.some((p) => p.method === opt.id)) || (opt.id === "CREDIT" && creditIsBlockedForClient);
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                data-payment-method-btn
-                                disabled={isDisabled}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter" || e.key === " ") {
-                                    e.preventDefault();
-                                  }
-                                }}
-                                onClick={() => selectPaymentMethod(opt.id)}
-                                className={cn(
-                                  "relative flex-1 flex items-center gap-3.5 rounded-xl px-4 py-4 min-h-[68px] text-left transition-colors",
-                                  isSelected
-                                    ? "border border-primary/75 bg-primary/[0.08] text-primary"
-                                    : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
-                                  isDisabled && "opacity-40 pointer-events-none"
-                                )}
-                              >
-                                <span className={cn(
-                                  "flex size-9 shrink-0 items-center justify-center rounded-xl",
-                                  isSelected ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
-                                )}>
-                                  {opt.icon}
-                                </span>
-                                <span className="min-w-0 flex-1 flex flex-col">
-                                  <span className="no-type-scale truncate text-[14px] font-bold leading-tight">{opt.label}</span>
-                                  <span className={cn(
-                                    "truncate text-[11px] font-medium mt-0.5",
-                                    isSelected ? "text-primary/80" : "text-muted-foreground"
-                                  )}>
-                                    {opt.hint}
-                                  </span>
-                                </span>
-                                {opt.hotkey && (
-                                  <kbd className={cn(
-                                    "rounded-md px-2.5 py-1 text-[11px] font-mono font-bold leading-none shrink-0",
-                                    isSelected ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
-                                  )}>
-                                    {opt.hotkey}
-                                  </kbd>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {/* LEFT: Draggable vertical tall payment cards (reordering updates 1-4 hotkeys) */}
+                        <DndContext
+                          sensors={paymentCardSensors}
+                          collisionDetection={closestCenter}
+                          modifiers={[restrictToVerticalAxis]}
+                          onDragEnd={handlePaymentMethodDragEnd}
+                        >
+                          <SortableContext items={paymentMethodOptions.map((o) => o.id)} strategy={verticalListSortingStrategy}>
+                            <div className="sm:col-span-6 flex flex-col gap-2.5 h-full">
+                              {paymentMethodOptions.map((opt) => {
+                                const isSelected = tempPaymentMethod === opt.id;
+                                const isDisabled = (!(addedPayments.length === 1 && addedRemainingToPay <= 0.001) && addedPayments.some((p) => p.method === opt.id)) || (opt.id === "CREDIT" && creditIsBlockedForClient);
+                                return (
+                                  <SortableCheckoutButton
+                                    key={opt.id}
+                                    id={opt.id}
+                                    data-payment-method-btn
+                                    disabled={isDisabled}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                      }
+                                    }}
+                                    onClick={() => selectPaymentMethod(opt.id)}
+                                    className={cn(
+                                      "relative flex-1 flex items-center gap-3 rounded-xl px-3.5 py-4 min-h-[68px] text-left transition-colors",
+                                      isSelected
+                                        ? "border border-primary/75 bg-primary/[0.08] text-primary"
+                                        : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
+                                      isDisabled && "opacity-40 pointer-events-none"
+                                    )}
+                                  >
+                                    <IconGripVertical size={15} className="text-muted-foreground/40 shrink-0" />
+                                    <span className={cn(
+                                      "flex size-9 shrink-0 items-center justify-center rounded-xl",
+                                      isSelected ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+                                    )}>
+                                      {opt.icon}
+                                    </span>
+                                    <span className="min-w-0 flex-1 flex flex-col">
+                                      <span className="no-type-scale truncate text-[14px] font-bold leading-tight">{opt.label}</span>
+                                      <span className={cn(
+                                        "truncate text-[11px] font-medium mt-0.5",
+                                        isSelected ? "text-primary/80" : "text-muted-foreground"
+                                      )}>
+                                        {opt.hint}
+                                      </span>
+                                    </span>
+                                    {opt.hotkey && (
+                                      <kbd className={cn(
+                                        "rounded-md px-2.5 py-1 text-[11px] font-mono font-bold leading-none shrink-0",
+                                        isSelected ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+                                      )}>
+                                        {opt.hotkey}
+                                      </kbd>
+                                    )}
+                                  </SortableCheckoutButton>
+                                );
+                              })}
+                            </div>
+                          </SortableContext>
+                        </DndContext>
 
                         {/* RIGHT: Enlarged Currency column + larger amount input */}
                         <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3.5 sm:min-h-[460px] flex flex-col">
@@ -5310,56 +5415,66 @@ export default function POSPage() {
                                       : tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
                                   </span>
                                 </div>
-                                <div className="flex-1 flex flex-col gap-2.5">
-                                  {branchCurrencyList.map((cur, idx) => {
-                                    const active = tempCurrency === cur;
-                                    const symbol = cur === "USD" ? "$" : cur === "VES" ? "Bs" : cur === "EUR" ? "€" : "COP";
-                                    const label = cur === "USD" ? "USD" : cur === "VES" ? "VES" : cur === "EUR" ? "EUR" : "COP";
-                                    const subLabel = cur === "USD" ? "Dólares" : cur === "VES" ? "Bolívares" : cur === "EUR" ? "Euros" : "Pesos";
-                                    return (
-                                      <button
-                                        key={cur}
-                                        type="button"
-                                        data-currency-btn
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Enter" || e.key === " ") {
-                                            e.preventDefault();
-                                          }
-                                        }}
-                                        onClick={() => selectPaymentCurrency(cur)}
-                                        className={cn(
-                                          "relative flex-1 flex items-center gap-3.5 rounded-xl px-4 py-3.5 min-h-[72px] text-left transition-colors",
-                                          active
-                                            ? "border border-primary/75 bg-primary/[0.08] text-primary"
-                                            : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
-                                          !tempPaymentMethod && "opacity-65"
-                                        )}
-                                      >
-                                        <span className={cn(
-                                          "flex size-10 shrink-0 items-center justify-center rounded-xl text-sm font-black",
-                                          active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
-                                        )}>
-                                          {symbol}
-                                        </span>
-                                        <span className="min-w-0 flex-1 flex flex-col">
-                                          <span className="no-type-scale truncate text-base font-extrabold leading-tight">{label}</span>
-                                          <span className={cn(
-                                            "truncate text-xs font-medium mt-0.5",
-                                            active ? "text-primary/80" : "text-muted-foreground"
-                                          )}>
-                                            {subLabel}
-                                          </span>
-                                        </span>
-                                        <kbd className={cn(
-                                          "rounded-md px-2.5 py-1 text-xs font-mono font-bold leading-none shrink-0",
-                                          active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
-                                        )}>
-                                          {idx + 1}
-                                        </kbd>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
+                                <DndContext
+                                  sensors={paymentCardSensors}
+                                  collisionDetection={closestCenter}
+                                  modifiers={[restrictToVerticalAxis]}
+                                  onDragEnd={handlePaymentCurrencyDragEnd}
+                                >
+                                  <SortableContext items={orderedCurrencyList} strategy={verticalListSortingStrategy}>
+                                    <div className="flex-1 flex flex-col gap-2.5">
+                                      {orderedCurrencyList.map((cur, idx) => {
+                                        const active = tempCurrency === cur;
+                                        const symbol = cur === "USD" ? "$" : cur === "VES" ? "Bs" : cur === "EUR" ? "€" : "COP";
+                                        const label = cur === "USD" ? "USD" : cur === "VES" ? "VES" : cur === "EUR" ? "EUR" : "COP";
+                                        const subLabel = cur === "USD" ? "Dólares" : cur === "VES" ? "Bolívares" : cur === "EUR" ? "Euros" : "Pesos";
+                                        return (
+                                          <SortableCheckoutButton
+                                            key={cur}
+                                            id={cur}
+                                            data-currency-btn
+                                            onKeyDown={(e) => {
+                                              if (e.key === "Enter" || e.key === " ") {
+                                                e.preventDefault();
+                                              }
+                                            }}
+                                            onClick={() => selectPaymentCurrency(cur)}
+                                            className={cn(
+                                              "relative flex-1 flex items-center gap-3 rounded-xl px-3.5 py-3.5 min-h-[72px] text-left transition-colors",
+                                              active
+                                                ? "border border-primary/75 bg-primary/[0.08] text-primary"
+                                                : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50",
+                                              !tempPaymentMethod && "opacity-65"
+                                            )}
+                                          >
+                                            <IconGripVertical size={15} className="text-muted-foreground/40 shrink-0" />
+                                            <span className={cn(
+                                              "flex size-10 shrink-0 items-center justify-center rounded-xl text-sm font-black",
+                                              active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+                                            )}>
+                                              {symbol}
+                                            </span>
+                                            <span className="min-w-0 flex-1 flex flex-col">
+                                              <span className="no-type-scale truncate text-base font-extrabold leading-tight">{label}</span>
+                                              <span className={cn(
+                                                "truncate text-xs font-medium mt-0.5",
+                                                active ? "text-primary/80" : "text-muted-foreground"
+                                              )}>
+                                                {subLabel}
+                                              </span>
+                                            </span>
+                                            <kbd className={cn(
+                                              "rounded-md px-2.5 py-1 text-xs font-mono font-bold leading-none shrink-0",
+                                              active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+                                            )}>
+                                              {idx + 1}
+                                            </kbd>
+                                          </SortableCheckoutButton>
+                                        );
+                                      })}
+                                    </div>
+                                  </SortableContext>
+                                </DndContext>
                               </div>
 
                               {/* Enlarged Amount Input with inline Aceptar */}
