@@ -5043,7 +5043,7 @@ export default function POSPage() {
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
 
                 {/* Wallet Toggle */}
                 {selectedClientId !== "consumidor-final" && availableWallet > 0 && (
@@ -5067,20 +5067,46 @@ export default function POSPage() {
                   </div>
                 )}
 
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between border-b pb-2">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b pb-1.5">
                     <h4 className="text-xs font-semibold text-muted-foreground tracking-tight">Métodos de pago y moneda</h4>
                     <span className="text-[11px] text-muted-foreground">
                       {!tempPaymentMethod ? "Elige cómo paga el cliente (o presiona 1–4)" : "Cambia el método o moneda al instante"}
                     </span>
                   </div>
 
+                  {(() => {
+                    const primaryCur: CashCurrency =
+                      tempCurrency ||
+                      (changeCurrency && liveChangeDue > 0.001 ? changeCurrency : null) ||
+                      (([...effectivePaymentsForSummary].reverse().find((x: any) => x?.currency) as any)?.currency as CashCurrency | undefined) ||
+                      "USD";
+
+                    const formatAmountForCur = (usdAmt: number, cur: CashCurrency, isChangeMode = false) => {
+                      if (cur === "VES") {
+                        return `Bs ${(usdAmt * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                      }
+                      if (cur === "USD") return `$${usdAmt.toFixed(2)} USD`;
+                      if (cur === "EUR") {
+                        const v = isChangeMode ? cashChange(usdAmt * cashRates.EUR, "EUR") : fromUsd(usdAmt, "EUR", cashRates);
+                        return formatMoney(v, "EUR");
+                      }
+                      const copVal = isChangeMode ? cashChange(usdAmt * cashRates.COP, "COP") : cashDue(fromUsd(usdAmt, "COP", cashRates), "COP");
+                      return formatMoney(copVal, "COP");
+                    };
+
+                    const secondaryCurs = branchCurrencyList.filter(
+                      (c) => c !== primaryCur && (c === "USD" || cashRates[c] > 0),
+                    );
+
+                    return (
+                      <>
                   {/* Payment Entry Form: Keep visible in place when single payment accepted; show split picker only for mixto */}
                   {((addedRemainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm)) || (addedPayments.length === 1 && !showSplitPaymentForm)) && (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch sm:min-h-[470px] animate-in fade-in slide-in-from-top-2 duration-300">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch sm:min-h-[410px] animate-in fade-in slide-in-from-top-2 duration-300">
                         {/* LEFT: Vertical tall payment cards stretched to match fixed right box height */}
-                        <div className="sm:col-span-6 flex flex-col gap-2.5 h-full">
+                        <div className="sm:col-span-6 flex flex-col gap-2 h-full">
                           {paymentMethodOptions.map((opt) => {
                             const isSelected = tempPaymentMethod === opt.id;
                             const isDisabled = (!(addedPayments.length === 1 && addedRemainingToPay <= 0.001) && addedPayments.some((p) => p.method === opt.id)) || (opt.id === "CREDIT" && creditIsBlockedForClient);
@@ -5132,8 +5158,8 @@ export default function POSPage() {
                           })}
                         </div>
 
-                        {/* RIGHT: Enlarged Currency selector + amount input (fixed height matched with left column) */}
-                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-4 space-y-4 sm:min-h-[470px] flex flex-col">
+                        {/* RIGHT: Enlarged Currency selector + amount input + unified live status */}
+                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3 sm:min-h-[410px] flex flex-col">
                           {tempPaymentMethod === "CREDIT" ? (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between">
@@ -5203,7 +5229,7 @@ export default function POSPage() {
                           ) : (
                             <>
                               {/* Enlarged Currency Selector Cards (not preselected by default; selectable via click or 1-4 once method picked) */}
-                              <div className="space-y-2.5 flex-1 flex flex-col justify-center">
+                              <div className="space-y-2">
                                 <div className="flex items-center justify-between">
                                   <label className="text-xs font-bold text-muted-foreground">Moneda en que paga</label>
                                   <span className="text-[11px] font-medium text-muted-foreground">
@@ -5212,7 +5238,7 @@ export default function POSPage() {
                                       : tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
                                   </span>
                                 </div>
-                                <div className="grid grid-cols-2 gap-3">
+                                <div className="grid grid-cols-2 gap-2.5">
                                   {branchCurrencyList.map((cur, idx) => {
                                     const active = tempCurrency === cur;
                                     const label = cur === "USD" ? "$ USD" : cur === "VES" ? "Bs VES" : cur === "EUR" ? "€ EUR" : "COP";
@@ -5229,7 +5255,7 @@ export default function POSPage() {
                                         }}
                                         onClick={() => selectPaymentCurrency(cur)}
                                         className={cn(
-                                          "min-h-[86px] sm:min-h-[96px] rounded-xl px-4 py-3 text-left transition-colors flex items-center justify-between gap-2",
+                                          "min-h-[72px] sm:min-h-[76px] rounded-xl px-3.5 py-2.5 text-left transition-colors flex items-center justify-between gap-2",
                                           active
                                             ? "border border-primary/75 bg-primary/[0.08] text-primary"
                                             : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50"
@@ -5253,11 +5279,11 @@ export default function POSPage() {
                                 </div>
                               </div>
 
-                              {/* Enlarged Amount Input with prominent inline Aceptar button */}
-                              <div className="space-y-2 pt-1">
+                              {/* Enlarged Amount Input with inline Aceptar + unified live Pendiente / Vuelto / Pago completado */}
+                              <div className="space-y-2.5 flex-1 flex flex-col justify-end">
                                 <div className="flex items-center justify-between">
                                   <label className="text-xs font-bold text-muted-foreground">Monto recibido</label>
-                                  {isCustomTempAmount && tempCurrency && (
+                                  {isCustomTempAmount && tempCurrency ? (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -5268,7 +5294,11 @@ export default function POSPage() {
                                     >
                                       Monto exacto
                                     </button>
-                                  )}
+                                  ) : tempCurrency && addedPayments.length === 0 ? (
+                                    <span className="text-[10px] text-muted-foreground">
+                                      Mixto: edita y <span className="font-semibold text-foreground">Enter</span>
+                                    </span>
+                                  ) : null}
                                 </div>
                                 <div className="relative">
                                   <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-base font-extrabold text-muted-foreground">
@@ -5278,7 +5308,7 @@ export default function POSPage() {
                                     ref={paymentAmountInputRef}
                                     type="number"
                                     className={cn(
-                                      "h-16 pr-28 rounded-xl bg-card text-2xl font-extrabold border-border/80 tracking-tight tabular-nums shadow-none focus-visible:ring-0 focus-visible:border-primary",
+                                      "h-14 pr-28 rounded-xl bg-card text-2xl font-extrabold border-border/80 tracking-tight tabular-nums shadow-none focus-visible:ring-0 focus-visible:border-primary",
                                       previewCurrency === "COP" ? "pl-14" : previewCurrency === "VES" ? "pl-11" : "pl-9"
                                     )}
                                     value={tempAmount}
@@ -5300,7 +5330,7 @@ export default function POSPage() {
                                     title="Confirmar este monto como pago recibido (Enter)"
                                     onClick={acceptPayment}
                                     className={cn(
-                                      "absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-12 items-center justify-center gap-1.5 rounded-lg border px-4 text-sm font-bold transition-colors disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground",
+                                      "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border px-4 text-sm font-bold transition-colors disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground",
                                       addedPayments.length === 1 && addedRemainingToPay <= 0.001
                                         ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600"
                                         : "border-primary/40 bg-primary/15 text-primary hover:bg-primary/25"
@@ -5311,35 +5341,73 @@ export default function POSPage() {
                                     ) : "Aceptar"}
                                   </button>
                                 </div>
-                                {draftUsdAmount > 0 && (
-                                  <p className="text-xs font-semibold text-muted-foreground tabular-nums">
-                                    {previewCurrency === "VES"
-                                      ? `Equivale a $${draftUsdAmount.toFixed(2)} USD`
-                                      : `Equivale a Bs ${(draftUsdAmount * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                                  </p>
+
+                                {tempPaymentMethod === "WALLET" && selectedClientId !== "consumidor-final" && (
+                                  <div className="flex items-center gap-1.5 px-1">
+                                    <div className="size-1.5 rounded-full bg-primary" />
+                                    <span className="text-[11px] font-bold text-primary">Saldo disponible: ${availableWallet.toFixed(2)}</span>
+                                  </div>
+                                )}
+
+                                {/* Unified live status panel inside the right card */}
+                                {!tempPaymentMethod ? (
+                                  <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-3 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
+                                    1. Elige método (izquierda o 1–4) · 2. Elige moneda (1–4)
+                                  </div>
+                                ) : !tempCurrency && liveChangeDue <= 0.001 && addedPayments.length === 0 ? (
+                                  <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-3 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
+                                    Ahora elige la moneda en que paga (clic o teclas 1–4)
+                                  </div>
+                                ) : liveChangeDue > 0.001 ? (
+                                  <div className="rounded-xl bg-blue-500/5 border border-blue-500/20 px-3.5 py-2.5 flex flex-col items-center gap-1.5 text-center">
+                                    <span className="text-[11px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
+                                    <span className="text-xl font-extrabold text-blue-600 tabular-nums tracking-tight leading-none">
+                                      {formatAmountForCur(liveChangeDue, primaryCur, true)}
+                                    </span>
+                                    {secondaryCurs.length > 0 && (
+                                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
+                                        {secondaryCurs.map((c) => (
+                                          <span key={c} className="rounded-md bg-blue-500/10 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                                            {formatAmountForCur(liveChangeDue, c, true)}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : addedPayments.length > 0 && addedRemainingToPay <= 0.001 ? (
+                                  <div className="rounded-xl bg-primary/8 border border-primary/25 px-3.5 py-2.5 flex items-center justify-center gap-2.5">
+                                    <div className="size-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-sm shrink-0">
+                                      <IconCircleCheckFilled size={18} />
+                                    </div>
+                                    <div className="text-left leading-tight">
+                                      <span className="block text-xs font-bold text-primary">Pago completado</span>
+                                      {draftUsdAmount > 0 && (
+                                        <span className="block text-[11px] font-medium text-muted-foreground tabular-nums">
+                                          {previewCurrency === "VES"
+                                            ? `Equivale a $${draftUsdAmount.toFixed(2)} USD`
+                                            : `Equivale a Bs ${(draftUsdAmount * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="rounded-xl bg-amber-500/5 border border-amber-500/20 px-3.5 py-2.5 flex flex-col items-center gap-1.5 text-center">
+                                    <span className="text-[11px] font-semibold text-amber-600 tracking-tight">Pendiente por cobrar</span>
+                                    <span className="text-xl font-extrabold text-amber-500 tabular-nums tracking-tight leading-none">
+                                      {formatAmountForCur(livePendingUsd, primaryCur, false)}
+                                    </span>
+                                    {secondaryCurs.length > 0 && (
+                                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
+                                        {secondaryCurs.map((c) => (
+                                          <span key={c} className="rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                                            {formatAmountForCur(livePendingUsd, c, false)}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </div>
-
-                              {tempPaymentMethod === "WALLET" && selectedClientId !== "consumidor-final" && (
-                                <div className="flex items-center gap-1.5 px-1">
-                                  <div className="size-1.5 rounded-full bg-primary" />
-                                  <span className="text-[11px] font-bold text-primary">Saldo disponible: ${availableWallet.toFixed(2)}</span>
-                                </div>
-                              )}
-
-                              {!tempPaymentMethod ? (
-                                <div className="mt-auto rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
-                                  1. Elige método (izquierda o 1–4) · 2. Elige moneda (1–4)
-                                </div>
-                              ) : !tempCurrency ? (
-                                <div className="mt-auto rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
-                                  Ahora elige la moneda en que paga (clic o teclas 1–4)
-                                </div>
-                              ) : addedPayments.length === 0 ? (
-                                <p className="mt-auto text-xs text-muted-foreground text-center">
-                                  ¿Pago mixto? Cambia el monto y pulsa <span className="font-bold text-foreground">Aceptar</span> o <span className="font-bold text-foreground">Enter</span>
-                                </p>
-                              ) : null}
                             </>
                           )}
                         </div>
@@ -5513,136 +5581,65 @@ export default function POSPage() {
                     </div>
                   )}
 
-                  {/* Status Display Area: Cambio para el cliente / Pago completado / Pendiente por cobrar (only once currency chosen, chosen currency largest first) */}
-                  {(liveChangeDue > 0.001 || (addedPayments.length > 0 && addedRemainingToPay <= 0.001) || Boolean(tempCurrency) || addedPayments.length > 0) && (
-                  <div className="pt-2">
-                    {(() => {
-                      const primaryCur: CashCurrency =
-                        tempCurrency ||
-                        (changeCurrency && liveChangeDue > 0.001 ? changeCurrency : null) ||
-                        (([...effectivePaymentsForSummary].reverse().find((x: any) => x?.currency) as any)?.currency as CashCurrency | undefined) ||
-                        "USD";
-
-                      const formatAmountForCur = (usdAmt: number, cur: CashCurrency, isChangeMode = false) => {
-                        if (cur === "VES") {
-                          return `Bs ${(usdAmt * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-                        }
-                        if (cur === "USD") return `$${usdAmt.toFixed(2)} USD`;
-                        if (cur === "EUR") {
-                          const v = isChangeMode ? cashChange(usdAmt * cashRates.EUR, "EUR") : fromUsd(usdAmt, "EUR", cashRates);
-                          return formatMoney(v, "EUR");
-                        }
-                        const copVal = isChangeMode ? cashChange(usdAmt * cashRates.COP, "COP") : cashDue(fromUsd(usdAmt, "COP", cashRates), "COP");
-                        return formatMoney(copVal, "COP");
-                      };
-
-                      const secondaryCurs = branchCurrencyList.filter(
-                        (c) => c !== primaryCur && (c === "USD" || cashRates[c] > 0),
-                      );
-
-                      if (liveChangeDue > 0.001) {
-                        return (
-                          <div className="space-y-4">
-                            <div className="p-6 rounded-xl bg-blue-500/5 border border-blue-500/20 flex flex-col items-center gap-2.5 shadow-sm">
-                              <span className="text-[12px] font-semibold text-blue-600 tracking-tight">Cambio para el cliente</span>
-                              <div className="flex flex-col items-center gap-2 text-center">
-                                <span className="text-2xl font-bold text-blue-600 tabular-nums tracking-tight leading-none">
-                                  {formatAmountForCur(liveChangeDue, primaryCur, true)}
-                                </span>
-                                {secondaryCurs.length > 0 && (
-                                  <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-                                    {secondaryCurs.map((c) => (
-                                      <span key={c} className="rounded-md bg-blue-500/10 px-2.5 py-1 text-xs font-bold text-blue-700 dark:text-blue-400 tabular-nums">
-                                        {formatAmountForCur(liveChangeDue, c, true)}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                            {!saveChangeToWallet && (
-                              <div className="space-y-2 rounded-lg border p-4">
-                                <span className="text-xs font-semibold text-foreground/80">¿En qué moneda das el vuelto?</span>
-                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                                  {branchCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(liveChangeDue * cashRates[c], c) > 0).map((c) => {
-                                    const lastCash = [...effectivePaymentsForSummary].reverse().find((x: any) => x.method === "CASH") as any;
-                                    const selected = (changeCurrency ?? lastCash?.currency ?? tempCurrency ?? "USD") === c;
-                                    return (
-                                      <button key={c} type="button" onClick={() => setChangeCurrency(c)} className={cn("rounded-lg border px-3 py-2 text-left transition", selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted")}>
-                                        <span className="block text-[11px] text-muted-foreground">{CURRENCY_META[c].label}</span>
-                                        <span className="block text-sm font-bold tabular-nums">{formatMoney(cashChange(liveChangeDue * cashRates[c], c), c)}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                                <span className="block text-[11px] text-muted-foreground">El vuelto sale de la gaveta: el cierre de caja lo descuenta en esa moneda.</span>
-                              </div>
-                            )}
-                            {selectedClientId !== "consumidor-final" && (
-                              <div className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border">
-                                <div className="flex flex-col">
-                                  <span className="text-xs font-semibold text-foreground/80">Abonar al monedero</span>
-                                  <span className="text-[11px] text-muted-foreground font-medium">Guardar el vuelto para futuras compras</span>
-                                </div>
-                                <Switch checked={saveChangeToWallet} onCheckedChange={setSaveChangeToWallet} />
-                              </div>
-                            )}
+                  {/* Drawer Change Currency + Wallet Savings (only when change is due; summary card is unified above) */}
+                  {liveChangeDue > 0.001 && (
+                    <div className="space-y-2.5">
+                      {!saveChangeToWallet && (
+                        <div className="space-y-2 rounded-xl border p-3.5">
+                          <span className="text-xs font-semibold text-foreground/80">¿En qué moneda das el vuelto?</span>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            {branchCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(liveChangeDue * cashRates[c], c) > 0).map((c) => {
+                              const lastCash = [...effectivePaymentsForSummary].reverse().find((x: any) => x.method === "CASH") as any;
+                              const selected = (changeCurrency ?? lastCash?.currency ?? tempCurrency ?? "USD") === c;
+                              return (
+                                <button key={c} type="button" onClick={() => setChangeCurrency(c)} className={cn("rounded-lg border px-3 py-2 text-left transition", selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted")}>
+                                  <span className="block text-[11px] text-muted-foreground">{CURRENCY_META[c].label}</span>
+                                  <span className="block text-sm font-bold tabular-nums">{formatMoney(cashChange(liveChangeDue * cashRates[c], c), c)}</span>
+                                </button>
+                              );
+                            })}
                           </div>
-                        );
-                      }
-
-                      if (addedPayments.length > 0 && addedRemainingToPay <= 0.001) {
-                        return (
-                          <div className="p-6 rounded-xl bg-primary/5 border border-primary/20 flex flex-col items-center gap-3 shadow-sm">
-                            <span className="text-xs font-bold text-primary tracking-tight">Pago completado</span>
-                            <div className="size-12 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-md shadow-primary/20">
-                              <IconCircleCheckFilled size={26} />
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="p-6 rounded-xl bg-amber-500/5 border border-amber-500/20 flex flex-col items-center gap-2.5 shadow-sm">
-                          <span className="text-[12px] font-semibold text-amber-600 tracking-tight">Pendiente por cobrar</span>
-                          <div className="flex flex-col items-center gap-2 text-center">
-                            <span className="text-2xl font-bold text-amber-500 tabular-nums tracking-tight leading-none">
-                              {formatAmountForCur(livePendingUsd, primaryCur, false)}
-                            </span>
-                            {secondaryCurs.length > 0 && (
-                              <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-                                {secondaryCurs.map((c) => (
-                                  <span key={c} className="rounded-md bg-amber-500/10 px-2.5 py-1 text-xs font-bold text-amber-700 dark:text-amber-400 tabular-nums">
-                                    {formatAmountForCur(livePendingUsd, c, false)}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
+                          <span className="block text-[11px] text-muted-foreground">El vuelto sale de la gaveta: el cierre de caja lo descuenta en esa moneda.</span>
                         </div>
-                      );
-                    })()}
-                  </div>
+                      )}
+                      {selectedClientId !== "consumidor-final" && (
+                        <div className="flex items-center justify-between p-3.5 rounded-xl bg-muted/40 border">
+                          <div className="flex flex-col">
+                            <span className="text-xs font-semibold text-foreground/80">Abonar al monedero</span>
+                            <span className="text-[11px] text-muted-foreground font-medium">Guardar el vuelto para futuras compras</span>
+                          </div>
+                          <Switch checked={saveChangeToWallet} onCheckedChange={setSaveChangeToWallet} />
+                        </div>
+                      )}
+                    </div>
                   )}
 
-                  {/* Switch to enable/disable printing receipt */}
-                  <label htmlFor="print-receipt-switch" className="flex items-center justify-between p-4 rounded-lg bg-muted/40 border transition-all duration-300 cursor-pointer">
-                    <span className="text-lg font-bold text-foreground">Imprimir factura</span>
-                    <Switch id="print-receipt-switch" checked={printReceipt} onCheckedChange={setPrintReceipt} />
-                  </label>
-
-                  {selectedClientId !== "consumidor-final" && selectedClient?.phone?.trim() && (
-                    <label htmlFor="whatsapp-invoice-switch" className="flex items-center justify-between gap-3 p-4 rounded-lg bg-emerald-500/5 border border-emerald-500/20 cursor-pointer">
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <IconBrandWhatsapp size={22} className="shrink-0 text-emerald-600" />
-                        <span className="min-w-0">
-                          <span className="block text-sm font-bold text-foreground">Enviar factura por WhatsApp</span>
-                          <span className="block truncate text-[11px] text-muted-foreground">{formatWhatsAppNumber(selectedClient.phone)}</span>
-                        </span>
-                      </span>
-                      <Switch id="whatsapp-invoice-switch" checked={sendWhatsAppInvoice} onCheckedChange={toggleSendWhatsAppInvoice} />
+                  {/* Compact Receipt & WhatsApp Switches (side-by-side when client has WhatsApp) */}
+                  <div className={cn(
+                    "grid gap-2.5",
+                    selectedClientId !== "consumidor-final" && selectedClient?.phone?.trim() ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"
+                  )}>
+                    <label htmlFor="print-receipt-switch" className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-muted/40 border transition-all duration-300 cursor-pointer">
+                      <span className="text-sm font-bold text-foreground">Imprimir factura</span>
+                      <Switch id="print-receipt-switch" checked={printReceipt} onCheckedChange={setPrintReceipt} />
                     </label>
-                  )}
+
+                    {selectedClientId !== "consumidor-final" && selectedClient?.phone?.trim() && (
+                      <label htmlFor="whatsapp-invoice-switch" className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 cursor-pointer">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <IconBrandWhatsapp size={19} className="shrink-0 text-emerald-600" />
+                          <span className="min-w-0 leading-tight">
+                            <span className="block text-sm font-bold text-foreground truncate">Enviar por WhatsApp</span>
+                            <span className="block truncate text-[10px] text-muted-foreground">{formatWhatsAppNumber(selectedClient.phone)}</span>
+                          </span>
+                        </span>
+                        <Switch id="whatsapp-invoice-switch" checked={sendWhatsAppInvoice} onCheckedChange={toggleSendWhatsAppInvoice} />
+                      </label>
+                    )}
+                  </div>
+                      </>
+                    );
+                  })()}
 
                   {/* SyncroCredit activation: credit chip selector + compact generate button */}
                   {(tempPaymentMethod === 'CREDIT' || addedPayments.some((p: any) => p.method === 'CREDIT')) && selectedClientId !== "consumidor-final" && !selectedClient?.hasAccount && (
