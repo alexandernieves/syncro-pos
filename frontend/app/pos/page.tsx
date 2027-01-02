@@ -5172,9 +5172,9 @@ export default function POSPage() {
                   {/* Payment Entry Form: Keep visible in place when single payment accepted; show split picker only for mixto */}
                   {((addedRemainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm)) || (addedPayments.length === 1 && !showSplitPaymentForm)) && (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch sm:min-h-[360px] animate-in fade-in slide-in-from-top-2 duration-300">
-                        {/* LEFT: Vertical tall payment cards stretched to match fixed right box height */}
-                        <div className="sm:col-span-6 flex flex-col gap-2 h-full">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch sm:min-h-[430px] animate-in fade-in slide-in-from-top-2 duration-300">
+                        {/* LEFT: Vertical tall payment cards stretched to match right box height */}
+                        <div className="sm:col-span-6 flex flex-col gap-2.5 h-full">
                           {paymentMethodOptions.map((opt) => {
                             const isSelected = tempPaymentMethod === opt.id;
                             const isDisabled = (!(addedPayments.length === 1 && addedRemainingToPay <= 0.001) && addedPayments.some((p) => p.method === opt.id)) || (opt.id === "CREDIT" && creditIsBlockedForClient);
@@ -5226,8 +5226,8 @@ export default function POSPage() {
                           })}
                         </div>
 
-                        {/* RIGHT: Enlarged Currency selector + amount input + unified live status */}
-                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3 sm:min-h-[360px] flex flex-col">
+                        {/* RIGHT: Enlarged Currency column + larger amount input */}
+                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3.5 sm:min-h-[430px] flex flex-col">
                           {tempPaymentMethod === "CREDIT" ? (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between">
@@ -5296,8 +5296,8 @@ export default function POSPage() {
                             </div>
                           ) : (
                             <>
-                              {/* Enlarged Currency Selector Cards (not preselected by default; selectable via click or 1-4 once method picked) */}
-                              <div className="space-y-2">
+                              {/* Enlarged Currency Selector Cards listed in 1 vertical column matching Payment Methods */}
+                              <div className="space-y-2 flex-1 flex flex-col">
                                 <div className="flex items-center justify-between">
                                   <label className="text-xs font-bold text-muted-foreground">Moneda en que paga</label>
                                   <span className="text-[11px] font-medium text-muted-foreground">
@@ -5306,10 +5306,11 @@ export default function POSPage() {
                                       : tempCurrency === "VES" ? "En bolívares" : tempCurrency === "USD" ? "En dólares" : tempCurrency === "EUR" ? "En euros" : "En pesos"}
                                   </span>
                                 </div>
-                                <div className="grid grid-cols-2 gap-2.5">
+                                <div className="flex-1 flex flex-col gap-2">
                                   {branchCurrencyList.map((cur, idx) => {
                                     const active = tempCurrency === cur;
-                                    const label = cur === "USD" ? "$ USD" : cur === "VES" ? "Bs VES" : cur === "EUR" ? "€ EUR" : "COP";
+                                    const symbol = cur === "USD" ? "$" : cur === "VES" ? "Bs" : cur === "EUR" ? "€" : "COP";
+                                    const label = cur === "USD" ? "USD" : cur === "VES" ? "VES" : cur === "EUR" ? "EUR" : "COP";
                                     const subLabel = cur === "USD" ? "Dólares" : cur === "VES" ? "Bolívares" : cur === "EUR" ? "Euros" : "Pesos";
                                     return (
                                       <button
@@ -5323,15 +5324,24 @@ export default function POSPage() {
                                         }}
                                         onClick={() => selectPaymentCurrency(cur)}
                                         className={cn(
-                                          "min-h-[72px] sm:min-h-[76px] rounded-xl px-3.5 py-2.5 text-left transition-colors flex items-center justify-between gap-2",
+                                          "relative flex-1 flex items-center gap-3 rounded-xl px-4 py-3 min-h-[58px] text-left transition-colors",
                                           active
                                             ? "border border-primary/75 bg-primary/[0.08] text-primary"
                                             : "border border-border/70 bg-card text-foreground hover:border-primary/40 hover:bg-muted/50"
                                         )}
                                       >
-                                        <span className="flex flex-col">
-                                          <span className="text-base font-extrabold leading-tight">{label}</span>
-                                          <span className={cn("text-[11px] font-medium mt-1", active ? "text-primary/80" : "text-muted-foreground")}>
+                                        <span className={cn(
+                                          "flex size-8 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold",
+                                          active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+                                        )}>
+                                          {symbol}
+                                        </span>
+                                        <span className="min-w-0 flex-1 flex flex-col">
+                                          <span className="truncate text-[14px] font-extrabold leading-tight">{label}</span>
+                                          <span className={cn(
+                                            "truncate text-[11px] font-medium mt-0.5",
+                                            active ? "text-primary/80" : "text-muted-foreground"
+                                          )}>
                                             {subLabel}
                                           </span>
                                         </span>
@@ -5347,8 +5357,8 @@ export default function POSPage() {
                                 </div>
                               </div>
 
-                              {/* Enlarged Amount Input with inline Aceptar + Cambio / Pago completado when applicable */}
-                              <div className="space-y-2 pt-1 flex-1 flex flex-col justify-end">
+                              {/* Enlarged Amount Input with inline Aceptar */}
+                              <div className="space-y-2 pt-1 shrink-0">
                                 <div className="flex items-center justify-between">
                                   <label className="text-xs font-bold text-muted-foreground">Monto recibido</label>
                                   {isCustomTempAmount && tempCurrency ? (
@@ -5376,7 +5386,7 @@ export default function POSPage() {
                                     ref={paymentAmountInputRef}
                                     type="number"
                                     className={cn(
-                                      "h-14 pr-28 rounded-xl bg-card text-2xl font-extrabold border-border/80 tracking-tight tabular-nums shadow-none focus-visible:ring-0 focus-visible:border-primary",
+                                      "h-16 pr-28 rounded-xl bg-card text-2xl font-extrabold border-border/80 tracking-tight tabular-nums shadow-none focus-visible:ring-0 focus-visible:border-primary",
                                       previewCurrency === "COP" ? "pl-14" : previewCurrency === "VES" ? "pl-11" : "pl-9"
                                     )}
                                     value={tempAmount}
@@ -5398,7 +5408,7 @@ export default function POSPage() {
                                     title="Confirmar este monto como pago recibido (Enter)"
                                     onClick={acceptPayment}
                                     className={cn(
-                                      "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border px-4 text-sm font-bold transition-colors disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground",
+                                      "absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-12 items-center justify-center gap-1.5 rounded-lg border px-4 text-sm font-bold transition-colors disabled:pointer-events-none disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground",
                                       addedPayments.length === 1 && addedRemainingToPay <= 0.001
                                         ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600"
                                         : "border-primary/40 bg-primary/15 text-primary hover:bg-primary/25"
