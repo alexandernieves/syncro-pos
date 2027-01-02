@@ -3946,7 +3946,7 @@ export default function POSPage() {
                           placeholder="0.00"
                           value={row.amount}
                           onChange={(e) => handleCashRowChange(row.id, "amount", e.target.value)}
-                          className="h-10 text-sm font-semibold bg-transparent border-none focus-visible:ring-0 pl-3 pr-2 shadow-none flex-1"
+                          className="h-10 text-sm font-semibold bg-transparent dark:bg-transparent focus-visible:bg-transparent border-none focus-visible:ring-0 pl-3 pr-2 shadow-none flex-1"
                         />
                         <div className="relative flex items-center h-10 border-l border-[#E5E1D9] bg-[#FAF7F2] hover:bg-[#F5F1E8] transition-colors group">
                           <select
@@ -4208,7 +4208,7 @@ export default function POSPage() {
                 placeholder="Buscar producto o SKU..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="border-0 bg-transparent shadow-none focus-visible:ring-0 h-full min-w-0 flex-1 p-0 text-sm font-semibold placeholder:text-[#9E988D] text-[#16140F]"
+                className="border-0 bg-transparent dark:bg-transparent focus-visible:bg-transparent shadow-none focus-visible:ring-0 h-full min-w-0 flex-1 p-0 text-sm font-semibold placeholder:text-[#9E988D] text-[#16140F]"
                 disabled={view === 'history'}
               />
               {searchTerm && (
