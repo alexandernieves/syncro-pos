@@ -5104,7 +5104,7 @@ export default function POSPage() {
                   {/* Payment Entry Form: Keep visible in place when single payment accepted; show split picker only for mixto */}
                   {((addedRemainingToPay > 0.001 && (addedPayments.length === 0 || showSplitPaymentForm)) || (addedPayments.length === 1 && !showSplitPaymentForm)) && (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch sm:min-h-[410px] animate-in fade-in slide-in-from-top-2 duration-300">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch sm:min-h-[360px] animate-in fade-in slide-in-from-top-2 duration-300">
                         {/* LEFT: Vertical tall payment cards stretched to match fixed right box height */}
                         <div className="sm:col-span-6 flex flex-col gap-2 h-full">
                           {paymentMethodOptions.map((opt) => {
@@ -5159,7 +5159,7 @@ export default function POSPage() {
                         </div>
 
                         {/* RIGHT: Enlarged Currency selector + amount input + unified live status */}
-                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3 sm:min-h-[410px] flex flex-col">
+                        <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3 sm:min-h-[360px] flex flex-col">
                           {tempPaymentMethod === "CREDIT" ? (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between">
@@ -5279,8 +5279,8 @@ export default function POSPage() {
                                 </div>
                               </div>
 
-                              {/* Enlarged Amount Input with inline Aceptar + unified live Pendiente / Vuelto / Pago completado */}
-                              <div className="space-y-2.5 flex-1 flex flex-col justify-end">
+                              {/* Enlarged Amount Input with inline Aceptar + Cambio / Pago completado when applicable */}
+                              <div className="space-y-2 pt-1 flex-1 flex flex-col justify-end">
                                 <div className="flex items-center justify-between">
                                   <label className="text-xs font-bold text-muted-foreground">Monto recibido</label>
                                   {isCustomTempAmount && tempCurrency ? (
@@ -5349,13 +5349,12 @@ export default function POSPage() {
                                   </div>
                                 )}
 
-                                {/* Unified live status panel inside the right card */}
                                 {!tempPaymentMethod ? (
-                                  <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-3 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
+                                  <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
                                     1. Elige método (izquierda o 1–4) · 2. Elige moneda (1–4)
                                   </div>
                                 ) : !tempCurrency && liveChangeDue <= 0.001 && addedPayments.length === 0 ? (
-                                  <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-3 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
+                                  <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400">
                                     Ahora elige la moneda en que paga (clic o teclas 1–4)
                                   </div>
                                 ) : liveChangeDue > 0.001 ? (
@@ -5390,23 +5389,16 @@ export default function POSPage() {
                                       )}
                                     </div>
                                   </div>
-                                ) : (
-                                  <div className="rounded-xl bg-amber-500/5 border border-amber-500/20 px-3.5 py-2.5 flex flex-col items-center gap-1.5 text-center">
-                                    <span className="text-[11px] font-semibold text-amber-600 tracking-tight">Pendiente por cobrar</span>
-                                    <span className="text-xl font-extrabold text-amber-500 tabular-nums tracking-tight leading-none">
-                                      {formatAmountForCur(livePendingUsd, primaryCur, false)}
-                                    </span>
-                                    {secondaryCurs.length > 0 && (
-                                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
-                                        {secondaryCurs.map((c) => (
-                                          <span key={c} className="rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-400 tabular-nums">
-                                            {formatAmountForCur(livePendingUsd, c, false)}
-                                          </span>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
+                                ) : draftUsdAmount > 0 ? (
+                                  <p className="text-xs font-semibold text-muted-foreground tabular-nums px-0.5">
+                                    {previewCurrency === "VES"
+                                      ? `Equivale a $${draftUsdAmount.toFixed(2)} USD`
+                                      : `Equivale a Bs ${(draftUsdAmount * currentExchangeRate).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                    {livePendingUsd > 0.001 && (addedPayments.length > 0 || (isCustomTempAmount && draftUsdAmount < finalTotalWithIgtf))
+                                      ? ` · Resta ${formatAmountForCur(livePendingUsd, primaryCur, false)}`
+                                      : ""}
+                                  </p>
+                                ) : null}
                               </div>
                             </>
                           )}
