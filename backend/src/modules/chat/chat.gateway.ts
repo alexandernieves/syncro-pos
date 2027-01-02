@@ -15,11 +15,13 @@ import type { Prisma } from '@prisma/client';
 import { ChatService } from './chat.service';
 import { PushService } from './push.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { PosScannerService } from './pos-scanner.service';
 
 interface AuthedSocketData {
   userId: string;
   role: string;
   businessId?: string;
+  scannerToken?: string;
 }
 
 /** A live remote-assistance session: the Syncro team sees (and, if allowed, uses) a business's screen. */
@@ -70,29 +72,41 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private supportSockets = 0;
   /** Open screens per business (someone signed in with Syncro open), for "En línea" in the support inbox */
   private businessSockets = new Map<string, number>();
+  private posScannerPhones = new Map<string, number>();
   private remote = new Map<string, RemoteSession>();
 
   constructor(
     private readonly chatService: ChatService,
     private readonly pushService: PushService,
     private readonly prisma: PrismaService,
+    private readonly posScannerService: PosScannerService,
   ) {
     this.logger.log('ChatGateway initialized');
   }
 
-  /** Identity comes from the verified JWT only — never from client-supplied fields. */
+  /** Identity comes from the verified JWT (or paired POS scanner token) — never arbitrary client fields. */
   private authenticate(client: Socket): AuthedSocketData | null {
     let token = client.handshake.auth?.token as string | undefined;
-    if (!token) return null;
-    if (token.startsWith('Bearer ')) token = token.slice(7);
-    try {
-      const secret = process.env.JWT_SECRET || 'syncro-pos-secret-key-2025';
-      const decoded = jwt.verify(token, secret) as any;
-      return { userId: decoded.sub, role: decoded.role, businessId: decoded.businessId };
-    } catch (err: any) {
-      this.logger.warn(`Socket auth failed for ${client.id}: ${err.message}`);
-      return null;
+    if (token) {
+      if (token.startsWith('Bearer ')) token = token.slice(7);
+      try {
+        const secret = process.env.JWT_SECRET || 'syncro-pos-secret-key-2025';
+        const decoded = jwt.verify(token, secret) as any;
+        return { userId: decoded.sub, role: decoded.role, businessId: decoded.businessId };
+      } catch (err: any) {
+        this.logger.warn(`Socket auth failed for ${client.id}: ${err.message}`);
+        return null;
+      }
     }
+
+    const scannerToken = client.handshake.auth?.scannerToken as string | undefined;
+    if (scannerToken) {
+      const s = this.posScannerService.getSessionForSocket(scannerToken);
+      if (!s) return null;
+      return { userId: s.userId, role: 'pos-scanner', businessId: s.businessId, scannerToken: s.token };
+    }
+
+    return null;
   }
 
   async handleConnection(client: Socket) {
@@ -102,6 +116,25 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
     client.data = auth;
+
+    if (auth.role === 'pos-scanner' && auth.scannerToken) {
+      const room = `pos_scanner_${auth.scannerToken}`;
+      client.join(room);
+      const count = (this.posScannerPhones.get(auth.scannerToken) ?? 0) + 1;
+      this.posScannerPhones.set(auth.scannerToken, count);
+      this.posScannerService.setPhoneConnected(auth.scannerToken, true);
+      const session = this.posScannerService.getSessionForSocket(auth.scannerToken);
+      this.server.to(room).emit('pos:phone-status', { connected: true });
+      if (session) {
+        client.emit('pos:scanner-status', {
+          active: session.alwaysOn || session.scannerOpen,
+          alwaysOn: session.alwaysOn,
+          scannerOpen: session.scannerOpen,
+        });
+      }
+      return;
+    }
+
     client.join(`user_${auth.userId}`);
     if (auth.role === 'syncropos') {
       // The Syncro team gets every conversation's updates for its inbox
@@ -162,6 +195,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async handleDisconnect(client: Socket) {
     const auth = client.data as AuthedSocketData | undefined;
     if (!auth?.userId) return;
+
+    if (auth.role === 'pos-scanner' && auth.scannerToken) {
+      const nextCount = Math.max(0, (this.posScannerPhones.get(auth.scannerToken) ?? 0) - 1);
+      if (nextCount > 0) {
+        this.posScannerPhones.set(auth.scannerToken, nextCount);
+      } else {
+        this.posScannerPhones.delete(auth.scannerToken);
+        this.posScannerService.setPhoneConnected(auth.scannerToken, false);
+        this.server.to(`pos_scanner_${auth.scannerToken}`).emit('pos:phone-status', { connected: false });
+      }
+      return;
+    }
+
     // A closed window ends its remote session
     for (const r of this.remote.values()) {
       if (r.status !== 'ENDED' && (r.adminSocketId === client.id || r.businessSocketId === client.id)) await this.endRemote(r, 'Se cerró la conexión');
@@ -474,5 +520,41 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const r = this.sessionFor(client, data?.sessionId);
     if (!r) return;
     await this.endRemote(r, client.id === r.adminSocketId ? 'Syncro terminó la asistencia' : 'Terminaste la asistencia', client.id === r.adminSocketId ? 'support' : 'business');
+  }
+
+  @SubscribeMessage('pos-scanner:join')
+  joinPosScanner(@ConnectedSocket() client: Socket, @MessageBody() data: { token?: string }) {
+    const auth = client.data as AuthedSocketData | undefined;
+    const token = String(data?.token || '').trim();
+    if (!auth || auth.role === 'pos-scanner' || !token) return { ok: false };
+    const session = this.posScannerService.getSessionForSocket(token);
+    if (!session || session.userId !== auth.userId || session.businessId !== auth.businessId) {
+      return { ok: false };
+    }
+    client.join(`pos_scanner_${token}`);
+    return {
+      ok: true,
+      phoneConnected: session.phoneConnected,
+      alwaysOn: session.alwaysOn,
+      scannerOpen: session.scannerOpen,
+    };
+  }
+
+  @SubscribeMessage('pos-scanner:submit')
+  async submitPosScan(@ConnectedSocket() client: Socket, @MessageBody() data: { code?: string }) {
+    const auth = client.data as AuthedSocketData | undefined;
+    if (!auth || auth.role !== 'pos-scanner' || !auth.scannerToken) {
+      return { ok: false, reason: 'Sesión no válida.' };
+    }
+    const result = await this.posScannerService.submitScan(auth.scannerToken, String(data?.code || ''));
+    if (result.ok) {
+      this.server.to(`pos_scanner_${auth.scannerToken}`).emit('pos:scan', {
+        scanId: result.scanId,
+        code: result.code,
+        scannedAt: result.scannedAt,
+        found: result.found,
+      });
+    }
+    return result;
   }
 }

@@ -1,0 +1,80 @@
+import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ChatGateway } from './chat.gateway';
+import { PosScannerService } from './pos-scanner.service';
+
+@Controller('pos-scanner')
+export class PosScannerController {
+  constructor(
+    private readonly posScanner: PosScannerService,
+    private readonly chatGateway: ChatGateway,
+  ) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Post('session')
+  createSession(
+    @Req() req: any,
+    @Body() body?: { branchId?: string; alwaysOn?: boolean; scannerOpen?: boolean },
+  ) {
+    const userId = req.user?.id || req.user?.sub;
+    const businessId = req.user?.businessId;
+    return this.posScanner.createSession({
+      userId,
+      businessId,
+      branchId: body?.branchId,
+      userName: req.user?.name || req.user?.email,
+      alwaysOn: body?.alwaysOn,
+      scannerOpen: body?.scannerOpen,
+    });
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @SkipThrottle()
+  @Post('session/:token/state')
+  setState(
+    @Param('token') token: string,
+    @Req() req: any,
+    @Body() body: { alwaysOn?: boolean; scannerOpen?: boolean },
+  ) {
+    const userId = req.user?.id || req.user?.sub;
+    const businessId = req.user?.businessId;
+    const result = this.posScanner.setState(token, { userId, businessId }, body);
+    this.chatGateway.server.to(`pos_scanner_${token}`).emit('pos:scanner-status', {
+      active: result.active,
+      alwaysOn: result.alwaysOn,
+      scannerOpen: result.scannerOpen,
+    });
+    return result;
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @SkipThrottle()
+  @Get('session/:token/poll')
+  pollScans(@Param('token') token: string, @Req() req: any) {
+    const userId = req.user?.id || req.user?.sub;
+    const businessId = req.user?.businessId;
+    return this.posScanner.pollScans(token, { userId, businessId });
+  }
+
+  @SkipThrottle()
+  @Get('public/:token')
+  publicInfo(@Param('token') token: string) {
+    return this.posScanner.getPublicInfo(token);
+  }
+
+  @SkipThrottle()
+  @Post('public/:token/scan')
+  async submitScan(@Param('token') token: string, @Body('code') code: string) {
+    const result = await this.posScanner.submitScan(token, code);
+    if (result.ok) {
+      this.chatGateway.server.to(`pos_scanner_${token}`).emit('pos:scan', {
+        scanId: result.scanId,
+        code: result.code,
+        scannedAt: result.scannedAt,
+        found: result.found,
+      });
+    }
+    return result;
+  }
+}

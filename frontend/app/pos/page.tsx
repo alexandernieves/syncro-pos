@@ -57,7 +57,9 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Html5Qrcode } from "html5-qrcode";
+import { QRCodeSVG } from "qrcode.react";
+import { connectSocket } from "@/lib/socket";
+import type { Socket } from "socket.io-client";
 import { toast } from "sonner";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -942,7 +944,18 @@ export default function POSPage() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
   const [useCamera, setUseCamera] = useState(false);
-  const [isDetected, setIsDetected] = useState(false);
+  const [mobileScannerSession, setMobileScannerSession] = useState<{
+    token: string;
+    businessName: string;
+    branchName: string;
+    userName: string;
+    expiresAt: number;
+  } | null>(null);
+  const [mobileScannerLoading, setMobileScannerLoading] = useState(false);
+  const [mobileScannerError, setMobileScannerError] = useState<string | null>(null);
+  const [mobilePhoneConnected, setMobilePhoneConnected] = useState(false);
+  const [lastRemoteScanCode, setLastRemoteScanCode] = useState<string | null>(null);
+  const processedMobileScanIdsRef = useRef<Set<string>>(new Set());
   const [waitlistOpen, setWaitlistOpen] = useState(false);
   /** A code the scanner read that no product has: the cashier links it to one (or creates it) */
   const [linkCode, setLinkCode] = useState<string | null>(null);
@@ -1859,67 +1872,166 @@ export default function POSPage() {
     }
   }, [addedPayments, addedRemainingToPay, isPaymentModalOpen, settings, tempCurrency, tempPaymentMethod, isCustomTempAmount]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    let html5QrCode: any = null;
-
-    const startScanner = async () => {
-      try {
-        let element = null;
-        for (let i = 0; i < 10; i++) {
-          element = document.getElementById("reader");
-          if (element) break;
-          await new Promise(r => setTimeout(r, 100));
-        }
-        if (!element) return;
-
-        html5QrCode = new Html5Qrcode("reader");
-        await html5QrCode.start(
-          { facingMode: "environment" },
-          {
-            fps: 60,
-            qrbox: 250,
-            aspectRatio: 1.0,
-            disableFlip: true,
-            videoConstraints: {
-              width: { min: 1280, ideal: 1920, max: 3840 },
-              height: { min: 720, ideal: 1080, max: 2160 },
-              facingMode: "environment",
-              focusMode: "continuous",
-            }
-          },
-          (decodedText: string) => {
-            setIsDetected(true);
-            const audio = new Audio("/scanner.mp3");
-            audio.play().catch(() => { });
-            processBarcode(decodedText);
-            setTimeout(() => {
-              setScannerOpen(false);
-              setUseCamera(false);
-              setIsDetected(false);
-            }, 800);
-          },
-          () => { }
-        );
-      } catch (err) {
-        console.error("Camera error", err);
-      }
-    };
-
-    if (useCamera && scannerOpen) {
-      startScanner();
+  const ensureMobileScannerSession = useCallback(async (forceNew = false) => {
+    const authToken = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    if (!authToken) {
+      setMobileScannerError("Inicia sesión nuevamente para generar el QR.");
+      return null;
     }
 
-    return () => {
-      if (html5QrCode) {
-        const cleanup = async () => {
-          if (html5QrCode.isScanning) {
-            await html5QrCode.stop();
-          }
-        };
-        cleanup().catch(() => { });
+    if (!forceNew) {
+      if (mobileScannerSession && mobileScannerSession.expiresAt > Date.now() + 60_000) {
+        return mobileScannerSession;
       }
+      try {
+        const cachedRaw = localStorage.getItem("syncro-pos-mobile-scanner");
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached?.token && cached?.expiresAt > Date.now() + 60_000) {
+            const checkRes = await fetch(`${API}/pos-scanner/session/${encodeURIComponent(cached.token)}/state`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+              body: JSON.stringify({ alwaysOn: scannerAlwaysOn, scannerOpen }),
+            });
+            if (checkRes.ok) {
+              setMobileScannerSession(cached);
+              setMobileScannerError(null);
+              return cached;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    setMobileScannerLoading(true);
+    setMobileScannerError(null);
+    try {
+      const branchId = typeof window !== "undefined" ? localStorage.getItem("currentBranchId") || undefined : undefined;
+      const res = await fetch(`${API}/pos-scanner/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ branchId, alwaysOn: scannerAlwaysOn, scannerOpen }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.token) {
+        throw new Error(data?.message || "No se pudo generar el código QR.");
+      }
+      const nextSession = {
+        token: data.token,
+        businessName: data.businessName || "Mi Negocio",
+        branchName: data.branchName || "Sucursal Principal",
+        userName: data.userName || "Usuario",
+        expiresAt: data.expiresAt || Date.now() + 12 * 60 * 60_000,
+      };
+      setMobileScannerSession(nextSession);
+      if (forceNew) setMobilePhoneConnected(false);
+      try { localStorage.setItem("syncro-pos-mobile-scanner", JSON.stringify(nextSession)); } catch {}
+      return nextSession;
+    } catch (err: any) {
+      setMobileScannerError(err?.message || "Error al generar el QR del escáner móvil.");
+      return null;
+    } finally {
+      setMobileScannerLoading(false);
+    }
+  }, [mobileScannerSession, scannerAlwaysOn, scannerOpen]);
+
+  // Restore saved mobile scanner session if Escáner siempre activo is enabled on load
+  useEffect(() => {
+    if (!scannerAlwaysOn || mobileScannerSession || !token) return;
+    try {
+      const cachedRaw = localStorage.getItem("syncro-pos-mobile-scanner");
+      if (!cachedRaw) return;
+      const cached = JSON.parse(cachedRaw);
+      if (cached?.token && cached?.expiresAt > Date.now() + 60_000) {
+        setMobileScannerSession(cached);
+      }
+    } catch {}
+  }, [scannerAlwaysOn, mobileScannerSession, token]);
+
+  // Create or refresh QR session whenever the user switches to Cámara tab
+  useEffect(() => {
+    if (scannerOpen && useCamera) {
+      void ensureMobileScannerSession(false);
+    }
+  }, [scannerOpen, useCamera, ensureMobileScannerSession]);
+
+  // Keep backend + phone synchronized with Escáner siempre activo and modal open state
+  useEffect(() => {
+    const sessToken = mobileScannerSession?.token;
+    if (!sessToken || !token) return;
+    fetch(`${API}/pos-scanner/session/${encodeURIComponent(sessToken)}/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ alwaysOn: scannerAlwaysOn, scannerOpen }),
+    }).catch(() => {});
+  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen]);
+
+  // Listen to wireless phone barcode scans in real time via Socket.IO + HTTP poll fallback
+  useEffect(() => {
+    const sessToken = mobileScannerSession?.token;
+    const shouldListen = Boolean(sessToken && token && (scannerAlwaysOn || (scannerOpen && useCamera)));
+    if (!shouldListen || !sessToken || !token) return;
+
+    let alive = true;
+    let socketReady = false;
+    const handleIncomingScan = (payload: { scanId?: string; code?: string }) => {
+      const code = String(payload?.code || "").trim();
+      if (!code) return;
+      const id = payload?.scanId || `${code}:${Math.floor(Date.now() / 300)}`;
+      if (processedMobileScanIdsRef.current.has(id)) return;
+      processedMobileScanIdsRef.current.add(id);
+      if (processedMobileScanIdsRef.current.size > 200) {
+        const first = processedMobileScanIdsRef.current.values().next().value;
+        if (first) processedMobileScanIdsRef.current.delete(first);
+      }
+      setLastRemoteScanCode(code);
+      processBarcodeRef.current(code);
     };
-  }, [useCamera, scannerOpen]);
+
+    const socket: Socket = connectSocket({ auth: { token } });
+    const joinRoom = () => {
+      socket.emit("pos-scanner:join", { token: sessToken }, (ack: any) => {
+        if (!alive) return;
+        if (ack?.ok) {
+          socketReady = true;
+          setMobilePhoneConnected(Boolean(ack.phoneConnected));
+        }
+      });
+    };
+
+    socket.on("connect", joinRoom);
+    if (socket.connected) joinRoom();
+    socket.on("disconnect", () => { socketReady = false; });
+    socket.on("pos:phone-status", (d: { connected?: boolean }) => {
+      if (alive) setMobilePhoneConnected(Boolean(d?.connected));
+    });
+    socket.on("pos:scan", (d: { scanId?: string; code?: string }) => {
+      if (alive) handleIncomingScan(d);
+    });
+
+    const pollTimer = window.setInterval(async () => {
+      if (!alive || socketReady) return;
+      try {
+        const res = await fetch(`${API}/pos-scanner/session/${encodeURIComponent(sessToken)}/poll`, {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!alive) return;
+        setMobilePhoneConnected(Boolean(data?.phoneConnected));
+        if (Array.isArray(data?.scans)) {
+          for (const s of data.scans) handleIncomingScan(s);
+        }
+      } catch {}
+    }, 2500);
+
+    return () => {
+      alive = false;
+      window.clearInterval(pollTimer);
+      socket.disconnect();
+    };
+  }, [mobileScannerSession?.token, token, scannerAlwaysOn, scannerOpen, useCamera]);
 
   const processBarcode = (rawCode: string) => {
     const code = rawCode.trim();
@@ -6897,14 +7009,14 @@ export default function POSPage() {
       </div>
       <RemoteAssistHost />
 
-      {/* DIALOG: ESCÁNER Y CÁMARA (ESTILO UNIFICADO) */}
+      {/* DIALOG: ESCÁNER Y CÁMARA MÓVIL POR QR */}
       <Dialog open={scannerOpen} onOpenChange={setScannerOpen}>
-        <DialogContent className={cn("overflow-hidden rounded-3xl border border-[#D8D4CB] bg-[#E8E6E0] p-0 shadow-2xl transition-all duration-300 [&>button]:hidden", useCamera ? "sm:max-w-[380px]" : "sm:max-w-md")}>
+        <DialogContent className={cn("overflow-hidden rounded-3xl border border-[#D8D4CB] bg-[#E8E6E0] p-0 shadow-2xl transition-all duration-200 [&>button]:hidden", useCamera ? "sm:max-w-[420px]" : "sm:max-w-md")}>
           <div className="flex items-start justify-between px-6 pt-5">
             <DialogHeader className="space-y-0.5 text-left">
               <DialogTitle className="text-base font-bold text-[#16140F]">Escanear producto</DialogTitle>
               <DialogDescription className="text-xs text-[#6B665C]">
-                {useCamera ? "Apunta la cámara al código de barras" : "Pasa el producto por el lector láser"}
+                {useCamera ? "Escanea el QR con tu teléfono para usarlo como pistola inalámbrica" : "Pasa el producto por el lector láser"}
               </DialogDescription>
             </DialogHeader>
             <Button variant="ghost" size="icon" className="-mr-2 size-8 rounded-full text-[#6B665C] hover:bg-black/5 hover:text-[#16140F]" onClick={() => setScannerOpen(false)} aria-label="Cerrar">
@@ -6921,7 +7033,7 @@ export default function POSPage() {
                   Escáner siempre activo
                 </span>
                 <span className="block text-[11px] text-[#6B665C]">
-                  Lee códigos en cualquier momento, también con el resumen de compra abierto, sin abrir esta ventana.
+                  Lee códigos en cualquier momento (pistola o teléfono vinculado), incluso al cerrar esta ventana.
                 </span>
               </span>
               <Switch id="scanner-always-on" checked={scannerAlwaysOn} onCheckedChange={toggleScannerAlwaysOn} className="shrink-0 data-[state=checked]:bg-emerald-500" />
@@ -6947,9 +7059,9 @@ export default function POSPage() {
             </div>
           </div>
 
-          <div className={cn("relative w-full px-6 pb-6 pt-4 transition-all duration-300", useCamera ? "h-[360px]" : "")}>
+          <div className="relative w-full px-6 pb-6 pt-4">
             {!useCamera ? (
-              <div className="animate-in fade-in zoom-in-95 duration-300">
+              <div>
                 <input
                   ref={scannerInputRef}
                   autoFocus
@@ -6989,31 +7101,61 @@ export default function POSPage() {
                 </div>
               </div>
             ) : (
-              <div className="relative h-full w-full">
-                <div className={cn(
-                  "relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border-2 bg-[#1F1D19] shadow-inner transition-colors duration-300",
-                  isDetected ? "border-emerald-500" : "border-[#D8D4CB]",
-                )}>
-                  {/* the #reader container must be square-ish so the camera stretches nicely */}
-                  <div id="reader" className="w-full h-full [&_video]:object-cover [&_video]:w-full [&_video]:h-full [&_video]:min-h-full [&_#qr-shaded-region]:hidden"></div>
-
-                  {/* Scan line */}
-                  <div className={cn(
-                    "absolute inset-x-8 z-10 h-0.5 animate-scanline transition-all duration-300",
-                    isDetected ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-primary/50 shadow-[0_0_8px_rgba(228,87,46,0.35)]",
-                  )} />
-
-                  {/* Corners */}
-                  <div className="pointer-events-none absolute inset-6 z-20">
-                    {["top-0 left-0 border-t-2 border-l-2 rounded-tl-lg", "top-0 right-0 border-t-2 border-r-2 rounded-tr-lg", "bottom-0 left-0 border-b-2 border-l-2 rounded-bl-lg", "bottom-0 right-0 border-b-2 border-r-2 rounded-br-lg"].map((pos) => (
-                      <div key={pos} className={cn("absolute size-8 transition-colors duration-500", pos, isDetected ? "border-emerald-400" : "border-primary/50")} />
-                    ))}
+              <div className="flex flex-col items-center gap-3.5 rounded-2xl border border-[#D8D4CB] bg-[#F4F2EC] p-5 text-center">
+                {mobileScannerLoading ? (
+                  <div className="flex flex-col items-center justify-center gap-2.5 py-12">
+                    <IconRefresh size={26} className="animate-spin text-primary" />
+                    <p className="text-xs font-medium text-[#6B665C]">Generando código QR de tu cuenta…</p>
                   </div>
+                ) : mobileScannerError ? (
+                  <div className="flex flex-col items-center gap-3 py-8">
+                    <p className="text-xs font-semibold text-destructive">{mobileScannerError}</p>
+                    <Button type="button" size="sm" variant="outline" onClick={() => void ensureMobileScannerSession(true)}>
+                      <IconRefresh size={14} className="mr-1.5" /> Reintentar
+                    </Button>
+                  </div>
+                ) : mobileScannerSession ? (
+                  <>
+                    <div data-paper="" className="rounded-2xl border border-[#E2DED5] bg-white p-3.5 shadow-sm">
+                      <QRCodeSVG
+                        value={`${typeof window !== "undefined" ? window.location.origin : ""}/pos-scanner?t=${encodeURIComponent(mobileScannerSession.token)}`}
+                        size={196}
+                        level="M"
+                        bgColor="#FFFFFF"
+                        fgColor="#111827"
+                      />
+                    </div>
 
-                  {isDetected && (
-                    <div className="absolute inset-0 z-10 bg-emerald-500/15 animate-in fade-in zoom-in duration-300" />
-                  )}
-                </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <span className={cn("size-2 rounded-full", mobilePhoneConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500")} />
+                        <span className={cn("text-xs font-bold", mobilePhoneConnected ? "text-emerald-600 dark:text-emerald-400" : "text-[#16140F]")}>
+                          {mobilePhoneConnected ? "Teléfono conectado · listo para escanear" : "Apunta la cámara de tu teléfono al QR"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#6B665C]">
+                        Cuenta: <span className="font-semibold text-[#16140F]">{mobileScannerSession.businessName}</span> · {mobileScannerSession.userName}
+                      </p>
+                      {lastRemoteScanCode && (
+                        <p className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                          Último código leído: {lastRemoteScanCode}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-center gap-2 pt-0.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void ensureMobileScannerSession(true)}
+                        className="h-8 rounded-lg text-xs font-semibold"
+                      >
+                        <IconRefresh size={13} className="mr-1.5" /> Generar otro QR
+                      </Button>
+                    </div>
+                  </>
+                ) : null}
               </div>
             )}
           </div>
