@@ -80,7 +80,8 @@ export function PosProductQuickEdit({
   onSaved,
 }: Props) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number }>({ left: 16, top: 16 });
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [visible, setVisible] = useState(false);
 
   const [variantId, setVariantId] = useState<string>("");
   const [name, setName] = useState("");
@@ -131,23 +132,32 @@ export function PosProductQuickEdit({
     setPrice(v.price !== undefined && v.price !== null ? String(v.price) : "");
   };
 
-  // Clamp dropdown coordinates inside viewport
+  // Clamp dropdown coordinates synchronously before first paint, then fade opacity smoothly in place
+  const prevProductIdRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!product || !anchor) return;
-    const updatePosition = () => {
-      const el = cardRef.current;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const width = el?.offsetWidth || 380;
-      const height = el?.offsetHeight || 440;
-      const pad = 12;
-      const left = Math.max(pad, Math.min(anchor.x + 6, vw - width - pad));
-      const top = Math.max(pad, Math.min(anchor.y + 6, vh - height - pad));
-      setPos({ left, top });
-    };
-    updatePosition();
-    const raf = requestAnimationFrame(updatePosition);
-    return () => cancelAnimationFrame(raf);
+    if (!product || !anchor) {
+      prevProductIdRef.current = null;
+      setPos(null);
+      setVisible(false);
+      return;
+    }
+    const el = cardRef.current;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = el?.offsetWidth || 400;
+    const height = el?.offsetHeight || 440;
+    const pad = 12;
+    const left = Math.max(pad, Math.min(anchor.x + 6, vw - width - pad));
+    const top = Math.max(pad, Math.min(anchor.y + 6, vh - height - pad));
+    setPos({ left, top });
+
+    if (prevProductIdRef.current !== product.id) {
+      prevProductIdRef.current = product.id;
+      setVisible(false);
+      const raf = requestAnimationFrame(() => setVisible(true));
+      return () => cancelAnimationFrame(raf);
+    }
+    setVisible(true);
   }, [product, anchor, imageSearchOpen, searchResults.length]);
 
   // Close on Escape
@@ -381,7 +391,11 @@ export function PosProductQuickEdit({
         ref={cardRef}
         data-slot="popover-content"
         data-quick-edit-open="true"
-        style={{ left: pos.left, top: pos.top }}
+        style={{
+          left: pos?.left ?? anchor.x + 6,
+          top: pos?.top ?? anchor.y + 6,
+          opacity: visible && pos ? 1 : 0,
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !imageSearchOpen && !saving) {
             const tag = (e.target as HTMLElement)?.tagName;
@@ -391,7 +405,7 @@ export function PosProductQuickEdit({
             }
           }
         }}
-        className="fixed z-50 w-[min(400px,calc(100vw-24px))] ui-glass-floating text-popover-foreground rounded-2xl border p-4 animate-in fade-in-0 zoom-in-95 duration-150"
+        className="fixed z-50 w-[min(400px,calc(100vw-24px))] ui-glass-floating text-popover-foreground rounded-2xl border p-4 transition-opacity duration-150 ease-out"
       >
         {/* Header: thumbnail + quick actions + close */}
         <div className="flex items-center gap-3 pb-3 border-b border-border/70">

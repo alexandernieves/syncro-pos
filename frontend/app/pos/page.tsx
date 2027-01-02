@@ -3665,7 +3665,7 @@ export default function POSPage() {
     setGridIndex((prev) => (prev >= 0 ? -1 : prev));
   }, []);
   const handleContextEditProduct = useCallback((p: QuickEditProduct, x: number, y: number) => {
-    playUiSound("options");
+    playUiSound("tick");
     setQuickEditTarget({ product: p, anchor: { x, y } });
   }, []);
   const handleQuickEditSaved = useCallback((updated: QuickEditProduct) => {
