@@ -2630,9 +2630,16 @@ export default function POSPage() {
     }
   };
 
+  useEffect(() => {
+    if (selectedClientId === "consumidor-final") {
+      setSaveChangeToWallet(false);
+    }
+  }, [selectedClientId]);
+
   const openPaymentModal = (_method?: "CASH" | "CARD") => {
     if (clientMissingData) return toast.error("Completa los datos del cliente para procesar el pago");
     setAddedPayments([]); setChangeCurrency(null); // Start fresh with NO method and NO currency preselected
+    setSaveChangeToWallet(false);
     setShowSplitPaymentForm(false);
     setTempPaymentMethod(null);
     setTempCurrency(null);
@@ -5338,7 +5345,8 @@ export default function POSPage() {
                         {/* RIGHT: Enlarged Currency column + larger amount input */}
                         <div className="sm:col-span-6 rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3.5 sm:min-h-[460px] flex flex-col">
                           {tempPaymentMethod === "CREDIT" ? (
-                            <div className="space-y-3">
+                            <div className="flex-1 flex flex-col justify-between gap-3">
+                              <div className="space-y-3">
                               <div className="flex items-center justify-between">
                                 <span className="text-xs font-bold text-foreground">Venta a crédito / fiado</span>
                                 <span className="text-xs font-bold text-primary tabular-nums">
@@ -5400,6 +5408,73 @@ export default function POSPage() {
                                     <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-500">Deuda abierta</span>
                                   </div>
                                   <span className="text-sm font-black text-amber-600 tabular-nums">${(selectedClient.currentDebt || 0).toFixed(2)}</span>
+                                </div>
+                              )}
+                              </div>
+
+                              {/* SyncroCredit activation positioned directly below promise date */}
+                              {selectedClientId !== "consumidor-final" && !selectedClient?.hasAccount && (
+                                <div className="flex flex-col gap-2.5 p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 transition-all duration-300">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Acceso a SyncroCredit</span>
+                                    <span className="text-[11px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full font-bold">
+                                      Límite inicial ${Number(settings?.syncroCreditInitialLimit ?? 30).toFixed(0)}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                                    El límite sube solo cada vez que el cliente paga a tiempo, hasta ${Number(settings?.syncroCreditMaxLimit ?? 200).toFixed(0)}.
+                                  </p>
+
+                                  {showLimitOverride ? (
+                                    <CreditLimitOverride
+                                      needsPin={!isOwnerUser}
+                                      busy={generatingPwaCode}
+                                      submitLabel="Activar con este límite"
+                                      onSubmit={(amount, pin) => activateSyncroCredit(amount, pin)}
+                                      onCancel={() => setShowLimitOverride(false)}
+                                    />
+                                  ) : (
+                                    <>
+                                      <Button
+                                        type="button"
+                                        onClick={() => activateSyncroCredit()}
+                                        disabled={generatingPwaCode}
+                                        className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-lg text-[11px] font-bold shadow-sm flex items-center justify-center gap-1.5 h-9 transition-colors"
+                                      >
+                                        {generatingPwaCode ? (
+                                          <><IconRefresh className="animate-spin size-3" /> Activando...</>
+                                        ) : (
+                                          <><IconDevices size={14} /> Activar SyncroCredit</>
+                                        )}
+                                      </Button>
+                                      <button type="button" onClick={() => setShowLimitOverride(true)} className="self-center text-[11px] font-semibold text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                                        Asignar otro límite
+                                      </button>
+                                    </>
+                                  )}
+
+                                  <div className="pt-2 flex items-center justify-between border-t border-emerald-500/10">
+                                    <span className="text-[10px] text-muted-foreground font-semibold">¿Ya se registró en el portal?</span>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={async () => {
+                                        setCheckingActivation(true);
+                                        await refreshSelectedClient();
+                                        setCheckingActivation(false);
+                                        toast.success("Estado del cliente verificado");
+                                      }}
+                                      disabled={checkingActivation}
+                                      className="h-7 px-2.5 rounded-lg text-[10px] font-bold text-emerald-700 hover:text-emerald-800 hover:bg-emerald-500/10 flex items-center gap-1.5 border border-dashed border-emerald-500/20"
+                                    >
+                                      {checkingActivation ? (
+                                        <><IconRefresh className="animate-spin size-3" /> Verificando...</>
+                                      ) : (
+                                        <><IconRefresh size={12} /> Verificar estado</>
+                                      )}
+                                    </Button>
+                                  </div>
                                 </div>
                               )}
                             </div>
@@ -5769,36 +5844,75 @@ export default function POSPage() {
                     </div>
                   )}
 
-                  {/* Drawer Change Currency + Wallet Savings (only when change is due; summary card is unified above) */}
+                  {/* Change destination: Cash currencies OR Abonar al monedero (para próxima compra) */}
                   {liveChangeDue > 0.001 && (
-                    <div className="space-y-2.5">
-                      {!saveChangeToWallet && (
-                        <div className="space-y-2 rounded-xl border p-3.5">
-                          <span className="text-xs font-semibold text-foreground/80">¿En qué moneda das el vuelto?</span>
-                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                            {branchCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(liveChangeDue * cashRates[c], c) > 0).map((c) => {
-                              const lastCash = [...effectivePaymentsForSummary].reverse().find((x: any) => x.method === "CASH") as any;
-                              const selected = (changeCurrency ?? lastCash?.currency ?? tempCurrency ?? "USD") === c;
-                              return (
-                                <button key={c} type="button" onClick={() => setChangeCurrency(c)} className={cn("rounded-lg border px-3 py-2 text-left transition", selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted")}>
-                                  <span className="block text-[11px] text-muted-foreground">{CURRENCY_META[c].label}</span>
-                                  <span className="block text-sm font-bold tabular-nums">{formatMoney(cashChange(liveChangeDue * cashRates[c], c), c)}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <span className="block text-[11px] text-muted-foreground">El vuelto sale de la gaveta: el cierre de caja lo descuenta en esa moneda.</span>
-                        </div>
-                      )}
-                      {selectedClientId !== "consumidor-final" && (
-                        <div className="flex items-center justify-between p-3.5 rounded-xl bg-muted/40 border">
-                          <div className="flex flex-col">
-                            <span className="text-xs font-semibold text-foreground/80">Abonar al monedero</span>
-                            <span className="text-[11px] text-muted-foreground font-medium">Guardar el vuelto para futuras compras</span>
-                          </div>
-                          <Switch checked={saveChangeToWallet} onCheckedChange={setSaveChangeToWallet} />
-                        </div>
-                      )}
+                    <div className="space-y-2 rounded-xl border p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground/80">¿Cómo entregas o guardas el vuelto?</span>
+                        {saveChangeToWallet && selectedClientId !== "consumidor-final" && (
+                          <span className="text-[10px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+                            Abonado al monedero
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {orderedCurrencyList.filter((c) => cashRates[c] > 0 && cashChange(liveChangeDue * cashRates[c], c) > 0).map((c) => {
+                          const lastCash = [...effectivePaymentsForSummary].reverse().find((x: any) => x.method === "CASH") as any;
+                          const selected = !saveChangeToWallet && (changeCurrency ?? lastCash?.currency ?? tempCurrency ?? "USD") === c;
+                          return (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => {
+                                setSaveChangeToWallet(false);
+                                setChangeCurrency(c);
+                              }}
+                              className={cn(
+                                "rounded-lg border px-3 py-2 text-left transition",
+                                selected ? "border-blue-600 bg-blue-500/10" : "hover:bg-muted"
+                              )}
+                            >
+                              <span className="block text-[11px] text-muted-foreground">{CURRENCY_META[c].label}</span>
+                              <span className="block text-sm font-bold tabular-nums">{formatMoney(cashChange(liveChangeDue * cashRates[c], c), c)}</span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (selectedClientId === "consumidor-final") {
+                              toast.info("Selecciona o registra un cliente para abonarle el vuelto al monedero");
+                              setClientPickerOpen(true);
+                              return;
+                            }
+                            setSaveChangeToWallet((prev) => !prev);
+                          }}
+                          className={cn(
+                            "rounded-lg border px-3 py-2 text-left transition",
+                            saveChangeToWallet && selectedClientId !== "consumidor-final"
+                              ? "border-primary bg-primary/10 text-primary"
+                              : "hover:bg-muted"
+                          )}
+                        >
+                          <span className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                            <span className="flex items-center gap-1 font-semibold text-foreground/80">
+                              <IconWallet size={12} className="text-primary shrink-0" />
+                              Monedero
+                            </span>
+                          </span>
+                          <span className="block text-sm font-bold tabular-nums">
+                            ${liveChangeDue.toFixed(2)} USD
+                          </span>
+                          <span className="block text-[10px] text-muted-foreground truncate">
+                            {selectedClientId === "consumidor-final" ? "Elegir cliente" : "Para próxima compra"}
+                          </span>
+                        </button>
+                      </div>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {saveChangeToWallet && selectedClientId !== "consumidor-final"
+                          ? `Se abonará $${liveChangeDue.toFixed(2)} USD al monedero de ${selectedClient?.name || "este cliente"} para su próxima compra.`
+                          : "El vuelto sale de la gaveta: el cierre de caja lo descuenta en esa moneda."}
+                      </span>
                     </div>
                   )}
 
@@ -5825,72 +5939,6 @@ export default function POSPage() {
                       </label>
                     )}
                   </div>
-
-                  {/* SyncroCredit activation: credit chip selector + compact generate button */}
-                  {(tempPaymentMethod === 'CREDIT' || addedPayments.some((p: any) => p.method === 'CREDIT')) && selectedClientId !== "consumidor-final" && !selectedClient?.hasAccount && (
-                    <div className="flex flex-col gap-2.5 p-4 rounded-lg bg-emerald-500/5 border border-emerald-500/20 transition-all duration-300">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Acceso a SyncroCredit</span>
-                        <span className="text-[11px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full font-bold">
-                          Límite inicial ${Number(settings?.syncroCreditInitialLimit ?? 30).toFixed(0)}
-                        </span>
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        El límite sube solo cada vez que el cliente paga a tiempo, hasta ${Number(settings?.syncroCreditMaxLimit ?? 200).toFixed(0)}.
-                      </p>
-
-                      {showLimitOverride ? (
-                        <CreditLimitOverride
-                          needsPin={!isOwnerUser}
-                          busy={generatingPwaCode}
-                          submitLabel="Activar con este límite"
-                          onSubmit={(amount, pin) => activateSyncroCredit(amount, pin)}
-                          onCancel={() => setShowLimitOverride(false)}
-                        />
-                      ) : (
-                        <>
-                          <Button
-                            type="button"
-                            onClick={() => activateSyncroCredit()}
-                            disabled={generatingPwaCode}
-                            className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-lg text-[11px] font-bold shadow-sm flex items-center justify-center gap-1.5 h-9 transition-colors"
-                          >
-                            {generatingPwaCode ? (
-                              <><IconRefresh className="animate-spin size-3" /> Activando...</>
-                            ) : (
-                              <><IconDevices size={14} /> Activar SyncroCredit</>
-                            )}
-                          </Button>
-                          <button type="button" onClick={() => setShowLimitOverride(true)} className="self-center text-[11px] font-semibold text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-                            Asignar otro límite
-                          </button>
-                        </>
-                      )}
-
-                      <div className="pt-2.5 flex items-center justify-between border-t border-emerald-500/10 mt-1">
-                        <span className="text-[10px] text-muted-foreground font-semibold">¿Ya se registró en el portal?</span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={async () => {
-                            setCheckingActivation(true);
-                            await refreshSelectedClient();
-                            setCheckingActivation(false);
-                            toast.success("Estado del cliente verificado");
-                          }}
-                          disabled={checkingActivation}
-                          className="h-7 px-2.5 rounded-lg text-[10px] font-bold text-emerald-700 hover:text-emerald-800 hover:bg-emerald-500/10 flex items-center gap-1.5 border border-dashed border-emerald-500/20"
-                        >
-                          {checkingActivation ? (
-                            <><IconRefresh className="animate-spin size-3" /> Verificando...</>
-                          ) : (
-                            <><IconRefresh size={12} /> Verificar estado</>
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
 
                   {/* Fiado is always the shop's notebook now (Syncro Credit, the app, is for cash loans only) */}
                   {/* Informacion de Fiado Tradicional */}
