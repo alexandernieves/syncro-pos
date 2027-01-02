@@ -7,6 +7,8 @@ import {
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { resolveRuntimeAiKey } from '../syncro-admin/ai-runtime-keys';
+import { ProductsService } from '../products/products.service';
+import { InventoryService } from '../inventory/inventory.service';
 
 export interface PosScannerPendingScan {
   scanId: string;
@@ -21,6 +23,12 @@ export interface PosScannerPendingAddProduct {
   variantId?: string;
   quantity: number;
   addedAt: number;
+}
+
+export interface PosScannerPendingCatalogUpdate {
+  updateId: string;
+  type: 'barcode-linked' | 'barcode-unlinked' | 'restock' | 'reconcile';
+  updatedAt: number;
 }
 
 export interface PosScannerSession {
@@ -39,6 +47,7 @@ export interface PosScannerSession {
   expiresAt: number;
   pendingScans: PosScannerPendingScan[];
   pendingAddProducts: PosScannerPendingAddProduct[];
+  pendingCatalogUpdates: PosScannerPendingCatalogUpdate[];
 }
 
 const SESSION_TTL_MS = 12 * 60 * 60_000;
@@ -164,7 +173,11 @@ export function validateLinearBarcode(raw: string):
 export class PosScannerService {
   private readonly sessions = new Map<string, PosScannerSession>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly productsService: ProductsService,
+    private readonly inventoryService: InventoryService,
+  ) {}
 
   private prune() {
     const now = Date.now();
@@ -239,6 +252,7 @@ export class PosScannerService {
       expiresAt: now + SESSION_TTL_MS,
       pendingScans: [],
       pendingAddProducts: [],
+      pendingCatalogUpdates: [],
     };
     this.sessions.set(token, session);
 
@@ -294,6 +308,7 @@ export class PosScannerService {
     session.expiresAt = Date.now() + SESSION_TTL_MS;
     const scans = session.pendingScans.splice(0, session.pendingScans.length);
     const addProducts = session.pendingAddProducts.splice(0, session.pendingAddProducts.length);
+    const catalogUpdates = session.pendingCatalogUpdates.splice(0, session.pendingCatalogUpdates.length);
     return {
       active: session.alwaysOn || session.scannerOpen,
       alwaysOn: session.alwaysOn,
@@ -301,6 +316,7 @@ export class PosScannerService {
       phoneConnected: session.phoneConnected,
       scans,
       addProducts,
+      catalogUpdates,
     };
   }
 
@@ -762,5 +778,193 @@ export class PosScannerService {
       productName: product.name,
       price: Number(variant.price || 0),
     };
+  }
+
+  private async resolveSessionBranchId(session: PosScannerSession): Promise<string> {
+    if (session.branchId) return session.branchId;
+    const branch = await this.prisma.branch.findFirst({
+      where: { businessId: session.businessId },
+      orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }],
+      select: { id: true, name: true },
+    });
+    if (!branch) throw new NotFoundException('Sucursal no encontrada.');
+    session.branchId = branch.id;
+    session.branchName = branch.name;
+    return branch.id;
+  }
+
+  private enqueueCatalogUpdate(
+    session: PosScannerSession,
+    type: PosScannerPendingCatalogUpdate['type'],
+  ) {
+    const evt: PosScannerPendingCatalogUpdate = {
+      updateId: randomBytes(8).toString('base64url'),
+      type,
+      updatedAt: Date.now(),
+    };
+    session.pendingCatalogUpdates.push(evt);
+    if (session.pendingCatalogUpdates.length > MAX_PENDING_SCANS) {
+      session.pendingCatalogUpdates.splice(0, session.pendingCatalogUpdates.length - MAX_PENDING_SCANS);
+    }
+    return evt;
+  }
+
+  async getCatalogForPhone(token: string) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session || session.expiresAt < Date.now()) {
+      throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
+    }
+    session.expiresAt = Date.now() + SESSION_TTL_MS;
+    const branchId = session.branchId || undefined;
+
+    const rawProducts = await this.prisma.product.findMany({
+      where: { businessId: session.businessId },
+      select: {
+        id: true,
+        name: true,
+        image: true,
+        category: { select: { id: true, name: true } },
+        variants: {
+          select: {
+            id: true,
+            name: true,
+            price: true,
+            stock: true,
+            minStock: true,
+            sku: true,
+            barcode: true,
+            secondaryBarcodes: true,
+            ...(branchId
+              ? { inventory: { where: { branchId }, select: { quantity: true }, take: 1 } }
+              : {}),
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+      orderBy: { name: 'asc' },
+      take: 2500,
+    });
+
+    const products = rawProducts
+      .filter((p) => p.variants.length > 0)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        image: p.image || null,
+        category: p.category ? { id: p.category.id, name: p.category.name } : null,
+        variants: p.variants.map((v: any) => ({
+          id: v.id,
+          name: v.name || 'Principal',
+          price: Number(v.price || 0),
+          stock:
+            branchId && Array.isArray(v.inventory) && v.inventory[0] !== undefined
+              ? Number(v.inventory[0].quantity ?? 0)
+              : Number(v.stock ?? 0),
+          minStock: Number(v.minStock ?? 5),
+          sku: v.sku || '',
+          barcode: v.barcode || '',
+          secondaryBarcodes: Array.isArray(v.secondaryBarcodes) ? v.secondaryBarcodes : [],
+        })),
+      }));
+
+    return { ok: true, branchId: session.branchId, products };
+  }
+
+  async linkBarcodeFromPhone(token: string, body: { variantId?: string; barcode?: string }) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session || session.expiresAt < Date.now()) {
+      throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
+    }
+    const variantId = String(body?.variantId || '').trim();
+    const barcode = String(body?.barcode || '').trim();
+    if (!variantId || !barcode) throw new BadRequestException('Variante y código requeridos.');
+
+    const updated = await this.productsService.linkBarcode(variantId, barcode, {
+      id: session.userId,
+      businessId: session.businessId,
+    });
+    session.expiresAt = Date.now() + SESSION_TTL_MS;
+    const catalogUpdate = this.enqueueCatalogUpdate(session, 'barcode-linked');
+
+    return {
+      ok: true,
+      variantId,
+      productId: updated.product?.id,
+      barcode,
+      assignedField: (updated as any).assignedField,
+      catalogUpdate,
+    };
+  }
+
+  async unlinkBarcodeFromPhone(token: string, body: { variantId?: string; barcode?: string }) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session || session.expiresAt < Date.now()) {
+      throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
+    }
+    const variantId = String(body?.variantId || '').trim();
+    const barcode = String(body?.barcode || '').trim();
+    if (!variantId || !barcode) throw new BadRequestException('Variante y código requeridos.');
+
+    const updated = await this.productsService.unlinkBarcode(variantId, barcode, {
+      id: session.userId,
+      businessId: session.businessId,
+    });
+    session.expiresAt = Date.now() + SESSION_TTL_MS;
+    const catalogUpdate = this.enqueueCatalogUpdate(session, 'barcode-unlinked');
+
+    return {
+      ok: true,
+      variantId,
+      productId: updated.product?.id,
+      barcode,
+      catalogUpdate,
+    };
+  }
+
+  async restockBulkFromPhone(
+    token: string,
+    body: { items?: Array<{ variantId: string; quantity: number }> },
+  ) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session || session.expiresAt < Date.now()) {
+      throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
+    }
+    const branchId = await this.resolveSessionBranchId(session);
+    const items = Array.isArray(body?.items) ? body.items : [];
+    await this.inventoryService.assertOwned(
+      { businessId: session.businessId },
+      branchId,
+      items.map((i) => i?.variantId),
+    );
+    const res = await this.inventoryService.restockMany(branchId, items, session.userId);
+    session.expiresAt = Date.now() + SESSION_TTL_MS;
+    const catalogUpdate = this.enqueueCatalogUpdate(session, 'restock');
+    return { ok: true, ...res, catalogUpdate };
+  }
+
+  async reconcileFromPhone(
+    token: string,
+    body: { items?: Array<{ variantId: string; quantity: number }> },
+  ) {
+    this.prune();
+    const session = this.sessions.get(String(token || '').trim());
+    if (!session || session.expiresAt < Date.now()) {
+      throw new NotFoundException('La sesión QR venció. Genera un nuevo QR en tu computadora.');
+    }
+    const branchId = await this.resolveSessionBranchId(session);
+    const items = Array.isArray(body?.items) ? body.items : [];
+    await this.inventoryService.assertOwned(
+      { businessId: session.businessId },
+      branchId,
+      items.map((i) => i?.variantId),
+    );
+    const res = await this.inventoryService.reconcile({ branchId, items }, session.userId);
+    session.expiresAt = Date.now() + SESSION_TTL_MS;
+    const catalogUpdate = this.enqueueCatalogUpdate(session, 'reconcile');
+    return { ok: true, updated: Array.isArray(res) ? res.length : 0, catalogUpdate };
   }
 }

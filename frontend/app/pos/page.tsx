@@ -1957,6 +1957,8 @@ export default function POSPage() {
 
   const productsRef = useRef<Product[]>(products);
   productsRef.current = products;
+  const loadDataRef = useRef<() => Promise<void>>(async () => {});
+  loadDataRef.current = loadData;
   const scannerAlwaysOnRef = useRef(scannerAlwaysOn);
   scannerAlwaysOnRef.current = scannerAlwaysOn;
   const scannerOpenRef = useRef(scannerOpen);
@@ -2067,6 +2069,12 @@ export default function POSPage() {
     socket.on("pos:add-product", (d: { scanId?: string; productId?: string; variantId?: string; quantity?: number }) => {
       if (alive) handleIncomingAddProduct(d);
     });
+    socket.on("pos:catalog-updated", (d: { updateId?: string }) => {
+      if (!alive) return;
+      const uid = d?.updateId ? `cat:${d.updateId}` : `cat:${Math.floor(Date.now() / 400)}`;
+      if (!markProcessed(uid)) return;
+      void loadDataRef.current();
+    });
 
     const onVisChange = () => {
       if (document.visibilityState === "visible") {
@@ -2092,6 +2100,11 @@ export default function POSPage() {
         }
         if (Array.isArray(data?.addProducts)) {
           for (const p of data.addProducts) handleIncomingAddProduct(p);
+        }
+        if (Array.isArray(data?.catalogUpdates) && data.catalogUpdates.length > 0) {
+          const lastUpd = data.catalogUpdates[data.catalogUpdates.length - 1];
+          const uid = lastUpd?.updateId ? `cat:${lastUpd.updateId}` : `cat:${Math.floor(Date.now() / 400)}`;
+          if (markProcessed(uid)) void loadDataRef.current();
         }
       } catch {}
     }, 1800);

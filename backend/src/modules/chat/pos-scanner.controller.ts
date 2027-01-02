@@ -120,4 +120,62 @@ export class PosScannerController {
     }
     return result;
   }
+
+  @SkipThrottle()
+  @Get('public/:token/catalog')
+  getCatalog(@Param('token') token: string) {
+    return this.posScanner.getCatalogForPhone(token);
+  }
+
+  @SkipThrottle()
+  @Post('public/:token/barcodes/link')
+  async linkBarcode(
+    @Param('token') token: string,
+    @Body() body: { variantId?: string; barcode?: string },
+  ) {
+    const result = await this.posScanner.linkBarcodeFromPhone(token, body || {});
+    if (result.ok) {
+      this.chatGateway.server.to(`pos_scanner_${token}`).emit('pos:catalog-updated', result.catalogUpdate);
+    }
+    return result;
+  }
+
+  @SkipThrottle()
+  @Post('public/:token/barcodes/unlink')
+  async unlinkBarcode(
+    @Param('token') token: string,
+    @Body() body: { variantId?: string; barcode?: string },
+  ) {
+    const result = await this.posScanner.unlinkBarcodeFromPhone(token, body || {});
+    if (result.ok) {
+      this.chatGateway.server.to(`pos_scanner_${token}`).emit('pos:catalog-updated', result.catalogUpdate);
+    }
+    return result;
+  }
+
+  @SkipThrottle()
+  @Post('public/:token/inventory/restock-bulk')
+  async restockBulk(
+    @Param('token') token: string,
+    @Body() body: { items?: Array<{ variantId: string; quantity: number }> },
+  ) {
+    const result = await this.posScanner.restockBulkFromPhone(token, body || {});
+    if (result.ok) {
+      this.chatGateway.server.to(`pos_scanner_${token}`).emit('pos:catalog-updated', result.catalogUpdate);
+    }
+    return result;
+  }
+
+  @SkipThrottle()
+  @Post('public/:token/inventory/reconcile')
+  async reconcileInventory(
+    @Param('token') token: string,
+    @Body() body: { items?: Array<{ variantId: string; quantity: number }> },
+  ) {
+    const result = await this.posScanner.reconcileFromPhone(token, body || {});
+    if (result.ok) {
+      this.chatGateway.server.to(`pos_scanner_${token}`).emit('pos:catalog-updated', result.catalogUpdate);
+    }
+    return result;
+  }
 }
