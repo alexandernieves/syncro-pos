@@ -281,6 +281,7 @@ const EYE_CRANIAL_WEIGHT = jsCranialWeight(0.389, 0.4076);
 function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefObject<PointerFocusState> }) {
   const { gl } = useThree();
   const groupRef = useRef<THREE.Group>(null);
+  const coreRef = useRef<THREE.Mesh>(null);
   const corneaMeshesRef = useRef<Array<{ mesh: THREE.Mesh; mat: THREE.MeshPhysicalMaterial }>>([]);
 
   // Shared GLSL uniforms mutated smoothly at 60-120fps in useFrame without React re-renders
@@ -369,6 +370,7 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
           opacity: 0.62,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
+          side: THREE.DoubleSide,
         });
         child.material = eyeMat;
         child.matrixAutoUpdate = false;
@@ -403,6 +405,7 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
           transparent: true,
           alphaTest: 0.01,
           depthWrite: true,
+          side: THREE.DoubleSide,
         });
 
         furMat.onBeforeCompile = (shader) => {
@@ -751,6 +754,16 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
       mat.opacity = 0.62 * (1 - lidCover);
     }
 
+    // Sync solid matte-black inner cranium/neck core with the turning head so no hollow gap ever appears
+    if (coreRef.current) {
+      coreRef.current.rotation.set(
+        liveUniforms.uHeadPitch.value * 0.72,
+        liveUniforms.uHeadYaw.value * 0.72,
+        liveUniforms.uHeadRoll.value * 0.72,
+        "YXZ",
+      );
+    }
+
     // Subtle whole-bust micro-sway
     if (groupRef.current) {
       groupRef.current.position.y = Math.sin(t * 1.15) * 0.008;
@@ -760,6 +773,11 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
   return (
     <group ref={groupRef} position={[0, 0.02, 0]}>
       <primitive object={clonedScene} />
+      {/* Solid matte-black inner cranium/neck core blocking any backface or silhouette gaps during head turns */}
+      <mesh ref={coreRef} position={[0, -0.04, -0.18]} scale={[0.84, 0.92, 0.36]}>
+        <sphereGeometry args={[1, 28, 28]} />
+        <meshStandardMaterial color="#050505" roughness={1} metalness={0} side={THREE.DoubleSide} />
+      </mesh>
     </group>
   );
 }
