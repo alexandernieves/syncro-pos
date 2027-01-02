@@ -279,14 +279,21 @@ function roundCents(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-function PosNumpad({ onClose, onEnter }: { onClose: () => void, onEnter: (val: string) => void }) {
-  const [display, setDisplay] = useState("");
+function PosNumpad({ onClose, onEnter, initialValue = "" }: { onClose: () => void, onEnter: (val: string) => void, initialValue?: string }) {
+  const [display, setDisplay] = useState(initialValue);
+  useEffect(() => {
+    if (initialValue) setDisplay(initialValue);
+  }, [initialValue]);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
 
   useEffect(() => {
     setPosition({ x: window.innerWidth / 2 - 140, y: window.innerHeight / 2 - 200 });
+    const active = document.activeElement as HTMLElement | null;
+    if (active && !(active instanceof HTMLInputElement) && !(active instanceof HTMLTextAreaElement)) {
+      active.blur?.();
+    }
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -327,18 +334,31 @@ function PosNumpad({ onClose, onEnter }: { onClose: () => void, onEnter: (val: s
       }
 
       const key = e.key;
-      if (/[0-9]/.test(key)) handleNum(key);
-      else if (key === "Enter") {
+      if (/^[0-9]$/.test(key)) {
         e.preventDefault();
+        e.stopPropagation();
+        handleNum(key);
+      } else if (key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
         handleSubmit();
+      } else if (key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      } else if (key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleBackspace();
+      } else if (key === "Delete" || key.toLowerCase() === "c") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleClear();
       }
-      else if (key === "Escape") onClose();
-      else if (key === "Backspace") handleBackspace();
-      else if (key === "Delete" || key.toLowerCase() === "c") handleClear();
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [display, onClose]);
 
   return (
@@ -893,6 +913,7 @@ export default function POSPage() {
 
   // Numpad State
   const [isNumpadOpen, setIsNumpadOpen] = useState(false);
+  const [numpadInitialValue, setNumpadInitialValue] = useState("");
 
   // Weighable Product State
   const [isWeightModalOpen, setIsWeightModalOpen] = useState(false);
@@ -1549,6 +1570,68 @@ export default function POSPage() {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [scannerOpen, isReceiveModalOpen, scannerAlwaysOn]);
 
+  // Typing digits (0-9) anywhere on the POS screen outside inputs/modals opens the barcode Numpad automatically,
+  // regardless of whether there are items in the cart or not.
+  useEffect(() => {
+    const onDigitKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (!/^[0-9]$/.test(e.key)) return;
+      if (
+        isNumpadOpen ||
+        isCalculatorOpen ||
+        isPaymentModalOpen ||
+        isConfirmPaymentOpen ||
+        isReceiveModalOpen ||
+        scannerOpen ||
+        waitlistOpen ||
+        !!linkCode ||
+        isWeightModalOpen ||
+        isDiscountModalOpen ||
+        isQuickClientOpen ||
+        isPinModalOpen ||
+        showPinAuthModal ||
+        !!quickEditTarget ||
+        isSaleSuccessModalOpen ||
+        !!receipt
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const active = document.activeElement as HTMLElement | null;
+      const isField = (el: HTMLElement | null) =>
+        !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el.isContentEditable);
+      if (isField(target) || isField(active)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      if (active && typeof active.blur === "function") active.blur();
+      setNumpadInitialValue((prev) => prev + e.key);
+      setIsNumpadOpen(true);
+    };
+    window.addEventListener("keydown", onDigitKeyDown);
+    return () => window.removeEventListener("keydown", onDigitKeyDown);
+  }, [
+    isNumpadOpen,
+    isCalculatorOpen,
+    isPaymentModalOpen,
+    isConfirmPaymentOpen,
+    isReceiveModalOpen,
+    scannerOpen,
+    waitlistOpen,
+    linkCode,
+    isWeightModalOpen,
+    isDiscountModalOpen,
+    isQuickClientOpen,
+    isPinModalOpen,
+    showPinAuthModal,
+    quickEditTarget,
+    isSaleSuccessModalOpen,
+    receipt,
+  ]);
+
   // Calculaciones de Totales
   const originalSubtotal = cart.reduce((acc, item) => acc + (item.product.price * item.quantity), 0);
   const subtotalWithItemDiscounts = cart.reduce((acc, item) => {
@@ -1746,6 +1829,7 @@ export default function POSPage() {
     if (!code || waitlistOpen || isReceiveModalOpen || linkCode) return;
     const found = findByCode(code);
     if (found) {
+      setIsNumpadOpen(false);
       addToCart(found.product, undefined, found.variantId);
       toast.success(`Leído: ${found.product.name}`, { icon: '🔍' });
       return;
@@ -4135,7 +4219,10 @@ export default function POSPage() {
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7 shrink-0 rounded-lg text-primary hover:bg-primary/10 transition-colors"
-                onClick={() => setIsNumpadOpen(true)}
+                onClick={() => {
+                  setNumpadInitialValue("");
+                  setIsNumpadOpen(true);
+                }}
                 title="Teclado numérico"
               >
                 <IconKeyboard size={17} />
@@ -7652,7 +7739,17 @@ export default function POSPage() {
         <PosCalculator onClose={() => setIsCalculatorOpen(false)} />
       )}
       {isNumpadOpen && !linkCode && !waitlistOpen && !isReceiveModalOpen && !scannerOpen && (
-        <PosNumpad onClose={() => setIsNumpadOpen(false)} onEnter={handleNumpadEnter} />
+        <PosNumpad
+          initialValue={numpadInitialValue}
+          onClose={() => {
+            setIsNumpadOpen(false);
+            setNumpadInitialValue("");
+          }}
+          onEnter={(val) => {
+            setNumpadInitialValue("");
+            handleNumpadEnter(val);
+          }}
+        />
       )}
       <PosProductQuickEdit
         product={quickEditTarget?.product ?? null}
