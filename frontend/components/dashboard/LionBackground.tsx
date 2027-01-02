@@ -20,7 +20,6 @@ import {
 import { BlendFunction } from "postprocessing";
 import * as THREE from "three";
 import { KTX2Loader } from "three-stdlib";
-import { IconShieldCheck } from "@tabler/icons-react";
 import { useSyncroTheme } from "@/components/theme-sync";
 import { isThemeAllowed } from "@/lib/themes";
 
@@ -355,17 +354,20 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
 
       const lowerName = (child.name || "").toLowerCase();
       if (lowerName.includes("eye") || lowerName.includes("cornea") || lowerName.includes("lens")) {
+        // Pure clearcoat/specular wet lens: black diffuse + AdditiveBlending eliminates milky haze over the pupil
         const eyeMat = new THREE.MeshPhysicalMaterial({
-          color: new THREE.Color("#fff8eb"),
-          roughness: 0.04,
+          color: new THREE.Color("#000000"),
+          emissive: new THREE.Color("#000000"),
+          roughness: 0.02,
           metalness: 0.0,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.03,
-          ior: 1.376,
-          reflectivity: 0.95,
-          envMapIntensity: 1.8,
+          clearcoatRoughness: 0.02,
+          ior: 1.4,
+          reflectivity: 1.0,
+          envMapIntensity: 1.35,
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.62,
+          blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         child.material = eyeMat;
@@ -411,7 +413,7 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
           shader.uniforms.uBlink = liveUniforms.uBlink;
           shader.uniforms.uGaze = liveUniforms.uGaze;
 
-          // 1) Vertex shader: anatomical 3D cranial head turning around cervical neck pivot + chest breathing
+          // 1) Vertex shader: anatomical 3D cranial head turning, 3D eyelid skin blink deformation, and chest breathing
           shader.vertexShader = shader.vertexShader.replace(
             "#include <common>",
             /* glsl */ `
@@ -420,6 +422,7 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
               uniform float uHeadPitch;
               uniform float uHeadRoll;
               uniform float uBreath;
+              uniform float uBlink;
 
               mat3 lionEulerYXZ(float yaw, float pitch, float roll) {
                 float cy = cos(yaw), sy = sin(yaw);
@@ -438,6 +441,24 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
                 float chestAnchor = 1.0 - smoothstep(0.70, 0.96, uvCoord.y);
                 return w * chestAnchor;
               }
+
+              void lionEyelidSkinWeights(vec2 uvCoord, out float upperLidW, out float lowerLidW, out float browW) {
+                vec2 cL = vec2(0.3890, 0.4076);
+                vec2 cR = vec2(0.6110, 0.4076);
+                vec2 c = uvCoord.x < 0.5 ? cL : cR;
+
+                // Upper eyelid & supraorbital skin fold above the eye
+                vec2 dUpper = (uvCoord - vec2(c.x, c.y - 0.018)) / vec2(0.056, 0.038);
+                upperLidW = 1.0 - smoothstep(0.25, 1.0, length(dUpper));
+
+                // Lower eyelid & upper cheek lift
+                vec2 dLower = (uvCoord - vec2(c.x, c.y + 0.024)) / vec2(0.052, 0.028);
+                lowerLidW = 1.0 - smoothstep(0.25, 1.0, length(dLower));
+
+                // Subtle brow skin pull above the upper lid
+                vec2 dBrow = (uvCoord - vec2(c.x, c.y - 0.052)) / vec2(0.072, 0.042);
+                browW = 1.0 - smoothstep(0.20, 1.0, length(dBrow));
+              }
             `,
           );
 
@@ -451,7 +472,12 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
                 uHeadPitch * lionHeadW,
                 uHeadRoll * lionHeadW
               );
-              objectNormal = normalize(lionHeadRot * objectNormal);
+              float lionUpperLidW = 0.0;
+              float lionLowerLidW = 0.0;
+              float lionBrowW = 0.0;
+              lionEyelidSkinWeights(uv, lionUpperLidW, lionLowerLidW, lionBrowW);
+              objectNormal.y += (lionUpperLidW * 0.22 - lionLowerLidW * 0.14) * uBlink;
+              objectNormal = normalize(lionHeadRot * normalize(objectNormal));
             `,
           );
 
@@ -459,6 +485,11 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
             "#include <begin_vertex>",
             /* glsl */ `
               #include <begin_vertex>
+              // Physical 3D skin deformation for eyelids & brow during blink
+              transformed.y -= uBlink * (lionUpperLidW * 0.072 + lionBrowW * 0.018);
+              transformed.z += uBlink * (lionUpperLidW * 0.020 + lionLowerLidW * 0.008);
+              transformed.y += uBlink * (lionLowerLidW * 0.026);
+
               vec3 lionNeckPivot = vec3(0.0, -0.06, -0.38);
               transformed = lionNeckPivot + lionHeadRot * (transformed - lionNeckPivot);
               float chestHeave = smoothstep(0.46, 0.86, uv.y) * (1.0 - smoothstep(0.86, 0.99, uv.y));
@@ -563,7 +594,7 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
           );
         };
 
-        furMat.customProgramCacheKey = () => "lion-guardian-pbr-turn-blink-v2";
+        furMat.customProgramCacheKey = () => "lion-guardian-pbr-turn-blink-v3";
         child.material = furMat;
         disposables.push(furMat);
       }
@@ -712,12 +743,12 @@ function LivingGuardianLionModel({ pointerRef }: { pointerRef: React.MutableRefO
     corneaRotMatrix.premultiply(corneaOriginToPivot);
     corneaRotMatrix.multiply(corneaPivotToOrigin);
 
-    const lidCover = THREE.MathUtils.smoothstep(blinkVal, 0.14, 0.62);
+    const lidCover = THREE.MathUtils.smoothstep(blinkVal, 0.12, 0.58);
     for (const { mesh, mat } of corneaMeshesRef.current) {
       mesh.matrix.copy(corneaRotMatrix);
       mesh.matrix.elements[13] += breathNorm * 0.014 * (0.35 + 0.65 * EYE_CRANIAL_WEIGHT);
       mesh.matrixWorldNeedsUpdate = true;
-      mat.opacity = 0.25 * (1 - lidCover);
+      mat.opacity = 0.62 * (1 - lidCover);
     }
 
     // Subtle whole-bust micro-sway
@@ -803,18 +834,7 @@ export function LionGuardianCard({ className = "" }: { className?: string }) {
       {/* Top glazed porcelain specular highlight */}
       <span className="pointer-events-none absolute left-6 top-1.5 z-20 h-1.5 w-24 rounded-full bg-white/15 blur-[1.5px]" />
 
-      {/* Top status badge & guardian shield */}
-      <div className="relative z-20 flex items-center justify-between px-4 pt-3.5 pointer-events-none">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F6D673]/25 bg-[#0B0E21]/75 px-2.5 py-1 text-[10px] font-bold tracking-wide text-[#F6D673] backdrop-blur-md">
-          <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-          GUARDIÁN PH · EN GUARDIA
-        </span>
-        <span className="flex size-8 items-center justify-center rounded-xl border border-[#F6D673]/20 bg-[#12162E]/80 text-[#F6D673] shadow-sm backdrop-blur-md">
-          <IconShieldCheck size={16} />
-        </span>
-      </div>
-
-      {/* 3D Living Lion Stage */}
+      {/* 3D Living Lion Stage (clean card without text overlays) */}
       <div className="absolute inset-0 z-10">
         <Safe3DBoundary fallback={null}>
           <Canvas
@@ -861,21 +881,13 @@ export function LionGuardianCard({ className = "" }: { className?: string }) {
         </Safe3DBoundary>
       </div>
 
-      {/* Subtle bottom vignette & caption footer */}
+      {/* Subtle bottom vignette blending */}
       <div
-        className="relative z-20 px-5 pb-4 pt-10 pointer-events-none"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-16"
         style={{
-          background:
-            "linear-gradient(to top, rgba(5, 7, 20, 0.92) 0%, rgba(5, 7, 20, 0.45) 55%, transparent 100%)",
+          background: "linear-gradient(to top, rgba(5, 7, 20, 0.72) 0%, transparent 100%)",
         }}
-      >
-        <p className="text-xs font-bold tracking-tight text-[#FEF6F0]">
-          Custodiando Minimarket PH
-        </p>
-        <p className="text-[11px] text-[#A8A6BC]">
-          Vigilancia activa del negocio en tiempo real
-        </p>
-      </div>
+      />
     </div>
   );
 }
