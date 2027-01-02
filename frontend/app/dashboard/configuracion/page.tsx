@@ -289,6 +289,7 @@ export default function ConfiguracionPage() {
   // Syncro Credit (PWA) is configured only by businesses with the "Préstamos" module
   const myModules = useMyModules();
   const hasLoans = !!myModules?.find((m) => m.code === "loans")?.usable;
+  const hasGym = !!myModules?.find((m) => m.code === "gym")?.usable;
   // The business logo (shown to its clients in Syncro Credit)
   const [bizLogo, setBizLogo] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
@@ -857,7 +858,7 @@ export default function ConfiguracionPage() {
     { id: "contabilidad", label: "Contabilidad" },
     { id: "historial", label: "Historial" },
     { id: "configuracion", label: "Configuración" },
-    { id: "gimnasio", label: "Gimnasio" },
+    ...(hasGym ? [{ id: "gimnasio", label: "Gimnasio" }] : []),
   ];
 
   const [userToDelete, setUserToDelete] = useState<any | null>(null);
